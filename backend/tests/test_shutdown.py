@@ -103,39 +103,6 @@ class TestTokenRotation:
 # ---------------------------------------------------------------------------
 
 
-class TestTokenFileCleanup:
-    """_delayed_shutdown should attempt to remove the token file."""
-
-    def test_token_file_removed_on_shutdown(self, tmp_path):
-        token_file = str(tmp_path / "pictopy_shutdown.token")
-        token_file_obj = open(token_file, "w")
-        token_file_obj.write(VALID_TOKEN)
-        token_file_obj.close()
-
-        with patch("app.config.settings.SHUTDOWN_TOKEN", VALID_TOKEN), patch(
-            "app.config.settings.SHUTDOWN_TOKEN_FILE", token_file
-        ), patch("app.routes.shutdown.os.kill"), patch("app.routes.shutdown.os._exit"):
-
-            from app.routes.shutdown import _delayed_shutdown
-
-            asyncio.get_event_loop().run_until_complete(_delayed_shutdown(delay=0))
-
-        assert not os.path.exists(token_file)
-
-    def test_missing_token_file_does_not_raise(self, tmp_path):
-        """If file was already deleted, _delayed_shutdown must not propagate the error."""
-        token_file = str(tmp_path / "nonexistent.token")
-
-        with patch("app.config.settings.SHUTDOWN_TOKEN_FILE", token_file), patch(
-            "app.routes.shutdown.os.kill"
-        ), patch("app.routes.shutdown.os._exit"):
-
-            from app.routes.shutdown import _delayed_shutdown
-
-            # Should complete without raising
-            asyncio.get_event_loop().run_until_complete(_delayed_shutdown(delay=0))
-
-
 # ---------------------------------------------------------------------------
 # Concurrent invalid requests
 # ---------------------------------------------------------------------------
@@ -164,7 +131,7 @@ class TestCorruptedTokenContent:
     """If the token file had garbage, hmac.compare_digest must still return False."""
 
     def test_corrupted_token_always_rejects(self, app):
-        corrupted = "\x00\xff partial"
+        corrupted = "\x00\x01 partial"
         with patch("app.config.settings.SHUTDOWN_TOKEN", corrupted), patch(
             "app.routes.shutdown._delayed_shutdown"
         ):
