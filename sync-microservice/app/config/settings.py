@@ -1,5 +1,4 @@
 import os
-import tempfile
 
 from platformdirs import user_data_dir
 
@@ -31,6 +30,5 @@ else:
 THUMBNAIL_IMAGES_PATH = "./images/thumbnails"
 IMAGES_PATH = "./images"
 
-# Shared session token file for authenticated shutdown.
-SHUTDOWN_TOKEN_FILE: str = os.path.join(tempfile.gettempdir(), "pictopy_shutdown.token")
-SHUTDOWN_TOKEN: str = ""
+# Per-session token for authenticated shutdown, provided by Tauri via env var.
+SHUTDOWN_TOKEN: str = os.environ.get("PICTOPY_SHUTDOWN_TOKEN", "")

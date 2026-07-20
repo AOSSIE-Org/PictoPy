@@ -32,13 +32,6 @@ async def _delayed_shutdown(delay: float = 0.1):
     await asyncio.sleep(delay)
     logger.info("Exiting sync microservice...")
 
-    # Clean up token file
-    try:
-        os.remove(settings.SHUTDOWN_TOKEN_FILE)
-        logger.info("Shutdown token file removed")
-    except OSError as e:
-        logger.warning(f"Could not remove shutdown token file: {e}")
-
     if platform.system() == "Windows":
         # Windows: SIGTERM doesn't work reliably with uvicorn subprocesses
         os._exit(0)
@@ -53,6 +46,9 @@ async def shutdown(x_shutdown_token: Optional[str] = Header(default=None)):
     if x_shutdown_token is None:
         logger.warning("Shutdown attempt rejected: missing token")
         raise HTTPException(status_code=401, detail="Unauthorized")
+
+    if not settings.SHUTDOWN_TOKEN:
+        raise HTTPException(status_code=503, detail="Service not ready")
 
     # Prevent timing-based token guessing
     if not hmac.compare_digest(x_shutdown_token, settings.SHUTDOWN_TOKEN):
