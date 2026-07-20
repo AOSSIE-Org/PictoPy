@@ -21,7 +21,7 @@ class ShutdownResponse(BaseModel):
     message: str
 
 
-async def _delayed_shutdown(delay: float = 0.5):
+async def _delayed_shutdown(delay: float = 0.5) -> None:
     """
     Shutdown the server after a short delay to allow the response to be sent.
 
@@ -30,13 +30,6 @@ async def _delayed_shutdown(delay: float = 0.5):
     """
     await asyncio.sleep(delay)
     logger.info("Backend shutdown initiated, exiting process...")
-
-    # Clean up token file
-    try:
-        os.remove(settings.SHUTDOWN_TOKEN_FILE)
-        logger.info("Shutdown token file removed")
-    except OSError as e:
-        logger.warning(f"Could not remove shutdown token file: {e}")
 
     if platform.system() == "Windows":
         # Windows: SIGTERM doesn't work reliably with uvicorn subprocesses
@@ -47,7 +40,9 @@ async def _delayed_shutdown(delay: float = 0.5):
 
 
 @router.post("/shutdown", response_model=ShutdownResponse)
-async def shutdown(x_shutdown_token: Optional[str] = Header(default=None)):
+async def shutdown(
+    x_shutdown_token: Optional[str] = Header(default=None),
+) -> ShutdownResponse:
     """Gracefully shutdown the PictoPy backend (requires X-Shutdown-Token)."""
     if x_shutdown_token is None:
         logger.warning("Shutdown attempt rejected: missing token")
@@ -55,6 +50,10 @@ async def shutdown(x_shutdown_token: Optional[str] = Header(default=None)):
 
     if not settings.SHUTDOWN_TOKEN:
         raise HTTPException(status_code=503, detail="Service not ready")
+
+    if not x_shutdown_token.isascii():
+        logger.warning("Shutdown attempt rejected: non-ASCII token")
+        raise HTTPException(status_code=403, detail="Forbidden")
 
     # Prevent timing-based token guessing
     if not hmac.compare_digest(x_shutdown_token, settings.SHUTDOWN_TOKEN):

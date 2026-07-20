@@ -29,29 +29,8 @@ async def lifespan(app: FastAPI):
         # Startup
         logger.info("Starting PictoPy Sync Microservice...")
 
-        # Wait for shutdown token from backend (up to 5 seconds)
-        logger.info("Waiting for shutdown token from backend...")
-        deadline = time.monotonic() + 5.0
-        while time.monotonic() < deadline:
-            try:
-                with open(settings.SHUTDOWN_TOKEN_FILE) as f:
-                    token = f.read().strip()
-                if token:
-                    settings.SHUTDOWN_TOKEN = token
-                    logger.info("Shutdown token loaded successfully")
-                    break
-            except FileNotFoundError:
-                pass
-            except Exception as e:
-                logger.error(f"Error reading shutdown token file: {e}")
-            await asyncio.sleep(0.1)
-
         if not settings.SHUTDOWN_TOKEN:
-            logger.error(
-                f"pictopy_shutdown.token not found at {settings.SHUTDOWN_TOKEN_FILE} after 5 seconds"
-            )
-            logger.error("Ensure the backend starts before the sync service.")
-            raise RuntimeError("Backend shutdown token not found")
+            logger.warning("PICTOPY_SHUTDOWN_TOKEN not set; /shutdown will be disabled")
 
         # Check database connection
         logger.info("Checking database connection...")
