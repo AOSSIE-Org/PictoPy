@@ -48,7 +48,9 @@ def _red_side(chw: np.ndarray) -> str:
         (8, "bottom"),  # rotate 90 CCW
     ],
 )
-def test_preprocess_applies_exif_orientation(tmp_path, orientation, expected_red_side):
+def test_preprocess_applies_exif_orientation(
+    tmp_path: Path, orientation: Optional[int], expected_red_side: str
+) -> None:
     path = tmp_path / "photo.jpg"
     _save_red_left_blue_right(path, orientation)
 
@@ -60,7 +62,7 @@ def test_preprocess_applies_exif_orientation(tmp_path, orientation, expected_red
     assert _red_side(result) == expected_red_side
 
 
-def test_preprocess_returns_none_for_unreadable_file(tmp_path):
+def test_preprocess_returns_none_for_unreadable_file(tmp_path: Path) -> None:
     path = tmp_path / "broken.jpg"
     path.write_bytes(b"not an image")
 
