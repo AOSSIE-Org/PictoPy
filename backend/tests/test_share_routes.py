@@ -2,10 +2,11 @@ import io
 import os
 import sqlite3
 import tempfile
+from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from email.utils import formatdate
 from pathlib import Path
-from typing import Dict, Iterator, List, TypedDict
+from typing import TypedDict
 
 import bcrypt
 import pytest
@@ -19,15 +20,15 @@ from app.database.albums import (
 )
 from app.database.images import db_create_images_table
 from app.share.app import create_share_app
-from app.utils.xmp import FaceRecord, PictoPyMetadata, write_image_metadata
-from app.utils.xmp.containers.png import PngContainer
-from tests.test_xmp_stripping import _photo
 from app.share.registry import (
     share_registry_clear,
     share_registry_create,
     share_registry_get,
     share_registry_revoke,
 )
+from app.utils.xmp import FaceRecord, PictoPyMetadata, write_image_metadata
+from app.utils.xmp.containers.png import PngContainer
+from tests.test_xmp_stripping import _photo
 
 JPEG_BYTES = b"\xff\xd8\xff\xe0fake-jpeg-body\xff\xd9"
 THUMB_BYTES = b"\xff\xd8\xff\xe0fake-thumb-body\xff\xd9"
@@ -80,7 +81,7 @@ def share_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Share
         conn.commit()
         conn.close()
 
-    def link(album_id: str, image_ids: List[str]) -> None:
+    def link(album_id: str, image_ids: list[str]) -> None:
         conn = sqlite3.connect(db_path)
         conn.executemany(
             "INSERT INTO album_images (album_id, image_id) VALUES (?, ?)",
@@ -207,6 +208,85 @@ class TestMedia:
             == Image.open(photo).tobytes()
         )
         assert photo.read_bytes() == on_disk
+
+    def test_thumbnail_fallback_to_original_is_served_without_pictopy_metadata(
+        self, share_env: ShareEnv
+    ) -> None:
+        """Original served as thumbnail fallback must not leak private metadata."""
+        photo = share_env["tmp_path"] / "img-fallback.png"
+        Image.new("RGB", (32, 24), (200, 30, 90)).save(photo)
+        foreign = (
+            b'<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF '
+            b'xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+            b'<rdf:Description rdf:about="" '
+            b'xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            b"<dc:creator>Someone</dc:creator></rdf:Description>"
+            b"</rdf:RDF></x:xmpmeta>"
+        )
+        PngContainer().write_xmp(str(photo), foreign)
+        write_image_metadata(
+            str(photo),
+            PictoPyMetadata(
+                faces=[FaceRecord(embedding=[0.5] * 128, cluster_name="Ann")],
+                albums=["Trip to Goa"],
+            ),
+        )
+        conn = sqlite3.connect(share_env["db_path"])
+        conn.execute(
+            "UPDATE images SET path = ?, thumbnailPath = NULL WHERE id = 'img-1'",
+            (str(photo),),
+        )
+        conn.commit()
+        conn.close()
+
+        response = share_env["client"].get(f"/s/{share_env['token']}/thumb/img-1")
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "image/png"
+        assert int(response.headers["content-length"]) == len(response.content)
+        assert b"pictopy" not in response.content
+        assert b"Ann" not in response.content
+        assert b"<dc:creator>Someone</dc:creator>" in response.content
+        assert (
+            Image.open(io.BytesIO(response.content)).tobytes()
+            == Image.open(photo).tobytes()
+        )
+
+    def test_thumbnail_missing_on_disk_falls_back_without_metadata(
+        self, share_env: ShareEnv
+    ) -> None:
+        """When thumbnail file is removed from disk, fallback must strip metadata."""
+        photo = share_env["tmp_path"] / "img-missing-thumb.png"
+        Image.new("RGB", (32, 24), (200, 30, 90)).save(photo)
+        foreign = (
+            b'<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF '
+            b'xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+            b'<rdf:Description rdf:about="" '
+            b'xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            b"<dc:creator>Someone</dc:creator></rdf:Description>"
+            b"</rdf:RDF></x:xmpmeta>"
+        )
+        PngContainer().write_xmp(str(photo), foreign)
+        write_image_metadata(
+            str(photo),
+            PictoPyMetadata(
+                faces=[FaceRecord(embedding=[0.5] * 128, cluster_name="Ann")],
+                albums=["Trip to Goa"],
+            ),
+        )
+        missing_thumb = share_env["tmp_path"] / "nonexistent_thumb.jpg"
+        conn = sqlite3.connect(share_env["db_path"])
+        conn.execute(
+            "UPDATE images SET path = ?, thumbnailPath = ? WHERE id = 'img-1'",
+            (str(photo), str(missing_thumb)),
+        )
+        conn.commit()
+        conn.close()
+
+        response = share_env["client"].get(f"/s/{share_env['token']}/thumb/img-1")
+        assert response.status_code == 200
+        assert b"pictopy" not in response.content
+        assert b"Ann" not in response.content
+        assert b"<dc:creator>Someone</dc:creator>" in response.content
 
     def test_image_from_another_album_is_refused(self, share_env: ShareEnv) -> None:
         """
@@ -448,7 +528,7 @@ class TestCaching:
         client = share_env["client"]
         last_modified = client.get(self._url(share_env)).headers["last-modified"]
 
-        def status(headers: Dict[str, str]) -> int:
+        def status(headers: dict[str, str]) -> int:
             return client.get(self._url(share_env), headers=headers).status_code
 
         assert status({"If-Modified-Since": last_modified}) == 304
@@ -580,7 +660,7 @@ class TestCaching:
         client = share_env["client"]
         before = client.get(self._url(share_env)).headers["etag"]
 
-        import app.share.routes as routes
+        from app.share import routes
 
         real_open = routes.open_without_pictopy
 
