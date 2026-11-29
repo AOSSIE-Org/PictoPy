@@ -73,10 +73,8 @@ def db_create_faces_table() -> None:
             )
         """
         )
-        # Legacy databases only: they predate the column above, and
-        # CREATE IF NOT EXISTS will not add it to a table that already exists.
-        # No CHECK enforcing the exclusive arc -- SQLite cannot ALTER one in, so
-        # fresh and migrated databases would end up with different schemas.
+        # Legacy databases predate frame_id and CREATE IF NOT EXISTS won't add it. No CHECK for
+        # the exclusive arc: SQLite can't ALTER one in, so fresh and migrated schemas would differ.
         cursor.execute("PRAGMA table_info(faces)")
         if "frame_id" not in {row[1] for row in cursor.fetchall()}:
             cursor.execute(
@@ -455,9 +453,8 @@ def db_update_face_cluster_ids_batch(
         cursor = conn.cursor()
     assert cursor is not None
 
-    # 1. Prepare update data outside the DB transaction.
-    # mapping.get() calls could raise AttributeError if mappings are malformed;
-    # these are not sqlite3 errors and must be caught before the transaction.
+    # Build rows before the transaction: a malformed mapping raises AttributeError,
+    # which the sqlite3.Error handler below would not catch.
     try:
         update_data = [
             (mapping.get("cluster_id"), mapping.get("face_id"))
@@ -469,7 +466,7 @@ def db_update_face_cluster_ids_batch(
         logger.error(f"Failed to prepare face cluster update data: {e}")
         raise
 
-    # 2. Database transaction — only pure DB operations here, so sqlite3.Error is safe.
+    # Only DB calls in here, so catching sqlite3.Error is enough.
     try:
         cursor.executemany(
             """

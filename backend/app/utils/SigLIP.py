@@ -31,7 +31,7 @@ def siglip_util_preprocess_image(img_path: str, resolution: int) -> np.ndarray |
         # Convert to numpy array and normalize to [0, 1]
         img_np = np.asarray(img).astype(np.float32) / 255.0
 
-        # Normalize: (x - 0.5) / 0.5 (SigLIP mean=std=0.5 per channel)
+        # SigLIP normalizes with mean = std = 0.5 per channel.
         img_np = (img_np - 0.5) / 0.5
 
         # Transpose HWC -> CHW
@@ -62,11 +62,8 @@ def siglip_util_tokenize_query(query: str) -> tuple[np.ndarray, np.ndarray]:
 
     current_key = get_siglip2_tokenizer_key(SIGLIP2_ACTIVE_CHECKPOINT)
 
-    # Lock around the check-load-assign sequence only: without it, two
-    # threads racing on a cold/stale cache could both load a tokenizer and
-    # interleave their _tokenizer/_tokenizer_key assignments, leaving the
-    # pair mismatched. encode() itself doesn't touch the cache, so it runs
-    # outside the lock on a captured local -- no need to serialize it.
+    # Guards check-load-assign only, so racing threads can't leave _tokenizer and
+    # _tokenizer_key mismatched. encode() never touches the cache, so it runs outside.
     with _tokenizer_lock:
         if _tokenizer is None or _tokenizer_key != current_key:
             tokenizer_path = get_model_path(current_key)
@@ -87,9 +84,8 @@ def siglip_util_tokenize_query(query: str) -> tuple[np.ndarray, np.ndarray]:
         1, SIGLIP2_TEXT_MAX_LENGTH
     )
 
-    # attention_mask: np.ones, NOT encoding's mask.
-    # SigLIP trains fixed-length without pad masking; ONNX export validated with all-ones mask.
-    # Encoding's real mask (zeros on padding) would deviate from validated numbers.
+    # All ones, not the encoding's mask: SigLIP trains fixed-length without pad
+    # masking, and the ONNX export was validated against an all-ones mask.
     attention_mask = np.ones((1, SIGLIP2_TEXT_MAX_LENGTH), dtype=np.int64)
 
     return input_ids, attention_mask

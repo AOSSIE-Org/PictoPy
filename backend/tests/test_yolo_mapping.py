@@ -68,7 +68,7 @@ class TestCreateYOLOClassesTable:
         set_class_names(monkeypatch, ["old-person", "old-car"])
         db_create_YOLO_classes_table()
 
-        # Same ids, new names -> INSERT OR REPLACE overwrites in place
+        # Same ids, new names: the upsert overwrites them in place.
         set_class_names(monkeypatch, ["person", "car"])
         db_create_YOLO_classes_table()
 

@@ -56,7 +56,7 @@ export const AlbumDetail = () => {
   const [selectedImages, setSelectedImages] = useState<Set<string>>(new Set());
   const [isSelectionMode, setIsSelectionMode] = useState(false);
 
-  // Get password from navigation state if album is locked
+  // Locked albums pass their password through navigation state.
   const password = location.state?.password;
 
   const { data: albumData, isLoading: isLoadingAlbum } = usePictoQuery({

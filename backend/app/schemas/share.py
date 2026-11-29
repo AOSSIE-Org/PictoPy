@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, field_validator
 from app.share.registry import PASSWORD_MAX_BYTES
 
 # ##############################
-# Request Handler
+# Request Models
 # ##############################
 
 
@@ -26,7 +26,7 @@ class CreateShareRequest(BaseModel):
 
 
 # ##############################
-# Response Handler
+# Response Models
 # ##############################
 
 
