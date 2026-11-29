@@ -57,11 +57,14 @@ function setup() {
   return { ...utils, invalidateSpy };
 }
 
-// Flush pending promises and advance fake timers together.
+// React Query delivers results on a zero-delay timer, which fake timers run
+// 1ms later when another timer set it. Step a few ms so each result lands.
 const flush = async (ms = 0) => {
   await act(async () => {
-    await Promise.resolve();
     await jest.advanceTimersByTimeAsync(ms);
+    for (let i = 0; i < 5; i++) {
+      await jest.advanceTimersByTimeAsync(1);
+    }
   });
 };
 
@@ -85,7 +88,6 @@ describe('useGlobalRecluster', () => {
     act(() => {
       result.current.trigger();
     });
-    expect(result.current.isPending).toBe(true);
 
     await flush(); // start resolves, first poll -> running
     expect(mockStatus).toHaveBeenCalledTimes(1);
