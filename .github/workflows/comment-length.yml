@@ -72,7 +72,7 @@ jobs:
             const issue = { ...repo, issue_number: number };
             const comments = await github.paginate(github.rest.issues.listComments, issue);
             const existing = comments.find(
-              c => c.user.type === "Bot" && c.body.includes(marker)
+              c => c.user.login === "github-actions[bot]" && c.body.startsWith(marker)
             );
 
             if (body && existing) {
