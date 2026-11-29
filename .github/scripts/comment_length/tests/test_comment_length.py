@@ -133,6 +133,33 @@ const example = `
     assert list(comment_blocks(source, "slash")) == [(7, 7, 1)]
 
 
+def test_a_template_ending_in_an_escaped_backslash_closes() -> None:
+    source = lines(
+        r"""
+const path = `C:\\`;
+// first reason
+// second reason
+// third reason
+// fourth reason
+"""
+    )
+    assert list(comment_blocks(source, "slash")) == [(2, 5, 4)]
+
+
+def test_backticks_in_strings_and_comments_do_not_open_a_template() -> None:
+    source = lines(
+        """
+const tick = "`";
+const other = '`'; // a ` in a comment
+// first reason
+// second reason
+// third reason
+// fourth reason
+"""
+    )
+    assert list(comment_blocks(source, "slash")) == [(3, 6, 4)]
+
+
 def test_long_blocks_only_reports_blocks_the_pr_touches() -> None:
     source = lines(
         """
@@ -227,6 +254,8 @@ if __name__ == "__main__":
     test_jsdoc_frame_and_lint_directives_do_not_count()
     test_jsx_and_rust_doc_comments_are_blocks()
     test_template_literal_lines_are_not_comments()
+    test_a_template_ending_in_an_escaped_backslash_closes()
+    test_backticks_in_strings_and_comments_do_not_open_a_template()
     test_long_blocks_only_reports_blocks_the_pr_touches()
     test_an_interior_edit_to_a_block_comment_is_found()
     test_three_line_blocks_are_fine()

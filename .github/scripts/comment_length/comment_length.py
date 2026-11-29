@@ -38,7 +38,6 @@ RULE = re.compile(r"^[-=#*~_/+.\s]*$")
 DIRECTIVE = re.compile(
     r"^(eslint-|@ts-|prettier-ignore|noqa|type:\s*ignore|pragma|pylint:|fmt:|isort:|mypy:|#region|#endregion)"
 )
-TEMPLATE_QUOTE = re.compile(r"(?<!\\)`")
 
 
 class Finding(TypedDict):
@@ -103,6 +102,30 @@ def _python_comment_lines(source: list[str]) -> set[int] | None:
     return found
 
 
+def _template_open_after(line: str, in_template: bool) -> bool:
+    """Whether a JS/TS template literal is still open at the end of this line."""
+    quote = ""
+    i = 0
+    while i < len(line):
+        char = line[i]
+        if char == "\\":
+            # A backslash escapes the next character, so pairs of them escape nothing.
+            i += 2
+            continue
+        if in_template:
+            in_template = char != "`"
+        elif quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "`":
+            in_template = True
+        elif line.startswith(("//", "/*"), i):
+            break
+        i += 1
+    return in_template
+
+
 def comment_blocks(source: list[str], style: str) -> Iterator[tuple[int, int, int]]:
     """Yield (first line, last line, content lines) for each run of full-line comments."""
     # The tokenizer tells strings from comments; quote counting is only a fallback.
@@ -131,9 +154,8 @@ def comment_blocks(source: list[str], style: str) -> Iterator[tuple[int, int, in
             in_block = "*/" not in text[2:]
         else:
             is_comment = text.startswith("//")
-        # An odd number of unescaped backticks opens or closes a template literal.
-        if style == "slash" and not is_comment and len(TEMPLATE_QUOTE.findall(raw)) % 2:
-            in_template = not in_template
+        if style == "slash" and not is_comment:
+            in_template = _template_open_after(raw, in_template)
 
         if is_comment:
             if not start:
