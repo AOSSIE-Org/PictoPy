@@ -1,11 +1,41 @@
 # ruff: noqa: E402 -- app imports must follow the database guard below.
 import pytest
 import os
+import sqlite3
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
+
+from platformdirs import user_data_dir
 
 # settings.py picks the database once, at import, and only this flag points it
 # away from the user's live library. Set before any app import so a local run
 # can never migrate or write to it.
 os.environ["GITHUB_ACTIONS"] = "true"
+
+_LIVE_LIBRARY_DIR = Path(user_data_dir("PictoPy")).resolve()
+_sqlite_connect = sqlite3.connect
+
+
+def _connect_outside_live_library(
+    database: Any, *args: Any, **kwargs: Any
+) -> sqlite3.Connection:
+    # Checked on every connect, before SQLite creates or opens the file, so no
+    # test can reach the live library whatever ran before it.
+    target = os.fsdecode(database)
+    if kwargs.get("uri") or (len(args) > 6 and args[6]):
+        target = url2pathname(urlsplit(target).path)
+    if target not in ("", ":memory:") and Path(target).resolve().is_relative_to(
+        _LIVE_LIBRARY_DIR
+    ):
+        raise RuntimeError(
+            f"refusing to open {target}: it is inside the live PictoPy library"
+        )
+    return _sqlite_connect(database, *args, **kwargs)
+
+
+sqlite3.connect = _connect_outside_live_library  # type: ignore[assignment]
 
 from app.config import settings
 
