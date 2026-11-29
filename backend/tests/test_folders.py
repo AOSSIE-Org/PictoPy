@@ -40,6 +40,10 @@ from app.database.images import db_create_images_table
 from app.database.videos import db_create_videos_table
 from app.database.yolo_mapping import db_create_YOLO_classes_table
 
+# ##############################
+# Pytest Fixtures
+# ##############################
+
 
 @pytest.fixture(scope="function")
 def test_db(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
@@ -149,10 +153,17 @@ def sample_folder_details():
     ]
 
 
+# ##############################
+# Test Classes
+# ##############################
+
+
 class TestFoldersAPI:
     """Test class for Folders API endpoints."""
 
+    # ============================================================================
     # POST /folders/add-folder - Add Folder Tests
+    # ============================================================================
 
     @patch("app.routes.folders.folder_util_add_folder_tree")
     @patch("app.routes.folders.db_update_parent_ids_for_subtree")
@@ -400,7 +411,9 @@ class TestFoldersAPI:
         index_future.set_result(True)
         app_state.executor.submit.assert_called_once()
 
+    # ============================================================================
     # POST /folders/enable-ai-tagging - Enable AI Tagging Tests
+    # ============================================================================
 
     @patch("app.routes.folders.db_enable_ai_tagging_batch")
     def test_enable_ai_tagging_success(self, mock_enable_batch, client):
@@ -484,7 +497,9 @@ class TestFoldersAPI:
         app_state = client.app.state
         app_state.executor.submit.assert_called_once()
 
+    # ============================================================================
     # POST /folders/disable-ai-tagging - Disable AI Tagging Tests
+    # ============================================================================
 
     @patch("app.routes.folders.db_disable_ai_tagging_batch")
     def test_disable_ai_tagging_success(self, mock_disable_batch, client):
@@ -579,7 +594,9 @@ class TestFoldersAPI:
         app_state = client.app.state
         app_state.executor.submit.assert_not_called()
 
+    # ============================================================================
     # DELETE /folders/delete-folders - Delete Folders Tests
+    # ============================================================================
 
     @patch("app.routes.folders.db_delete_folders_batch")
     def test_delete_folders_success(self, mock_delete_batch, client):
@@ -747,7 +764,9 @@ class TestFoldersAPI:
         assert data["detail"]["success"] is False
         assert data["detail"]["error"] == "Internal server error"
 
+    # ============================================================================
     # GET /folders/all-folders - Get All Folders Tests
+    # ============================================================================
 
     @patch("app.routes.folders.db_get_all_folder_details")
     def test_get_all_folders_success(
@@ -803,7 +822,9 @@ class TestFoldersAPI:
         assert data["detail"]["success"] is False
         assert data["detail"]["error"] == "Internal server error"
 
+    # ============================================================================
     # Edge Cases and Error Handling Tests
+    # ============================================================================
 
     def test_add_folder_malformed_json(self, client):
         """Test adding folder with malformed JSON."""
@@ -850,6 +871,10 @@ class TestFoldersAPI:
         data = response.json()
         assert data["success"] is True
         assert data["data"]["updated_count"] == 0
+
+    # ============================================================================
+    # Unit Tests
+    # ============================================================================
 
 
 class TestFoldersUnit:
@@ -1466,6 +1491,9 @@ class TestFoldersUnit:
         }
 
 
+# ============================================================================
+# Integration & Workflow Tests
+# ============================================================================
 class TestFoldersIntegration:
     @patch("app.routes.folders.folder_util_add_folder_tree")
     @patch("app.routes.folders.db_update_parent_ids_for_subtree")

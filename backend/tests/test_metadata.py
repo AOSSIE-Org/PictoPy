@@ -13,6 +13,10 @@ from app.database.metadata import (
     db_update_metadata,
 )
 
+# ##############################
+# Pytest Fixtures
+# ##############################
+
 
 @pytest.fixture(scope="function")
 def test_db(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
@@ -66,6 +70,11 @@ class RollbackSpy:
         return getattr(self._conn, name)
 
 
+# ##############################
+# Table creation
+# ##############################
+
+
 class TestCreateMetadataTable:
     def test_seeds_a_single_empty_row(self, test_db):
         assert stored_rows(test_db) == [("{}",)]
@@ -89,6 +98,11 @@ class TestCreateMetadataTable:
                 db_create_metadata_table()
 
 
+# ##############################
+# Reading metadata
+# ##############################
+
+
 class TestGetMetadata:
     def test_returns_none_without_a_row(self, test_db):
         write_raw(test_db, "DELETE FROM metadata")
@@ -101,6 +115,11 @@ class TestGetMetadata:
     def test_returns_none_for_invalid_json(self, test_db):
         write_raw(test_db, "UPDATE metadata SET metadata = ?", ("{invalid-json",))
         assert db_get_metadata() is None
+
+
+# ##############################
+# Updating metadata
+# ##############################
 
 
 class TestUpdateMetadata:

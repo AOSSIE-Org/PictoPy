@@ -487,6 +487,7 @@ class TestMalformedPackets:
 
 
 # --- the namespace spelled some other way, in packets that cannot be parsed --
+#
 # A parsed tree resolves every spelling; unparseable packets can still hide ours in
 # character references, entities or UTF-16/32, which only another tool produces.
 
