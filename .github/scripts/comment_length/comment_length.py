@@ -38,7 +38,6 @@ RULE = re.compile(r"^[-=#*~_/+.\s]*$")
 DIRECTIVE = re.compile(
     r"^(eslint-|@ts-|prettier-ignore|noqa|type:\s*ignore|pragma|pylint:|fmt:|isort:|mypy:|#region|#endregion)"
 )
-COMMENT_START = re.compile(r"^\s*(#|//|/\*|\{/\*|\*)")
 TEMPLATE_QUOTE = re.compile(r"(?<!\\)`")
 
 
@@ -240,11 +239,6 @@ def find_long_comments(repo: str, number: int, token: str) -> list[Finding]:
         if style is None or file["status"] == "removed" or not file.get("patch"):
             continue
         added = added_lines(file["patch"])
-        added_text = [
-            row[1:] for row in file["patch"].split("\n") if row.startswith("+")
-        ]
-        if not any(COMMENT_START.match(text) for text in added_text):
-            continue
         source = (
             _get(file["contents_url"], token, raw=True)
             .decode("utf-8", "replace")

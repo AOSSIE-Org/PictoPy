@@ -1,5 +1,6 @@
 """Run from .github/scripts/comment_length with: python -m tests.test_comment_length"""
 
+import comment_length
 from comment_length import (
     MARKER,
     MAX_ROWS,
@@ -152,6 +153,28 @@ x = 1
     assert long_blocks(source, "hash", added={5}) == []
 
 
+def test_an_interior_edit_to_a_block_comment_is_found() -> None:
+    # The edited line has no comment marker, so the whole file has to be scanned.
+    source = "/*\none\ntwo\nthree\nfour\nfive\n*/\nconst a = 1;"
+    patch = "@@ -1,8 +1,8 @@\n /*\n one\n-tow\n+two\n three\n four\n five\n */\n const a = 1;"
+    files = [
+        {
+            "filename": "frontend/src/a.ts",
+            "status": "modified",
+            "patch": patch,
+            "contents_url": "unused",
+        }
+    ]
+    saved = comment_length.pr_files, comment_length._get
+    comment_length.pr_files = lambda *_args: iter(files)  # type: ignore[assignment]
+    comment_length._get = lambda *_args, **_kwargs: source.encode()  # type: ignore[assignment]
+    try:
+        found = comment_length.find_long_comments(REPO, 1, "token")
+    finally:
+        comment_length.pr_files, comment_length._get = saved
+    assert found == [finding("frontend/src/a.ts", 1, 7, 5)]
+
+
 def test_three_line_blocks_are_fine() -> None:
     source = lines("# one\n# two\n# three\nx = 1")
     assert long_blocks(source, "hash", added={1, 2, 3}) == []
@@ -205,6 +228,7 @@ if __name__ == "__main__":
     test_jsx_and_rust_doc_comments_are_blocks()
     test_template_literal_lines_are_not_comments()
     test_long_blocks_only_reports_blocks_the_pr_touches()
+    test_an_interior_edit_to_a_block_comment_is_found()
     test_three_line_blocks_are_fine()
     test_render_comment_returns_none_without_findings()
     test_render_comment_links_each_block_and_splits_by_length()
