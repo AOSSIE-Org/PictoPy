@@ -1,0 +1,176 @@
+"""Run from .github/scripts/comment_length with: python -m tests.test_comment_length"""
+
+from comment_length import (
+    MARKER,
+    MAX_ROWS,
+    Finding,
+    added_lines,
+    comment_blocks,
+    comment_style,
+    long_blocks,
+    render_comment,
+)
+
+REPO = "AOSSIE-Org/PictoPy"
+SHA = "abc123"
+
+
+def lines(text: str) -> list[str]:
+    return text.strip("\n").split("\n")
+
+
+def finding(path: str, start: int, end: int, count: int) -> Finding:
+    return {"path": path, "start": start, "end": end, "lines": count}
+
+
+def test_comment_style_by_extension_and_skips_generated_code() -> None:
+    assert comment_style("backend/app/main.py") == "hash"
+    assert comment_style("frontend/src/App.tsx") == "slash"
+    assert comment_style("frontend/src-tauri/src/main.rs") == "slash"
+    assert comment_style("docs/index.md") is None
+    assert comment_style("frontend/src/components/ui/button.tsx") is None
+    assert comment_style("frontend/dist/assets/index.js") is None
+
+
+def test_added_lines_follows_hunk_positions() -> None:
+    patch = "\n".join(
+        [
+            "@@ -1,3 +1,4 @@",
+            " keep",
+            "-old",
+            "+new one",
+            "+new two",
+            " keep",
+            "@@ -20,2 +21,3 @@",
+            " keep",
+            "+late",
+            " keep",
+        ]
+    )
+    assert added_lines(patch) == {2, 3, 22}
+
+
+def test_python_block_counts_words_not_separator_rules() -> None:
+    source = lines(
+        """
+# ##############################
+# Request Models
+# ##############################
+x = 1
+"""
+    )
+    assert list(comment_blocks(source, "hash")) == [(1, 3, 1)]
+
+
+def test_python_ignores_hash_lines_inside_docstrings() -> None:
+    source = lines(
+        '''
+def f():
+    """
+    # not a comment
+    # still not one
+    # nor this
+    # nor this
+    """
+'''
+    )
+    assert list(comment_blocks(source, "hash")) == []
+
+
+def test_jsdoc_frame_and_lint_directives_do_not_count() -> None:
+    source = lines(
+        """
+/**
+ * One.
+ * Two.
+ */
+// eslint-disable-next-line no-console
+const a = 1;
+"""
+    )
+    assert list(comment_blocks(source, "slash")) == [(1, 5, 2)]
+
+
+def test_jsx_and_rust_doc_comments_are_blocks() -> None:
+    jsx = lines("{/* Title */}\n<h1 />")
+    rust = lines("/// One.\n/// Two.\n///\n/// Three.\nfn f() {}")
+    assert list(comment_blocks(jsx, "slash")) == [(1, 1, 1)]
+    assert list(comment_blocks(rust, "slash")) == [(1, 4, 3)]
+
+
+def test_long_blocks_only_reports_blocks_the_pr_touches() -> None:
+    source = lines(
+        """
+# one
+# two
+# three
+# four
+x = 1
+# a
+# b
+# c
+# d
+# e
+"""
+    )
+    assert long_blocks(source, "hash", added={2}) == [(1, 4, 4)]
+    assert long_blocks(source, "hash", added={6}) == [(6, 10, 5)]
+    assert long_blocks(source, "hash", added={5}) == []
+
+
+def test_three_line_blocks_are_fine() -> None:
+    source = lines("# one\n# two\n# three\nx = 1")
+    assert long_blocks(source, "hash", added={1, 2, 3}) == []
+
+
+def test_render_comment_returns_none_without_findings() -> None:
+    assert render_comment([], REPO, SHA) is None
+
+
+def test_render_comment_links_each_block_and_splits_by_length() -> None:
+    body = render_comment(
+        [
+            finding("backend/app/a.py", 10, 15, 6),
+            finding("frontend/src/b.tsx", 3, 6, 4),
+        ],
+        REPO,
+        SHA,
+    )
+    assert body is not None
+    assert body.startswith(MARKER)
+    assert body.index("Please trim") < body.index("backend/app/a.py")
+    assert body.index("Worth a second look") < body.index("frontend/src/b.tsx")
+    assert f"https://github.com/{REPO}/blob/{SHA}/backend/app/a.py#L10-L15" in body
+    assert "| 10-15 | 6 |" in body
+
+
+def test_render_comment_keeps_file_names_from_breaking_the_table() -> None:
+    body = render_comment([finding("a|b`[x](y).py", 1, 5, 5)], REPO, SHA)
+    assert body is not None
+    row = next(line for line in body.split("\n") if line.startswith("| ["))
+    assert row.count("|") == 4
+    assert "[x](y)" not in row
+
+
+def test_render_comment_caps_the_number_of_rows() -> None:
+    many = [finding(f"backend/app/f{i}.py", 1, 5, 5) for i in range(MAX_ROWS + 5)]
+    body = render_comment(many, REPO, SHA)
+    assert body is not None
+    assert sum(line.startswith("| [") for line in body.split("\n")) == MAX_ROWS
+    assert "...and 5 more." in body
+
+
+if __name__ == "__main__":
+    test_comment_style_by_extension_and_skips_generated_code()
+    test_added_lines_follows_hunk_positions()
+    test_python_block_counts_words_not_separator_rules()
+    test_python_ignores_hash_lines_inside_docstrings()
+    test_jsdoc_frame_and_lint_directives_do_not_count()
+    test_jsx_and_rust_doc_comments_are_blocks()
+    test_long_blocks_only_reports_blocks_the_pr_touches()
+    test_three_line_blocks_are_fine()
+    test_render_comment_returns_none_without_findings()
+    test_render_comment_links_each_block_and_splits_by_length()
+    test_render_comment_keeps_file_names_from_breaking_the_table()
+    test_render_comment_caps_the_number_of_rows()
+    print("All tests passed.")
