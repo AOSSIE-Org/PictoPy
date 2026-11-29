@@ -70,6 +70,8 @@ export function useGlobalRecluster(): UseGlobalReclusterResult {
     staleTime: Infinity,
     refetchInterval: (query) =>
       query.state.data?.data?.status === 'running' ? POLL_INTERVAL_MS : false,
+    // A minimized window must keep polling, or the result can be reaped first.
+    refetchIntervalInBackground: true,
   });
 
   const { mutate } = start;

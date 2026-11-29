@@ -1,6 +1,10 @@
 import React from 'react';
 import { renderHook, act } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  QueryClient,
+  QueryClientProvider,
+  focusManager,
+} from '@tanstack/react-query';
 import { useGlobalRecluster } from '@/hooks/useGlobalRecluster';
 import {
   startGlobalReclustering,
@@ -120,6 +124,25 @@ describe('useGlobalRecluster', () => {
 
     expect(mockStatus).toHaveBeenCalledTimes(1);
     expect(result.current.isSuccess).toBe(true);
+  });
+
+  test('keeps polling while the window is in the background', async () => {
+    mockStart.mockResolvedValue(startOk);
+    mockStatus.mockResolvedValueOnce(running).mockResolvedValueOnce(complete);
+    focusManager.setFocused(false);
+    try {
+      const { result } = setup();
+      act(() => {
+        result.current.trigger();
+      });
+      await flush();
+      await flush(POLL_INTERVAL_MS);
+
+      expect(mockStatus).toHaveBeenCalledTimes(2);
+      expect(result.current.isSuccess).toBe(true);
+    } finally {
+      focusManager.setFocused(undefined);
+    }
   });
 
   test('sets an error when the job reports failure', async () => {
