@@ -100,6 +100,28 @@ describe('useGlobalRecluster', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['clusters'] });
   });
 
+  test('does not poll a finished run again, even on window focus', async () => {
+    mockStart.mockResolvedValue(startOk);
+    mockStatus.mockResolvedValueOnce(complete);
+
+    const { result } = setup();
+    act(() => {
+      result.current.trigger();
+    });
+    await flush();
+    expect(result.current.isSuccess).toBe(true);
+
+    // Once the backend reaps the result, a refetch would turn this into a 404.
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await flush(POLL_INTERVAL_MS * 3);
+
+    expect(mockStatus).toHaveBeenCalledTimes(1);
+    expect(result.current.isSuccess).toBe(true);
+  });
+
   test('sets an error when the job reports failure', async () => {
     mockStart.mockResolvedValue(startOk);
     mockStatus.mockResolvedValue(errored);
