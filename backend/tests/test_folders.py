@@ -35,6 +35,7 @@ from app.database.folders import (
     db_get_all_folder_ids,
     db_get_all_folders,
     db_find_parent_folder_id,
+    db_get_excluded_folders,
 )
 from app.database.images import db_create_images_table
 from app.database.videos import db_create_videos_table
@@ -1499,6 +1500,127 @@ class TestFoldersUnit:
 # ============================================================================
 # Integration & Workflow Tests
 # ============================================================================
+class TestRemovedSubfolderSync:
+    """Sync must respect subfolders the user removed from the library."""
+
+    @pytest.fixture
+    def library(self, client, tmp_path):
+        """main/X/Y added to the library through the API."""
+        main = tmp_path / "main"
+        (main / "X" / "Y").mkdir(parents=True)
+        self._add(client, main)
+        return main
+
+    def _add(self, client, path):
+        response = client.post("/folders/add-folder", json={"folder_path": str(path)})
+        assert response.status_code == 200
+
+    def _ids(self):
+        return {path: folder_id for folder_id, path in self._rows()}
+
+    def _rows(self):
+        return db_get_folder_ids_by_path_prefix("")
+
+    def _remove(self, client, path, keep_subfolders=True):
+        response = client.request(
+            "DELETE",
+            "/folders/delete-folders",
+            json={
+                "folder_ids": [self._ids()[str(path)]],
+                "keep_subfolders": keep_subfolders,
+            },
+        )
+        assert response.status_code == 200
+
+    def _sync(self, client, path):
+        response = client.post(
+            "/folders/sync-folder",
+            json={"folder_path": str(path), "folder_id": self._ids()[str(path)]},
+        )
+        assert response.status_code == 200
+        return response.json()["data"]
+
+    def test_kept_subfolder_survives_sync(self, client, library, test_db):
+        kept = library / "X" / "Y"
+        kept_id = self._ids()[str(kept)]
+        conn = sqlite3.connect(test_db)
+        conn.execute(
+            "INSERT INTO images (id, path, folder_id) VALUES (?, ?, ?)",
+            ("photo", str(kept / "y.png"), kept_id),
+        )
+        conn.commit()
+        conn.close()
+        self._remove(client, library / "X")
+
+        data = self._sync(client, library)
+
+        assert data["deleted_count"] == 0
+        assert self._ids()[str(kept)] == kept_id
+        conn = sqlite3.connect(test_db)
+        images = conn.execute("SELECT id, folder_id FROM images").fetchall()
+        conn.close()
+        assert images == [("photo", kept_id)]
+
+    @pytest.mark.parametrize("keep_subfolders", [True, False])
+    def test_removed_subfolder_stays_removed(self, client, library, keep_subfolders):
+        self._remove(client, library / "X", keep_subfolders)
+
+        data = self._sync(client, library)
+
+        assert data["added_count"] == 0
+        assert str(library / "X") not in self._ids()
+        assert (str(library / "X" / "Y") in self._ids()) is keep_subfolders
+
+    def test_folder_missing_from_disk_is_deleted_and_not_excluded(
+        self, client, library
+    ):
+        shutil.rmtree(library / "X")
+
+        self._sync(client, library)
+
+        assert set(self._ids()) == {str(library)}
+        assert db_get_excluded_folders() == set()
+
+    def test_kept_subfolder_deleted_from_disk_is_removed(self, client, library):
+        self._remove(client, library / "X")
+        shutil.rmtree(library / "X" / "Y")
+
+        self._sync(client, library)
+
+        assert set(self._ids()) == {str(library)}
+
+    def test_recreated_folder_is_imported(self, client, library):
+        self._remove(client, library / "X", keep_subfolders=False)
+        shutil.rmtree(library / "X")
+        self._sync(client, library)
+        (library / "X").mkdir()
+
+        self._sync(client, library)
+
+        assert str(library / "X") in self._ids()
+
+    def test_adding_removed_folder_again_restores_it(self, client, library):
+        removed, kept = library / "X", library / "X" / "Y"
+        kept_id = self._ids()[str(kept)]
+        self._remove(client, removed)
+
+        self._add(client, removed)
+        data = self._sync(client, removed)
+
+        assert db_get_excluded_folders() == set()
+        assert data["added_count"] == 0
+        assert self._ids()[str(kept)] == kept_id
+        children = db_get_direct_child_folders(self._ids()[str(removed)])
+        assert children == [(kept_id, str(kept))]
+
+    def test_removing_top_folder_clears_exclusions(self, client, library):
+        self._remove(client, library / "X", keep_subfolders=False)
+
+        self._remove(client, library)
+
+        assert db_get_excluded_folders() == set()
+
+
 class TestFoldersIntegration:
     @patch("app.routes.folders.folder_util_add_folder_tree")
     @patch("app.routes.folders.db_update_parent_ids_for_subtree")
