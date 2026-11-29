@@ -36,8 +36,8 @@ def _width_or_height_changed() -> str:
     )
 
 
-# Writes that can change exported data. Triggers only UPDATE state rows: an INSERT mid
-# cascade-delete breaks the FK. "UPDATE OF" fires on no-op writes, so each checks for a change.
+# Writes that can change exported data. Triggers that can fire mid cascade-delete only UPDATE
+# state rows: an INSERT there breaks the FK. "UPDATE OF" fires on no-ops, so each checks for a change.
 _TRIGGERS: List[Tuple[str, str]] = [
     (
         "xmp_images_insert",
