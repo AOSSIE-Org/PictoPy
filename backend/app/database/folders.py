@@ -320,22 +320,24 @@ def db_reattach_subfolders(root_path: FolderPath) -> None:
     Point folders under root_path back at their real parent, if it is in the
     library. Removing a folder but keeping its subfolders moves them higher up.
     """
-    root = os.path.abspath(root_path)
+    root = _normalise_path(root_path)
     # join, not + os.sep: a filesystem root already ends in a separator.
     prefix = os.path.join(root, "")
     conn = _connect()
     try:
-        ids = {
-            path: folder_id
+        # A list, so rows differing only by case are each re-attached.
+        rows = [
+            (folder_id, _normalise_path(path))
             for folder_id, path in conn.execute(
                 "SELECT folder_id, folder_path FROM folders"
             ).fetchall()
-        }
+        ]
+        ids = {path: folder_id for folder_id, path in rows}
         conn.executemany(
             "UPDATE folders SET parent_folder_id = ? WHERE folder_id = ?",
             [
                 (ids[os.path.dirname(path)], folder_id)
-                for path, folder_id in ids.items()
+                for folder_id, path in rows
                 if path != root
                 and path.startswith(prefix)
                 and os.path.dirname(path) in ids

@@ -1640,6 +1640,24 @@ class TestRemovedSubfolderSync:
         assert db_get_direct_child_folders("root") == [("parent", parent)]
         assert db_get_direct_child_folders("parent") == [("child", child)]
 
+    def test_reattach_ignores_case_where_paths_do(self, test_db, monkeypatch):
+        # Stand in for Windows, where the same folder can arrive in another case.
+        monkeypatch.setattr("os.path.normcase", str.lower)
+        root = os.path.abspath(os.sep)
+        added_again = os.path.join(root, "photos", "x")
+        kept = os.path.join(root, "Photos", "X", "Y")
+        db_insert_folders_batch(
+            [
+                ("top", root, None, 0, False, None),
+                ("again", added_again, "top", 0, False, None),
+                ("kept", kept, "top", 0, False, None),
+            ]
+        )
+
+        folder_util_restore_removed_folders(added_again)
+
+        assert db_get_direct_child_folders("again") == [("kept", kept)]
+
     def test_removing_top_folder_clears_exclusions(self, client, library):
         self._remove(client, library / "X", keep_subfolders=False)
 
