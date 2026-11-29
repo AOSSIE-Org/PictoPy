@@ -1,6 +1,17 @@
-from pydantic import BaseModel, Field, field_validator
-from typing import Optional, List
+from pydantic import AfterValidator, BaseModel, Field, field_validator
+from typing import Annotated, Optional, List
 from pydantic_core.core_schema import ValidationInfo
+
+
+def _strip_non_blank(value: str) -> str:
+    # min_length counts the spaces, so "   " would otherwise get through.
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError("must not be blank")
+    return cleaned
+
+
+NonBlankStr = Annotated[str, AfterValidator(_strip_non_blank)]
 
 
 class Album(BaseModel):
@@ -22,7 +33,7 @@ class Album(BaseModel):
 
 
 class CreateAlbumRequest(BaseModel):
-    name: str = Field(..., min_length=1)
+    name: NonBlankStr = Field(..., min_length=1)
     description: Optional[str] = ""
     is_locked: bool = False
     password: Optional[str] = None
@@ -35,21 +46,12 @@ class CreateAlbumRequest(BaseModel):
 
 
 class CreateAlbumFromMemoryRequest(BaseModel):
-    memory_id: str = Field(..., min_length=1)
-    name: str = Field(..., min_length=1)
-
-    @field_validator("memory_id", "name")
-    def check_not_blank(cls, value: str) -> str:
-        # min_length counts the spaces, so "   " would otherwise get through
-        # and create an album with a blank name.
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("must not be blank")
-        return cleaned
+    memory_id: NonBlankStr = Field(..., min_length=1)
+    name: NonBlankStr = Field(..., min_length=1)
 
 
 class UpdateAlbumRequest(BaseModel):
-    name: str
+    name: NonBlankStr
     description: Optional[str] = ""
     is_locked: bool
     current_password: Optional[str] = None
