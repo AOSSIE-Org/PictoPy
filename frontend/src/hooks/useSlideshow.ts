@@ -5,13 +5,14 @@ export const useSlideshow = (
   onNextImage: () => void,
   onLoopToStart?: () => void,
   currentIndex?: number,
+  isPaused = false,
 ) => {
   const [isSlideshowActive, setIsSlideshowActive] = useState(false);
 
   useEffect(() => {
     let slideshowInterval: NodeJS.Timeout | null = null;
 
-    if (isSlideshowActive && totalImages > 1) {
+    if (isSlideshowActive && !isPaused && totalImages > 1) {
       slideshowInterval = setInterval(() => {
         // Loop back to first image when at the end
         if (
@@ -33,6 +34,7 @@ export const useSlideshow = (
     };
   }, [
     isSlideshowActive,
+    isPaused,
     totalImages,
     onNextImage,
     onLoopToStart,
