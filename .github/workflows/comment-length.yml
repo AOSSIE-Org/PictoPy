@@ -1,0 +1,91 @@
+name: Comment Length
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+
+# Each job asks for only what it needs, so the job that reads the PR cannot write.
+permissions: {}
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    concurrency:
+      group: comment-length-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    outputs:
+      comment: ${{ steps.measure.outputs.comment }}
+
+    steps:
+      # pull_request_target checks out the base branch, so only merged code runs here.
+      - name: Checkout repo
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Find long comment blocks
+        id: measure
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 .github/scripts/comment_length/comment_length.py "$GITHUB_REPOSITORY" "$PR_NUMBER" "$HEAD_SHA" comment.md
+          {
+            echo "comment<<COMMENT_EOF"
+            cat comment.md
+            echo "COMMENT_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+  post-comment:
+    needs: measure
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    # One writer per PR at a time, so two runs cannot both create a comment.
+    concurrency:
+      group: comment-length-comment-${{ github.event.pull_request.number }}
+      queue: max
+
+    steps:
+      - name: Post, update or remove the comment
+        uses: actions/github-script@v7
+        env:
+          COMMENT: ${{ needs.measure.outputs.comment }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        with:
+          script: |
+            // Must match MARKER in .github/scripts/comment_length/comment_length.py.
+            const marker = "<!-- pictopy-comment-length -->";
+            const body = process.env.COMMENT.trim();
+            const repo = { owner: context.repo.owner, repo: context.repo.repo };
+            const number = context.payload.pull_request.number;
+
+            // A newer push runs the check again; this result describes older code.
+            const { data: pr } = await github.rest.pulls.get({ ...repo, pull_number: number });
+            if (pr.head.sha !== process.env.HEAD_SHA) {
+              core.notice("The PR changed after the check ran; leaving it to the newer run.");
+              return;
+            }
+
+            const issue = { ...repo, issue_number: number };
+            const comments = await github.paginate(github.rest.issues.listComments, issue);
+            const existing = comments.find(
+              c => c.user.type === "Bot" && c.body.includes(marker)
+            );
+
+            if (body && existing) {
+              if (existing.body.trim() !== body) {
+                await github.rest.issues.updateComment({ ...repo, comment_id: existing.id, body });
+              }
+            } else if (body) {
+              await github.rest.issues.createComment({ ...issue, body });
+            } else if (existing) {
+              // Every long block was trimmed, so the old list is stale.
+              await github.rest.issues.deleteComment({ ...repo, comment_id: existing.id });
+            } else {
+              core.notice("No long comment blocks found.");
+            }
