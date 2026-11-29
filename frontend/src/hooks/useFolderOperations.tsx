@@ -147,8 +147,8 @@ export const useFolderOperations = () => {
         keep_subfolders: keepSubfolders,
       }),
     autoInvalidateTags: ['folders'],
-    // Clusters and memories become stale on folder deletion. They require separate invalidation calls
-    // because autoInvalidateTags uses prefix matching, meaning a combined queryKey wouldn't match either.
+    // Deleting a folder cascades to its images and faces, so clusters and memories
+    // go stale. Separate calls: autoInvalidateTags is one prefix-matched key.
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['clusters'] });
       queryClient.invalidateQueries({ queryKey: MEMORIES_QUERY_KEY });

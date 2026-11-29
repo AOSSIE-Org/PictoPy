@@ -106,7 +106,7 @@ async def lifespan(app: FastAPI):
     # Needs the mappings table (created above): semantic labels register
     # there as class_ids >= SEMANTIC_CLASS_ID_OFFSET
     semantic_util_sync_vocabulary()
-    # New pool, just for folder indexing, so it never queues behind AI tagging
+    # Its own pool, so folder indexing never queues behind AI tagging.
     app.state.indexing_executor = ProcessPoolExecutor(max_workers=INDEXING_MAX_WORKERS)
     app.state.executor = ProcessPoolExecutor(max_workers=1)
     # Self-gating no-ops unless something is missing/stale (fresh install,
@@ -235,7 +235,7 @@ if __name__ == "__main__":
         host="localhost",
         port=52123,
         log_level="info",
-        log_config=None,  # This is crucial - disable Uvicorn's default logging config
+        log_config=None,  # Uvicorn's default config would replace ours
     )
     server = Server(config)
     server.run()

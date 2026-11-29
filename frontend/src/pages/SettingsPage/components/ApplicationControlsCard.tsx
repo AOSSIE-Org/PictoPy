@@ -113,9 +113,6 @@ const ApplicationControlsCard: React.FC = () => {
             }),
           );
         }, 50);
-      } finally {
-        // We've moved the hideLoader calls into each specific branch to control timing
-        // This empty finally block is kept for clarity and potential future use
       }
     };
 

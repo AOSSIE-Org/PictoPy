@@ -46,8 +46,7 @@ describe('SearchResults Page', () => {
   });
 
   const renderWithQuery = (queryValue: string) => {
-    // MemoryRouter in test-utils defaults to initialEntries=['/']
-    // We can pass initialRoutes via options to inject search params
+    // initialRoutes injects the search params; test-utils' MemoryRouter defaults to '/'.
     return render(<SearchResults />, {
       initialRoutes: [`/search?value=${encodeURIComponent(queryValue)}`],
     });
@@ -406,10 +405,8 @@ describe('SearchResults Page', () => {
   });
 
   test('resets the main scroll container to the top on a new search', async () => {
-    // The real scroll container lives in the layout, which this page-level
-    // test does not mount. Stand one in and give its scrollTo the same
-    // observable effect a browser has -- it updates scrollTop -- so the test
-    // can assert the user-visible scroll state rather than a spy call.
+    // The real scroll container is in the unmounted layout, so stand in one whose scrollTo
+    // updates scrollTop like a browser's. The test then asserts scroll state, not a spy call.
     const scrollContainer = document.createElement('div');
     scrollContainer.id = 'main-scroll-container';
     const scrollTo = jest.fn((options?: ScrollToOptions) => {

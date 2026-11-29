@@ -28,7 +28,7 @@ class Album(BaseModel):
 
 
 # ##############################
-# Request Handler
+# Request Models
 # ##############################
 
 
@@ -91,7 +91,7 @@ class ImageIdsRequest(BaseModel):
 
 
 # ##############################
-# Response Handler
+# Response Models
 # ##############################
 
 
