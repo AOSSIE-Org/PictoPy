@@ -77,6 +77,25 @@ def f():
     assert list(comment_blocks(source, "hash")) == []
 
 
+def test_python_string_holding_a_triple_quote_does_not_hide_comments() -> None:
+    source = lines(
+        """
+delimiter = '\"\"\"'
+# first reason
+# second reason
+# third reason
+# fourth reason
+x = 1
+"""
+    )
+    assert list(comment_blocks(source, "hash")) == [(2, 5, 4)]
+
+
+def test_python_that_does_not_tokenize_falls_back_to_quote_counting() -> None:
+    source = lines('x = 1\n"""\n# inside an unterminated string')
+    assert list(comment_blocks(source, "hash")) == []
+
+
 def test_jsdoc_frame_and_lint_directives_do_not_count() -> None:
     source = lines(
         """
@@ -165,6 +184,8 @@ if __name__ == "__main__":
     test_added_lines_follows_hunk_positions()
     test_python_block_counts_words_not_separator_rules()
     test_python_ignores_hash_lines_inside_docstrings()
+    test_python_string_holding_a_triple_quote_does_not_hide_comments()
+    test_python_that_does_not_tokenize_falls_back_to_quote_counting()
     test_jsdoc_frame_and_lint_directives_do_not_count()
     test_jsx_and_rust_doc_comments_are_blocks()
     test_long_blocks_only_reports_blocks_the_pr_touches()

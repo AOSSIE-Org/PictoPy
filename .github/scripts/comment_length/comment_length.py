@@ -9,9 +9,11 @@ contributor's code is never checked out or run.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import re
+import tokenize
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -85,14 +87,34 @@ def _is_content(text: str) -> bool:
     return bool(body) and not RULE.match(body) and not DIRECTIVE.match(body)
 
 
+def _python_comment_lines(source: list[str]) -> set[int] | None:
+    """Lines that hold only a comment, or None when the source does not tokenize."""
+    found: set[int] = set()
+    try:
+        for token in tokenize.generate_tokens(io.StringIO("\n".join(source)).readline):
+            if (
+                token.type == tokenize.COMMENT
+                and not token.line[: token.start[1]].strip()
+                and not token.string.startswith("#!")
+            ):
+                found.add(token.start[0])
+    except (tokenize.TokenError, SyntaxError):
+        return None
+    return found
+
+
 def comment_blocks(source: list[str], style: str) -> Iterator[tuple[int, int, int]]:
     """Yield (first line, last line, content lines) for each run of full-line comments."""
+    # The tokenizer tells strings from comments; quote counting is only a fallback.
+    py_comments = _python_comment_lines(source) if style == "hash" else None
     in_string = False
     in_block = False
     start = count = 0
     for number, raw in enumerate(source, start=1):
         text = raw.strip()
-        if style == "hash":
+        if py_comments is not None:
+            is_comment = number in py_comments
+        elif style == "hash":
             is_comment = (
                 not in_string and text.startswith("#") and not text.startswith("#!")
             )
