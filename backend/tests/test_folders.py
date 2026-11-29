@@ -102,6 +102,7 @@ def app_with_state(test_db):
     app = FastAPI()
     app.include_router(folders_router, prefix="/folders")
 
+    # Mock the executor state
     app.state.executor = MagicMock(spec=ProcessPoolExecutor)
     app.state.indexing_executor = MagicMock(spec=ProcessPoolExecutor)
 
@@ -200,6 +201,7 @@ class TestFoldersAPI:
         assert data["data"]["folder_id"] == "test-folder-id-123"
         assert data["data"]["folder_path"] == folder_path
 
+        # Verify mocks were called correctly
         mock_folder_exists.assert_called_once_with(folder_path)
         mock_add_folder_tree.assert_called_once()
 
@@ -332,7 +334,7 @@ class TestFoldersAPI:
 
         response = client.post("/folders/add-folder", json=request_data)
 
-        assert response.status_code == 422
+        assert response.status_code == 422  # Validation error
 
     @patch("app.routes.folders.folder_util_add_folder_tree")
     @patch("app.routes.folders.db_update_parent_ids_for_subtree")
@@ -365,7 +367,8 @@ class TestFoldersAPI:
 
         assert response.status_code == 200
 
-        # Indexing pool used, AI/misc pool untouched.
+        # Indexing pool used, AI/misc pool untouched
+        # Access the app state through the client
         app_state = client.app.state
         app_state.indexing_executor.submit.assert_called_once()
         app_state.executor.submit.assert_not_called()
@@ -465,7 +468,7 @@ class TestFoldersAPI:
 
         response = client.post("/folders/enable-ai-tagging", json=request_data)
 
-        assert response.status_code == 422
+        assert response.status_code == 422  # Validation error
 
     @patch("app.routes.folders.db_enable_ai_tagging_batch")
     def test_enable_ai_tagging_database_error(self, mock_enable_batch, client):
@@ -494,6 +497,7 @@ class TestFoldersAPI:
 
         assert response.status_code == 200
 
+        # Verify background processing was triggered
         app_state = client.app.state
         app_state.executor.submit.assert_called_once()
 
@@ -561,7 +565,7 @@ class TestFoldersAPI:
 
         response = client.post("/folders/disable-ai-tagging", json=request_data)
 
-        assert response.status_code == 422
+        assert response.status_code == 422  # Validation error
 
     @patch("app.routes.folders.db_disable_ai_tagging_batch")
     def test_disable_ai_tagging_database_error(self, mock_disable_batch, client):
@@ -784,6 +788,7 @@ class TestFoldersAPI:
         assert data["data"]["total_count"] == 2
         assert len(data["data"]["folders"]) == 2
 
+        # Check first folder details
         first_folder = data["data"]["folders"][0]
         assert first_folder["folder_id"] == "folder-id-1"
         assert first_folder["folder_path"] == "/home/user/photos"
@@ -1624,6 +1629,7 @@ class TestFoldersIntegration:
         enable_response = client.post("/folders/enable-ai-tagging", json=enable_request)
         assert enable_response.status_code == 200
 
+        # Delete folders
         mock_delete_batch.return_value = 2
         delete_response = client.request(
             "DELETE",

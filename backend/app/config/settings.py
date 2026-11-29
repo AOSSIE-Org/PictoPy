@@ -15,6 +15,7 @@ else:
         os.path.join(os.path.dirname(__file__), "..", "models", "ONNX_Exports")
     )
 
+# Microservice URLs
 SYNC_MICROSERVICE_URL = "http://localhost:52124"
 
 # The album share listener. Unlike the backend and sync service it binds 0.0.0.0,

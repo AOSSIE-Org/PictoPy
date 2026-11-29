@@ -21,6 +21,7 @@ def siglip_util_preprocess_image(img_path: str, resolution: int) -> np.ndarray |
             .resize((resolution, resolution), Image.BICUBIC)
         )
 
+        # Convert to numpy array and normalize to [0, 1]
         img_np = np.asarray(img).astype(np.float32) / 255.0
 
         # SigLIP normalizes with mean = std = 0.5 per channel.

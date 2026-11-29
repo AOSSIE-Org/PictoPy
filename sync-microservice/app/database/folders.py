@@ -5,6 +5,7 @@ from app.logging.setup_logging import get_sync_logger
 
 logger = get_sync_logger(__name__)
 
+# Type definitions
 FolderId = str
 FolderPath = str
 FolderIdPath = Tuple[FolderId, str]
@@ -67,6 +68,7 @@ def db_check_database_connection() -> bool:
     try:
         conn = sqlite3.connect(DATABASE_PATH)
         cursor = conn.cursor()
+        # Check if folders table exists
         cursor.execute(
             """
             SELECT name FROM sqlite_master 

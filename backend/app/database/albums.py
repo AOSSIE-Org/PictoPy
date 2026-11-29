@@ -242,6 +242,7 @@ def db_update_album(
     cursor = conn.cursor()
     try:
         if password is not None:
+            # Update with new password
             password_hash = bcrypt.hashpw(
                 password.encode("utf-8"), bcrypt.gensalt()
             ).decode("utf-8")
@@ -255,6 +256,7 @@ def db_update_album(
                 (album_name, description, int(is_locked), password_hash, album_id),
             )
         else:
+            # Update without changing password
             cursor.execute(
                 """
                 UPDATE albums
@@ -347,12 +349,14 @@ def db_add_images_to_album(album_id: str, image_ids: list[str]):
     Safely adds images to an album using parameterized queries.
     Maintains UUID support and uses efficient single queries.
     """
+    # Validate input type
     if not isinstance(image_ids, list):
         raise ValueError("image_ids must be a list of IDs")
 
     # IDs are UUID strings, so they are never cast to int.
     sanitized_ids = []
     for img_id in image_ids:
+        # Basic validation - ensure it's a non-empty string
         if isinstance(img_id, str) and img_id.strip():
             sanitized_ids.append(img_id.strip())
 
@@ -362,14 +366,16 @@ def db_add_images_to_album(album_id: str, image_ids: list[str]):
     with get_db_connection() as conn:
         cursor = conn.cursor()
 
+        # Generate placeholders safely based on list length
         placeholders = ",".join(["?"] * len(sanitized_ids))
         query = f"SELECT id FROM images WHERE id IN ({placeholders})"
-        cursor.execute(query, sanitized_ids)
+        cursor.execute(query, sanitized_ids)  # Pass string IDs directly
         valid_images = [row[0] for row in cursor.fetchall()]
 
         if not valid_images:
             raise ValueError("None of the provided image IDs exist in the database.")
 
+        # Insert into album_images using executemany
         cursor.executemany(
             "INSERT OR IGNORE INTO album_images (album_id, image_id) VALUES (?, ?)",
             [(album_id, img_id) for img_id in valid_images],
