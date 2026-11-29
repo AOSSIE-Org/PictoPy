@@ -152,11 +152,12 @@ def folder_util_compare_child_folders(
 def folder_util_restore_removed_folders(root_path: str) -> None:
     """Clear exclusions at or under a folder the user added, and re-attach it."""
     root = os.path.normcase(os.path.abspath(root_path))
+    prefix = os.path.join(root, "")
     db_remove_excluded_folders(
         {
             path
             for path in db_get_excluded_folders()
-            if path == root or path.startswith(root + os.sep)
+            if path == root or path.startswith(prefix)
         }
     )
     db_reattach_subfolders(root_path)

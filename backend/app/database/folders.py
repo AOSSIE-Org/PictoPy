@@ -29,6 +29,12 @@ INDEXING_STATUSES = (
 )
 
 
+def _connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(DATABASE_PATH)
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
 def _normalise_path(path: FolderPath) -> FolderPath:
     return os.path.normcase(os.path.abspath(path))
 
@@ -285,7 +291,7 @@ def db_delete_folders_batch(
 
 def db_get_excluded_folders() -> Set[FolderPath]:
     """Folders a sync must not add back, as normalised paths."""
-    conn = sqlite3.connect(DATABASE_PATH)
+    conn = _connect()
     try:
         rows = conn.execute("SELECT folder_path FROM excluded_folders").fetchall()
         return {row[0] for row in rows}
@@ -298,7 +304,7 @@ def db_remove_excluded_folders(folder_paths: Set[FolderPath]) -> None:
     if not folder_paths:
         return
 
-    conn = sqlite3.connect(DATABASE_PATH)
+    conn = _connect()
     try:
         conn.executemany(
             "DELETE FROM excluded_folders WHERE folder_path = ?",
@@ -314,8 +320,10 @@ def db_reattach_subfolders(root_path: FolderPath) -> None:
     Point folders under root_path back at their real parent, if it is in the
     library. Removing a folder but keeping its subfolders moves them higher up.
     """
-    prefix = os.path.abspath(root_path) + os.sep
-    conn = sqlite3.connect(DATABASE_PATH)
+    root = os.path.abspath(root_path)
+    # join, not + os.sep: a filesystem root already ends in a separator.
+    prefix = os.path.join(root, "")
+    conn = _connect()
     try:
         ids = {
             path: folder_id
@@ -328,7 +336,9 @@ def db_reattach_subfolders(root_path: FolderPath) -> None:
             [
                 (ids[os.path.dirname(path)], folder_id)
                 for path, folder_id in ids.items()
-                if path.startswith(prefix) and os.path.dirname(path) in ids
+                if path != root
+                and path.startswith(prefix)
+                and os.path.dirname(path) in ids
             ],
         )
         conn.commit()

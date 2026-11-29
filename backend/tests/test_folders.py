@@ -14,6 +14,7 @@ from concurrent.futures import Future, ProcessPoolExecutor
 
 from app.routes.folders import router as folders_router
 from app.routes.folders import _curate_memories
+from app.utils.folders import folder_util_restore_removed_folders
 
 from app.database.folders import (
     db_create_folders_table,
@@ -1612,6 +1613,32 @@ class TestRemovedSubfolderSync:
         assert self._ids()[str(kept)] == kept_id
         children = db_get_direct_child_folders(self._ids()[str(removed)])
         assert children == [(kept_id, str(kept))]
+
+    def test_adding_filesystem_root_restores_everything_under_it(self, test_db):
+        # A root already ends in a separator, so appending one matches nothing.
+        root = os.path.abspath(os.sep)
+        parent = os.path.join(root, "photos")
+        child = os.path.join(parent, "2024")
+        db_insert_folders_batch(
+            [
+                ("root", root, None, 0, False, None),
+                ("parent", parent, None, 0, False, None),
+                ("child", child, "root", 0, False, None),
+            ]
+        )
+        conn = sqlite3.connect(test_db)
+        conn.execute(
+            "INSERT INTO excluded_folders VALUES (?, ?)",
+            (os.path.normcase(os.path.join(parent, "X")), "parent"),
+        )
+        conn.commit()
+        conn.close()
+
+        folder_util_restore_removed_folders(root)
+
+        assert db_get_excluded_folders() == set()
+        assert db_get_direct_child_folders("root") == [("parent", parent)]
+        assert db_get_direct_child_folders("parent") == [("child", child)]
 
     def test_removing_top_folder_clears_exclusions(self, client, library):
         self._remove(client, library / "X", keep_subfolders=False)
