@@ -117,6 +117,21 @@ def test_jsx_and_rust_doc_comments_are_blocks() -> None:
     assert list(comment_blocks(rust, "slash")) == [(1, 4, 3)]
 
 
+def test_template_literal_lines_are_not_comments() -> None:
+    source = lines(
+        """
+const example = `
+// first example
+// second example
+// third example
+// fourth example
+`;
+// a real comment
+"""
+    )
+    assert list(comment_blocks(source, "slash")) == [(7, 7, 1)]
+
+
 def test_long_blocks_only_reports_blocks_the_pr_touches() -> None:
     source = lines(
         """
@@ -188,6 +203,7 @@ if __name__ == "__main__":
     test_python_that_does_not_tokenize_falls_back_to_quote_counting()
     test_jsdoc_frame_and_lint_directives_do_not_count()
     test_jsx_and_rust_doc_comments_are_blocks()
+    test_template_literal_lines_are_not_comments()
     test_long_blocks_only_reports_blocks_the_pr_touches()
     test_three_line_blocks_are_fine()
     test_render_comment_returns_none_without_findings()

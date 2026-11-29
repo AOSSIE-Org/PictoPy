@@ -39,6 +39,7 @@ DIRECTIVE = re.compile(
     r"^(eslint-|@ts-|prettier-ignore|noqa|type:\s*ignore|pragma|pylint:|fmt:|isort:|mypy:|#region|#endregion)"
 )
 COMMENT_START = re.compile(r"^\s*(#|//|/\*|\{/\*|\*)")
+TEMPLATE_QUOTE = re.compile(r"(?<!\\)`")
 
 
 class Finding(TypedDict):
@@ -109,6 +110,7 @@ def comment_blocks(source: list[str], style: str) -> Iterator[tuple[int, int, in
     py_comments = _python_comment_lines(source) if style == "hash" else None
     in_string = False
     in_block = False
+    in_template = False
     start = count = 0
     for number, raw in enumerate(source, start=1):
         text = raw.strip()
@@ -120,6 +122,8 @@ def comment_blocks(source: list[str], style: str) -> Iterator[tuple[int, int, in
             )
             if not is_comment and (text.count('"""') + text.count("'''")) % 2:
                 in_string = not in_string
+        elif in_template:
+            is_comment = False
         elif in_block:
             is_comment = True
             in_block = "*/" not in text
@@ -128,6 +132,9 @@ def comment_blocks(source: list[str], style: str) -> Iterator[tuple[int, int, in
             in_block = "*/" not in text[2:]
         else:
             is_comment = text.startswith("//")
+        # An odd number of unescaped backticks opens or closes a template literal.
+        if style == "slash" and not is_comment and len(TEMPLATE_QUOTE.findall(raw)) % 2:
+            in_template = not in_template
 
         if is_comment:
             if not start:
