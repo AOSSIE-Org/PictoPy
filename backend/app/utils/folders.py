@@ -1,12 +1,17 @@
 import uuid
 import os
-from typing import List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from fastapi import HTTPException, status
 from app.database.folders import (
+    FolderData,
     db_insert_folders_batch,
     db_update_parent_ids_for_subtree,
     db_delete_folders_batch,
+    db_get_excluded_folders,
+    db_get_folder_ids_by_paths,
+    db_reattach_subfolders,
+    db_remove_excluded_folders,
 )
 from app.schemas.folders import ErrorResponse
 from app.logging.setup_logging import get_logger
@@ -22,8 +27,9 @@ def folder_util_add_folder_tree(
     All folders are initially inserted with NULL parent_id, which is updated after insertion.
     Returns the root folder's UUID and the folder map (containing folder_id and parent_id).
     """
-    folders_data = []
-    folder_map = {}  # Maps path to (folder_id, parent_id)
+    folders_data: List[FolderData] = []
+    # Maps path to (folder_id, parent_id)
+    folder_map: Dict[str, Tuple[str, Optional[str]]] = {}
 
     for dirpath, dirnames, _ in os.walk(root_path, topdown=True):
         dirpath = os.path.abspath(dirpath)
@@ -101,6 +107,60 @@ def folder_util_get_filesystem_direct_child_folders(folder_path: str) -> List[st
                 message=f"Error reading folder '{folder_path}': {str(e)}",
             ).model_dump(),
         )
+
+
+def folder_util_compare_child_folders(
+    folder_path: str,
+    db_child_folders: List[Tuple[str, str]],
+    filesystem_folders: List[str],
+) -> Tuple[set, set]:
+    """
+    Decide what a sync of folder_path has to change.
+
+    A database child need not be a direct child on disk: removing a folder but
+    keeping its subfolders moves them up, so only missing directories are obsolete.
+
+    Returns:
+        Tuple of (folders_to_delete, folders_to_add)
+    """
+    folders_to_delete = {
+        path for _, path in db_child_folders if not os.path.isdir(path)
+    }
+
+    # An excluded folder that left the disk is forgotten, so a new folder
+    # with the same name gets imported.
+    excluded = db_get_excluded_folders()
+    parent = os.path.normcase(os.path.abspath(folder_path))
+    on_disk = {os.path.normcase(path) for path in filesystem_folders}
+    gone = {
+        path
+        for path in excluded
+        if os.path.dirname(path) == parent and path not in on_disk
+    }
+    db_remove_excluded_folders(gone)
+
+    in_library = db_get_folder_ids_by_paths(filesystem_folders)
+    folders_to_add = {
+        path
+        for path in filesystem_folders
+        if path not in in_library and os.path.normcase(path) not in excluded
+    }
+
+    return folders_to_delete, folders_to_add
+
+
+def folder_util_restore_removed_folders(root_path: str) -> None:
+    """Clear exclusions at or under a folder the user added, and re-attach it."""
+    root = os.path.normcase(os.path.abspath(root_path))
+    prefix = os.path.join(root, "")
+    db_remove_excluded_folders(
+        {
+            path
+            for path in db_get_excluded_folders()
+            if path == root or path.startswith(prefix)
+        }
+    )
+    db_reattach_subfolders(root_path)
 
 
 def folder_util_delete_obsolete_folders(
