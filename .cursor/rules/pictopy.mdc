@@ -14,5 +14,7 @@ The rules contributors' agents break most often:
 - Format Python with **black** at 88 columns. **Never run `ruff format`** — Ruff is
   configured here as a linter only, at a 300-column width.
 - **Never write `TODO` or `FIXME` comments.** ESLint fails the build on them.
+- **Keep comments to one or two lines.** Three or four only for a section separator or a
+  reason that needs them. Trim anything longer.
 - Run the checks for every area you touched before finishing. `agent-kit/skills/pre-pr-check/`
   lists them in the order CI runs them.
