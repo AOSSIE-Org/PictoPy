@@ -10,9 +10,14 @@ interface KeyboardHandlers {
   onToggleInfo: () => void;
 }
 
-export const useKeyboardNavigation = (handlers: KeyboardHandlers) => {
+export const useKeyboardNavigation = (
+  handlers: KeyboardHandlers,
+  isDisabled = false,
+) => {
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
+      if (isDisabled) return;
+
       switch (e.key) {
         case 'Escape':
           handlers.onClose();
@@ -40,7 +45,7 @@ export const useKeyboardNavigation = (handlers: KeyboardHandlers) => {
           break;
       }
     },
-    [handlers],
+    [handlers, isDisabled],
   );
 
   useEffect(() => {
