@@ -240,8 +240,8 @@ def get_cluster_images(cluster_id: str):
             for img in images_data
         ]
 
-        # Videos this person appears in, shaped like the videos routes return them so
-        # the frontend reuses the same card.
+        # Step 4: Videos this person appears in, shaped like the videos routes
+        # return them so the frontend reuses the same card.
         videos = video_util_to_video_data(
             db_get_videos_by_ids(db_get_video_ids_by_cluster_id(cluster_id))
         )
