@@ -26,7 +26,7 @@ export const setDeleteFromComputerPreference = (value: boolean): boolean => {
 };
 
 // Anchored to the "Delete From Computer" value it was granted under, so changing
-// that default brings the dialog back. A failed read never skips the dialog.
+// that default brings the dialog back. A failed read of either key counts as "off".
 export const getSkipDeleteConfirmationPreference = (): boolean => {
   try {
     const anchor = localStorage.getItem(SKIP_DELETE_CONFIRM_KEY);
