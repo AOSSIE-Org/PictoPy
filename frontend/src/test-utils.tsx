@@ -60,9 +60,11 @@ const customRender = (ui: ReactElement, options?: CustomRenderOptions) => {
         retry: false,
         gcTime: Infinity,
         staleTime: Infinity,
+        networkMode: 'always',
       },
       mutations: {
         retry: false,
+        networkMode: 'always',
       },
     },
   });

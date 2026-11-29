@@ -65,9 +65,6 @@ export const AlbumDetail = () => {
     queryKey: ['album', albumId],
     queryFn: () => getAlbumById(albumId!),
     enabled: !!albumId,
-    // This page's own requests go to the local backend, so none of them should
-    // wait for an internet connection.
-    networkMode: 'always',
   });
 
   const {
@@ -86,7 +83,6 @@ export const AlbumDetail = () => {
     // Drop the result on leaving, so reopening after a password change checks
     // the password again instead of showing the album from cache.
     gcTime: 0,
-    networkMode: 'always',
     // A wrong password stays wrong, so retrying only delays the error.
     retry: (failureCount, error) => {
       if (axios.isAxiosError(error) && error.response?.status === 401) {
@@ -101,7 +97,6 @@ export const AlbumDetail = () => {
     queryKey: ['images'],
     queryFn: () => fetchAllImages(),
     enabled: !!albumId && !!album,
-    networkMode: 'always',
   });
 
   // The grid needs both responses: one names the album's images, the other
@@ -118,7 +113,6 @@ export const AlbumDetail = () => {
     }) => removeMultipleImagesFromAlbum(albumId, { image_ids: imageIds }),
     // The list page shows a photo count per album, so it is stale now too.
     autoInvalidateTags: ['albums'],
-    networkMode: 'always',
   });
 
   useMutationFeedback(removeImagesMutation, {
