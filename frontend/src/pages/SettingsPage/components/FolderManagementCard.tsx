@@ -68,6 +68,8 @@ const ProgressRow: React.FC<{ label: string; percentage: number }> = ({
   );
 };
 
+//Progress display for a single folder.
+
 const FolderProgress: React.FC<{
   folder: FolderDetails;
   taggingStatus: TaggingStatus;
@@ -132,6 +134,8 @@ const FolderProgress: React.FC<{
     </>
   );
 };
+
+//  Component for managing folder operations in settings
 
 const FolderManagementCard: React.FC = () => {
   const queryClient = useQueryClient();

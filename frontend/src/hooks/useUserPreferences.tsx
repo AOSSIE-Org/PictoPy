@@ -27,6 +27,10 @@ export const DEFAULT_MEMORIES_PREFERENCES: MemoriesPreferences = {
   },
 };
 
+/**
+ * Custom hook for user preferences
+ * Manages preferences state and mutation operations
+ */
 export const useUserPreferences = () => {
   const [preferences, setPreferences] = useState<UserPreferencesData>({
     YOLO_model_size: 'nano',
@@ -53,6 +57,7 @@ export const useUserPreferences = () => {
   const writeEpoch = useRef(0);
   const readEpoch = useRef(0);
 
+  // Query for user preferences
   const preferencesQuery = usePictoQuery({
     queryKey: ['userPreferences'],
     queryFn: () => {
@@ -61,6 +66,7 @@ export const useUserPreferences = () => {
     },
   });
 
+  // Update local state when preferences data changes
   useEffect(() => {
     // Applying stale server state would revert the write and hand the next
     // queued one a stale base to build on.
@@ -82,10 +88,11 @@ export const useUserPreferences = () => {
     mutationFn: updateUserPreferences,
   });
 
+  // Apply feedback to the update preferences mutation but hide loader and success dialog
   useMutationFeedback(updatePreferencesMutation, {
     showLoading: false, // Don't show the loading indicator to prevent flicker
     loadingMessage: 'Updating preferences',
-    showSuccess: false,
+    showSuccess: false, // Don't show the success InfoDialog
     successTitle: 'Preferences Updated',
     successMessage: 'Your preferences have been saved successfully.',
     errorTitle: 'Update Error',
@@ -136,12 +143,18 @@ export const useUserPreferences = () => {
     return result;
   };
 
+  /**
+   * Update YOLO model size
+   */
   const updateYoloModelSize = async (size: 'nano' | 'small' | 'medium') =>
     writePreferences((current) => ({
       next: { ...current, YOLO_model_size: size },
       request: { YOLO_model_size: size },
     }));
 
+  /**
+   * Toggle GPU acceleration
+   */
   const toggleGpuAcceleration = async () =>
     writePreferences((current) => {
       const GPU_Acceleration = !current.GPU_Acceleration;
@@ -151,12 +164,18 @@ export const useUserPreferences = () => {
       };
     });
 
+  /**
+   * Update the video keyframe sampling interval (seconds)
+   */
   const updateVideoFrameInterval = async (interval: number) =>
     writePreferences((current) => ({
       next: { ...current, Video_Frame_Interval: interval },
       request: { Video_Frame_Interval: interval },
     }));
 
+  /**
+   * Turn finding people in videos on or off.
+   */
   const toggleVideoFaceDetection = async () =>
     writePreferences((current) => {
       const Video_Face_Detection = !current.Video_Face_Detection;
@@ -166,6 +185,9 @@ export const useUserPreferences = () => {
       };
     });
 
+  /**
+   * Turn writing metadata into the image files on or off.
+   */
   const toggleMetadataExport = async () =>
     writePreferences((current) => {
       const Metadata_Export = !current.Metadata_Export;
@@ -175,6 +197,9 @@ export const useUserPreferences = () => {
       };
     });
 
+  /**
+   * Patch memories preferences.
+   */
   const updateMemoriesPreferences = async (
     patch: UpdateUserPreferencesRequest['memories'],
   ) =>
@@ -191,10 +216,12 @@ export const useUserPreferences = () => {
     }));
 
   return {
+    // Data
     preferences,
     memoriesPreferences: preferences.memories ?? DEFAULT_MEMORIES_PREFERENCES,
     isLoading: preferencesQuery.isLoading,
 
+    // Operations
     updateYoloModelSize,
     toggleGpuAcceleration,
     updateVideoFrameInterval,
@@ -205,6 +232,7 @@ export const useUserPreferences = () => {
     // For refetching preferences after external events (e.g., Model Manager window closing)
     refetch: preferencesQuery.refetch,
 
+    // Mutation state (for use in UI, e.g., disabling buttons)
     isUpdating: updatePreferencesMutation.isPending,
   };
 };

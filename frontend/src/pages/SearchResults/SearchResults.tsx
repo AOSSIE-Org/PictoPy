@@ -695,6 +695,7 @@ export const SearchResults = () => {
         </>
       )}
 
+      {/* Media Viewer Modals */}
       {isImageViewOpen && <MediaView images={displayImages} />}
       {isVideoViewOpen && <VideoPlayerOverlay videos={displayVideos} />}
     </div>

@@ -100,6 +100,7 @@ export const ModelManager: React.FC = () => {
           tabs={TABS}
         />
 
+        {/* Content Area */}
         <div className="mx-4 my-8 flex-1 overflow-y-auto">
           <h1 className="mb-6 text-2xl font-bold">{activeTab}</h1>
 

@@ -59,12 +59,14 @@ describe('SearchResults Page', () => {
     expect(searchImagesByTag).not.toHaveBeenCalled();
     expect(searchVideosByTag).not.toHaveBeenCalled();
 
+    // Check for empty state message
     expect(
       screen.getByText(/Please enter a search term to find/i),
     ).toBeInTheDocument();
   });
 
   test('renders loading and success state with images', async () => {
+    // Mock successful API response
     (searchImagesByTag as jest.Mock).mockResolvedValue({
       success: true,
       data: [
@@ -90,8 +92,10 @@ describe('SearchResults Page', () => {
       expect(searchImagesByTag).toHaveBeenCalledWith({ tag: 'cat' }),
     );
 
+    // Header should reflect the query
     expect(screen.getByText('Results for "cat"')).toBeInTheDocument();
 
+    // Wait for images to render
     await waitFor(() => {
       expect(
         screen.queryByText(/No photos or videos found matching your search/i),

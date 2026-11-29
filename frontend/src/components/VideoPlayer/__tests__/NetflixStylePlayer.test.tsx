@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import NetflixStylePlayer from '../NetflixStylePlayer';
 
+// Mock Tauri convertFileSrc API
 jest.mock('@tauri-apps/api/core', () => ({
   convertFileSrc: (path: string) => `tauri-converted://${path}`,
 }));

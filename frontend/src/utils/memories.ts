@@ -1,3 +1,9 @@
+/**
+ * Memories utility functions.
+ *
+ * Pure formatting helpers for memory data.
+ */
+
 import { convertFileSrc } from '@tauri-apps/api/core';
 import type {
   MemoryCard,

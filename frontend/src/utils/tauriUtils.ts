@@ -1,3 +1,8 @@
+/**
+ * Utility functions for Tauri environment detection
+ */
+
+// Type declarations for Tauri window properties
 declare global {
   interface Window {
     __TAURI_INTERNALS__?: unknown;
@@ -6,6 +11,7 @@ declare global {
   }
 }
 
+// Check if we're running in a Tauri environment
 export const isTauriEnvironment = (): boolean => {
   // window.isTauri is the official check, available since Tauri 2.0.0-beta.9.
   try {

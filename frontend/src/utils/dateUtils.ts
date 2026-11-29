@@ -34,7 +34,7 @@ export const groupImagesByYearMonthFromMetadata = <
   const grouped: Record<string, Record<string, T[]>> = {};
 
   images.forEach((image) => {
-    const dateStr = image.metadata?.date_created;
+    const dateStr = image.metadata?.date_created; // extract date from metadata.date_created
     if (!dateStr) return;
 
     const date = new Date(dateStr);

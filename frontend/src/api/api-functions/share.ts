@@ -3,11 +3,19 @@ import { apiClient } from '../axiosConfig';
 import type { BackendRes } from '@/hooks/useQueryExtension';
 import { CreateShareRequest, Share } from '@/types/Share';
 
+/**
+ * Every album currently being served on the local network
+ */
 export const getShares = async (): Promise<BackendRes<Share[]>> => {
   const response = await apiClient.get(shareEndpoints.getShares);
   return response.data;
 };
 
+/**
+ * Start serving an album on the local network
+ * @param albumId - Album UUID
+ * @param data - Optional expiry and password
+ */
 export const createShare = async (
   albumId: string,
   data: CreateShareRequest = {},
