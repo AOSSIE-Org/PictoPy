@@ -61,6 +61,9 @@ Miss one of these and it silently half-works:
   `DATABASE_PATH` at a throwaway `backend/test_db.sqlite3`, the same file CI uses. Keep
   app imports below that line: `settings.py` resolves the path at import time, so one
   moved above it makes `conftest.py` refuse to load.
+- `conftest.py` also wraps `sqlite3.connect` for the whole run. A connection to any
+  path inside the user's PictoPy data folder raises before SQLite opens the file, even
+  if something later in the run undoes the flag above.
 - The session fixture in `conftest.py` creates every table.
 - Run with `cd backend && pytest`.
 
