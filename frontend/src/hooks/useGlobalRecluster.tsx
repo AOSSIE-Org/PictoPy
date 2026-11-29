@@ -68,8 +68,12 @@ export function useGlobalRecluster(): UseGlobalReclusterResult {
     // A settled result never changes, and refetching it after the backend
     // reaps it would turn a finished run into a 404.
     staleTime: Infinity,
+    // A failed poll keeps the last 'running' data, so stop on the error itself.
     refetchInterval: (query) =>
-      query.state.data?.data?.status === 'running' ? POLL_INTERVAL_MS : false,
+      query.state.status !== 'error' &&
+      query.state.data?.data?.status === 'running'
+        ? POLL_INTERVAL_MS
+        : false,
     // A minimized window must keep polling, or the result can be reaped first.
     refetchIntervalInBackground: true,
   });
@@ -80,9 +84,17 @@ export function useGlobalRecluster(): UseGlobalReclusterResult {
     // Per-call onSuccess fires only for the latest mutate, so a rapid second
     // trigger can't leave the first run's task being polled.
     mutate(undefined, {
-      onSuccess: (res) => setTaskId(res.data?.task_id ?? null),
+      onSuccess: (res) => {
+        const id = res.data?.task_id ?? null;
+        // A retry can get the same still-running task back; drop its cached failure.
+        queryClient.removeQueries({
+          queryKey: ['global-recluster', id],
+          exact: true,
+        });
+        setTaskId(id);
+      },
     });
-  }, [mutate]);
+  }, [mutate, queryClient]);
 
   const result = taskId !== null ? status.data : undefined;
   const isSettled = result !== undefined && result.data?.status !== 'running';

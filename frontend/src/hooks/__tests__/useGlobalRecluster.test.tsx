@@ -145,6 +145,50 @@ describe('useGlobalRecluster', () => {
     }
   });
 
+  test('stops polling when a status request fails mid-run', async () => {
+    mockStart.mockResolvedValue(startOk);
+    mockStatus
+      .mockResolvedValueOnce(running)
+      .mockRejectedValue(new Error('network down'));
+
+    const { result } = setup();
+    act(() => {
+      result.current.trigger();
+    });
+    await flush(); // running
+    await flush(POLL_INTERVAL_MS); // rejects
+    expect(result.current.isError).toBe(true);
+    expect(mockStatus).toHaveBeenCalledTimes(2);
+
+    await flush(POLL_INTERVAL_MS * 3);
+    expect(mockStatus).toHaveBeenCalledTimes(2);
+  });
+
+  test('a retry polls the same task again after a failed poll', async () => {
+    // The backend hands back the still-running task on the second start.
+    mockStart.mockResolvedValue(startOk);
+    mockStatus
+      .mockResolvedValueOnce(running)
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValueOnce(complete);
+
+    const { result } = setup();
+    act(() => {
+      result.current.trigger();
+    });
+    await flush();
+    await flush(POLL_INTERVAL_MS);
+    expect(result.current.isError).toBe(true);
+
+    act(() => {
+      result.current.trigger();
+    });
+    await flush();
+
+    expect(mockStatus).toHaveBeenCalledTimes(3);
+    expect(result.current.isSuccess).toBe(true);
+  });
+
   test('sets an error when the job reports failure', async () => {
     mockStart.mockResolvedValue(startOk);
     mockStatus.mockResolvedValue(errored);
