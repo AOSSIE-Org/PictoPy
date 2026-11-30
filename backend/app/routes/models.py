@@ -23,7 +23,9 @@ from app.utils.images import image_util_process_unembedded_images
 from app.utils.semantic_labels import (
     semantic_util_build_label_embeddings,
     semantic_util_score_images,
+    semantic_util_score_videos,
 )
+from app.utils.videos import video_util_process_unembedded_frames
 from app.utils.model_downloader import ensure_model
 from app.database.metadata import db_get_metadata
 import logging
@@ -42,20 +44,22 @@ def submit_embedding_backfill_if_semantic(
 ) -> None:
     """Run the SigLIP2 embedding pass after a semantic model install.
 
-    Covers images processed before the models were installed. The pass is
-    self-gating and idempotent, so over-triggering is a cheap no-op.
+    Covers images and videos processed before the models were installed. The
+    pass is self-gating and idempotent, so over-triggering is a cheap no-op.
     """
     if any(
         MODEL_REGISTRY[key].get("feature") in SEMANTIC_FEATURES for key in model_keys
     ):
         # The executor is single-worker, so these run in order: label
-        # embeddings, then image embeddings, then the scoring sweep that
-        # depends on both.
+        # embeddings, image pass, photo export, then video pass so photos
+        # finish first.
         executor.submit(semantic_util_build_label_embeddings)
         executor.submit(image_util_process_unembedded_images)
         executor.submit(semantic_util_score_images)
         # New embeddings and semantic tags belong in the photos too.
         executor.submit(xmp_export_if_enabled)
+        executor.submit(video_util_process_unembedded_frames)
+        executor.submit(semantic_util_score_videos)
 
 
 # Global dict to track download tasks
