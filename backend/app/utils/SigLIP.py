@@ -1,6 +1,7 @@
 import threading
 import numpy as np
 from PIL import Image
+from app.utils.image_conversion import image_util_normalize_16bit_grayscale
 from app.logging.setup_logging import get_logger
 
 logger = get_logger(__name__)
@@ -13,13 +14,19 @@ def siglip_util_preprocess_image(img_path: str, resolution: int) -> np.ndarray |
     Returns a [3, R, R] float32 array or None if the image is corrupt/unreadable.
     """
     try:
-        # PIL bicubic is ~0.984 cosine to HF's SiglipImageProcessor (parity needs transformers).
-        # SIGLIP2_MATCH_THRESHOLD was tuned on this, so recalibrate with it, not HF's.
-        img = (
-            Image.open(img_path)
-            .convert("RGB")
-            .resize((resolution, resolution), Image.BICUBIC)
-        )
+        # PIL bicubic (antialiased, Pillow>=9.1). Measured vs HF
+        # SiglipImageProcessor on real 4032x3024 photos: embedding cosine
+        # ~0.984 (HF uses an internal resampler that plain PIL resize does
+        # not reproduce; exact parity would require shipping transformers).
+        # Production is self-consistent: SIGLIP2_MATCH_THRESHOLD was tuned
+        # against THIS pipeline. Any future threshold/calibration work must
+        # use this function, not AutoImageProcessor.
+        with Image.open(img_path) as source:
+            img = (
+                image_util_normalize_16bit_grayscale(source)
+                .convert("RGB")
+                .resize((resolution, resolution), Image.BICUBIC)
+            )
 
         # Convert to numpy array and normalize to [0, 1]
         img_np = np.asarray(img).astype(np.float32) / 255.0
