@@ -48,7 +48,20 @@ if (Test-Path $vsPath) {
         $hasCl = $true
     }
 }
-$hasSdk = Test-Path "C:\Program Files (x86)\Windows Kits\10\Lib"
+$sdkLibPath = "C:\Program Files (x86)\Windows Kits\10\Lib"
+$sdkArchDir = if ($isArm64) { "arm64" } else { "x64" }
+$hasSdk = $false
+if (Test-Path -LiteralPath $sdkLibPath) {
+    $sdkVersions = Get-ChildItem -LiteralPath $sdkLibPath -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending
+    foreach ($sdkVersion in $sdkVersions) {
+        $umLib = Join-Path $sdkVersion.FullName "um\$sdkArchDir\kernel32.lib"
+        $ucrtLib = Join-Path $sdkVersion.FullName "ucrt\$sdkArchDir\ucrt.lib"
+        if ((Test-Path -LiteralPath $umLib) -and (Test-Path -LiteralPath $ucrtLib)) {
+            $hasSdk = $true
+            break
+        }
+    }
+}
 
 if (-not $hasCl -or -not $hasSdk) {
     Write-Host "Installing Visual Studio Build Tools..." -ForegroundColor Yellow
@@ -57,6 +70,7 @@ if (-not $hasCl -or -not $hasSdk) {
         $vsOverride += " --add Microsoft.VisualStudio.Component.VC.Tools.ARM64"
     }
     winget install Microsoft.VisualStudio.2022.BuildTools --force --override $vsOverride
+    Assert-LastExitCode "Visual Studio Build Tools installation"
 }
 
 # ---- Check if Visual C++ Build Tools (cl.exe) are available ----
@@ -164,26 +178,26 @@ if (-not (Test-Command cmake)) {
 # ---- Set up the frontend ----
 Write-Host "Setting up frontend..." -ForegroundColor Yellow
 try {
-    Set-Location (Join-Path $repoRoot "frontend")
+    Set-Location -LiteralPath (Join-Path $repoRoot "frontend") -ErrorAction Stop
     npm install
     Assert-LastExitCode "Frontend npm install"
     
-    Set-Location .\src-tauri\
+    Set-Location -LiteralPath ".\src-tauri\" -ErrorAction Stop
     cargo build
     Assert-LastExitCode "Frontend cargo build"
     
-    Set-Location $repoRoot
+    Set-Location -LiteralPath $repoRoot -ErrorAction Stop
     Write-Host "Frontend setup completed successfully." -ForegroundColor Green
 } catch {
     Write-Host "Error setting up frontend: $_" -ForegroundColor Red
     $hasFailure = $true
-    Set-Location $repoRoot
+    Set-Location -LiteralPath $repoRoot -ErrorAction Stop
 }
 
 # ---- Set up the backend using Python 3.12 ----
 Write-Host "Setting up backend..." -ForegroundColor Yellow
 try {
-    Set-Location (Join-Path $repoRoot "backend")
+    Set-Location -LiteralPath (Join-Path $repoRoot "backend") -ErrorAction Stop
     
     # Create virtual environment
     & $pythonExe -m venv .env
@@ -197,20 +211,20 @@ try {
     Assert-LastExitCode "Backend pip install"
     deactivate
     
-    Set-Location $repoRoot
+    Set-Location -LiteralPath $repoRoot -ErrorAction Stop
     
     Write-Host "Backend setup completed successfully." -ForegroundColor Green
 } catch {
     Write-Host "Error setting up backend: $_" -ForegroundColor Red
     if (Get-Command deactivate -ErrorAction SilentlyContinue) { deactivate }
     $hasFailure = $true
-    Set-Location $repoRoot
+    Set-Location -LiteralPath $repoRoot -ErrorAction Stop
 }
 
 # ---- Set up the sync-microservice using Python 3.12 ----
 Write-Host "Setting up sync-microservice..." -ForegroundColor Yellow
 try {
-    Set-Location (Join-Path $repoRoot "sync-microservice")
+    Set-Location -LiteralPath (Join-Path $repoRoot "sync-microservice") -ErrorAction Stop
     
     # Create virtual environment
     & $pythonExe -m venv .sync-env
@@ -224,14 +238,14 @@ try {
     Assert-LastExitCode "Sync-microservice pip install"
     deactivate
     
-    Set-Location $repoRoot
+    Set-Location -LiteralPath $repoRoot -ErrorAction Stop
     
     Write-Host "Sync-microservice setup completed successfully." -ForegroundColor Green
 } catch {
     Write-Host "Error setting up sync-microservice: $_" -ForegroundColor Red
     if (Get-Command deactivate -ErrorAction SilentlyContinue) { deactivate }
     $hasFailure = $true
-    Set-Location $repoRoot
+    Set-Location -LiteralPath $repoRoot -ErrorAction Stop
 }
 
 if ($hasFailure) {
