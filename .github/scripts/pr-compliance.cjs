@@ -1,7 +1,9 @@
 const PASSED_LABEL = 'compliance:passed';
 const FAILED_LABEL = 'compliance:failed';
-// Label applied to issues that require screenshots/video in the PR 
-const VISUAL_PROOF_LABEL = 'requires:image-video-proof';
+// Linked issues with this label need a screenshot or video in the PR
+const VISUAL_PROOF_LABEL = 'frontend';
+// Maintainers open release/chore PRs without an issue
+const MAINTAINER_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 const COMMENT_MARKER = '<!-- pr-compliance -->';
 
 const LABEL_DEFINITIONS = {
@@ -247,8 +249,12 @@ async function checkPullRequest({ github, core, owner, repo, prNumber }) {
     pull_number: prNumber,
   });
 
-  if (pr.state !== 'open' || pr.user.type === 'Bot') {
-    core.info(`Skipping #${prNumber} (closed or bot-authored).`);
+  if (
+    pr.state !== 'open' ||
+    pr.user.type === 'Bot' ||
+    MAINTAINER_ASSOCIATIONS.includes(pr.author_association)
+  ) {
+    core.info(`Skipping #${prNumber} (closed, bot-authored, or opened by a maintainer).`);
     return;
   }
 
