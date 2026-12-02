@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { convertFileSrc } from '@tauri-apps/api/core';
 import { useDispatch, useSelector } from 'react-redux';
 import { AxiosError } from 'axios';
 import { ImageCard } from '@/components/Media/ImageCard';
@@ -24,19 +25,28 @@ import {
   fetchModelStatus,
   fetchAllClusters,
   fetchMultiPersonSearch,
+  fetchSearchedFaces,
+  fetchSearchedFacesBase64,
+  FaceSearchResponse,
   SemanticSearchAPIResponse,
   SemanticSearchVideosAPIResponse,
 } from '@/api/api-functions';
 import { APIResponse } from '@/types/API';
 import { getErrorMessage } from '@/lib/utils';
 import { isSemanticSearchAvailable } from '@/types/models';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
+import { RootState } from '@/app/store';
+import { FACE_SEARCH_MODE } from '@/utils/faceSearch';
 import { ROUTES } from '@/constants/routes';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { ArrowLeft, AlertCircle, Users } from 'lucide-react';
 import { resolvePeopleQuery } from '@/utils/peopleQuery';
-import { formatPeopleTitle, getPersonName } from '@/utils/personUtils';
+import {
+  facePhotoToImage,
+  formatPeopleTitle,
+  getPersonName,
+} from '@/utils/personUtils';
 
 interface TagSearchResult extends APIResponse {
   resultType: 'tag';
@@ -66,9 +76,16 @@ const getHttpStatus = (error: unknown): number | undefined => {
 export const SearchResults = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const query = searchParams.get('value') || '';
   const mode = searchParams.get('mode') || 'auto';
+  // Face search: the photo to search for lives in the search slice.
+  const isFaceMode = mode === FACE_SEARCH_MODE;
+  const faceQueryImage = useSelector(
+    (state: RootState) => state.search.queryImage,
+  );
+  const [failedThumbnail, setFailedThumbnail] = useState<string | null>(null);
   const isImageViewOpen = useSelector(selectIsImageViewOpen);
   const displayImages = useSelector(selectImages);
   const isVideoViewOpen = useSelector(selectIsVideoViewOpen);
@@ -79,12 +96,8 @@ export const SearchResults = () => {
     null,
   );
 
-  // react-query only aborts a superseded query's signal from inside a
-  // useEffect (post-commit), so there's a brief window right after a new
-  // search starts where an older, still-running queryFn can reach its
-  // manual dispatch below with signal.aborted still false. This ref is
-  // updated synchronously during render -- no such window -- so it always
-  // reflects the truly current search, even before that effect runs.
+  // react-query aborts a superseded query after commit, so an older queryFn can still
+  // dispatch below with signal.aborted false. This ref updates during render, closing the gap.
   const searchKey = `${query}::${mode}`;
   const searchKeyRef = useRef<string | null>(null);
   const searchGenerationRef = useRef(0);
@@ -93,6 +106,11 @@ export const SearchResults = () => {
     searchGenerationRef.current += 1;
   }
   const currentSearchGeneration = searchGenerationRef.current;
+
+  // Reset the scroll position to the top whenever the search changes
+  useEffect(() => {
+    document.getElementById('main-scroll-container')?.scrollTo({ top: 0 });
+  }, [query, mode]);
 
   const { data: statusData, isSuccess: isStatusSuccess } = usePictoQuery({
     queryKey: ['models', 'status'],
@@ -195,7 +213,7 @@ export const SearchResults = () => {
 
       return { ...tagResponse, resultType: 'tag' };
     },
-    enabled: !!query && clustersSettled && !isPeopleQuery,
+    enabled: !!query && clustersSettled && !isPeopleQuery && !isFaceMode,
   });
 
   // Videos run as their own query: they share the mode logic but a video
@@ -238,7 +256,7 @@ export const SearchResults = () => {
 
       return { ...tagResponse, resultType: 'tag' };
     },
-    enabled: !!query && clustersSettled && !isPeopleQuery,
+    enabled: !!query && clustersSettled && !isPeopleQuery && !isFaceMode,
   });
 
   useEffect(() => {
@@ -270,6 +288,81 @@ export const SearchResults = () => {
 
   const effectiveMode = data?.resultType || mode;
 
+  const {
+    data: faceData,
+    isLoading: isFaceLoading,
+    isSuccess: isFaceSuccess,
+    isError: isFaceError,
+    error: faceError,
+    errorMessage: faceErrorMessage,
+  } = usePictoQuery({
+    queryKey: ['face-search', faceQueryImage],
+    queryFn: async (): Promise<FaceSearchResponse> => {
+      // Webcam captures arrive as a data URL, uploaded files as a path.
+      if (faceQueryImage!.startsWith('data:')) {
+        return fetchSearchedFacesBase64({ base64_data: faceQueryImage! });
+      }
+      return fetchSearchedFaces({ path: faceQueryImage! });
+    },
+    enabled: isFaceMode && !!faceQueryImage,
+    retry: false,
+    gcTime: 0,
+  });
+
+  // Nothing to search for (the photo was cleared, or the app was reloaded on
+  // this URL), so there is nothing to show here.
+  useEffect(() => {
+    if (isFaceMode && !faceQueryImage) {
+      navigate(`/${ROUTES.HOME}`, { replace: true });
+    }
+  }, [isFaceMode, faceQueryImage, navigate]);
+
+  useEffect(() => {
+    if (!isFaceMode) return;
+
+    if (isFaceLoading) {
+      dispatch(showLoader('Searching faces...'));
+    } else if (isFaceSuccess && faceData) {
+      dispatch(setImages(faceData.data ?? []));
+      dispatch(setVideos(faceData.videos ?? []));
+      dispatch(hideLoader());
+    } else if (isFaceError) {
+      dispatch(hideLoader());
+    }
+
+    return () => {
+      dispatch(hideLoader());
+    };
+  }, [
+    isFaceMode,
+    faceData,
+    isFaceLoading,
+    isFaceSuccess,
+    isFaceError,
+    dispatch,
+  ]);
+
+  const faceSearchError = isFaceError
+    ? getErrorMessage(faceError, faceErrorMessage) ||
+      'There was an error while searching for faces.'
+    : null;
+
+  const thumbnailSrc = faceQueryImage
+    ? faceQueryImage.startsWith('data:')
+      ? faceQueryImage
+      : convertFileSrc(faceQueryImage)
+    : undefined;
+
+  // 'default' is the first entry of the history stack, so there is nothing to
+  // go back to (e.g. the app was opened straight on this page).
+  const handleBack = () => {
+    if (location.key === 'default') {
+      navigate(`/${ROUTES.HOME}`, { replace: true });
+    } else {
+      navigate(-1);
+    }
+  };
+
   useEffect(() => {
     if (!isPeopleQuery) return;
 
@@ -284,21 +377,9 @@ export const SearchResults = () => {
       dispatch(hideLoader());
     } else if (isPeopleSuccess) {
       setPeopleSearchError(null);
-      const images = (peopleData?.data?.images ?? []) as Array<
-        Partial<Image> & { id: string; path: string }
-      >;
-      dispatch(
-        setImages(
-          images.map((img) => ({
-            id: img.id,
-            path: img.path,
-            thumbnailPath: img.thumbnailPath || '',
-            metadata: img.metadata,
-            folder_id: '',
-            isTagged: true,
-          })) as Image[],
-        ),
-      );
+      const images = peopleData?.data?.images ?? [];
+      dispatch(setImages(images.map(facePhotoToImage)));
+      dispatch(setVideos(peopleData?.data?.videos ?? []));
       dispatch(hideLoader());
     }
 
@@ -362,19 +443,51 @@ export const SearchResults = () => {
     dispatch,
   ]);
 
+  // Shared by people search and tag/semantic search, which both return videos
+  const videoSection = displayVideos.length > 0 && (
+    <>
+      <h2 className="mb-4 text-xl font-semibold">Videos</h2>
+      <div className="grid grid-cols-1 gap-4 pb-6 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+        {displayVideos.map((video, index) => (
+          <div key={video.id} className="group relative">
+            <VideoCard
+              video={video}
+              className="w-full transition-transform duration-200 group-hover:scale-105"
+              onClick={() => dispatch(setCurrentVideoViewIndex(index))}
+            />
+          </div>
+        ))}
+      </div>
+    </>
+  );
+
   return (
     <div>
       <div className="my-6 flex items-center justify-between">
         <Button
           variant="outline"
-          onClick={() => navigate(-1)}
+          onClick={handleBack}
           className="flex cursor-pointer items-center gap-2"
         >
           <ArrowLeft className="h-4 w-4" />
           Back
         </Button>
       </div>
-      <h1 className="mb-6 text-2xl font-bold">Results for "{query}"</h1>
+      {isFaceMode ? (
+        <h1 className="mb-6 flex items-center gap-3 text-2xl font-bold">
+          Results for
+          {thumbnailSrc && failedThumbnail !== thumbnailSrc && (
+            <img
+              src={thumbnailSrc}
+              alt="Searched face"
+              onError={() => setFailedThumbnail(thumbnailSrc)}
+              className="h-10 w-10 rounded-full object-cover"
+            />
+          )}
+        </h1>
+      ) : (
+        <h1 className="mb-6 text-2xl font-bold">Results for "{query}"</h1>
+      )}
 
       {peopleQuery && (
         <div className="border-primary/20 bg-primary/5 mb-4 rounded-lg border px-4 py-2.5">
@@ -382,8 +495,8 @@ export const SearchResults = () => {
             <Users className="text-muted-foreground h-4 w-4 shrink-0" />
             <span className="text-muted-foreground text-sm">
               {peopleQuery.matchMode === 'match_any'
-                ? 'Photos with any of:'
-                : 'Photos with all of:'}
+                ? 'Photos and videos with any of:'
+                : 'Photos and videos with all of:'}
             </span>
             {peopleQuery.matched.map((cluster) => (
               <Badge
@@ -442,12 +555,46 @@ export const SearchResults = () => {
         )
       )}
 
-      {!query ? (
+      {isFaceMode ? (
+        faceSearchError ? (
+          <div className="text-muted-foreground flex flex-col items-center justify-center py-12">
+            <AlertCircle className="text-destructive mb-4 h-12 w-12" />
+            <h3 className="text-destructive mb-2 text-xl font-medium">
+              Search Failed
+            </h3>
+            <p>{faceSearchError}</p>
+          </div>
+        ) : (
+          isFaceSuccess &&
+          (displayImages.length > 0 || displayVideos.length > 0 ? (
+            <>
+              {displayImages.length > 0 && (
+                <div className="grid grid-cols-1 gap-4 pb-6 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                  {displayImages.map((image, index) => (
+                    <div key={image.id} className="group relative">
+                      <ImageCard
+                        image={image}
+                        imageIndex={index}
+                        className="w-full transition-transform duration-200 group-hover:scale-105"
+                        onClick={() => dispatch(setCurrentViewIndex(index))}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+              {videoSection}
+            </>
+          ) : (
+            <div className="text-muted-foreground flex flex-col items-center justify-center py-12">
+              <p>No matching faces found in your gallery for this photo.</p>
+            </div>
+          ))
+        )
+      ) : !query ? (
         <div className="text-muted-foreground flex flex-col items-center justify-center py-12">
           <p>Please enter a search term to find photos and videos.</p>
         </div>
       ) : isPeopleQuery ? (
-        // People search is face-cluster backed, so it covers photos only.
         peopleSearchError ? (
           <div className="text-muted-foreground flex flex-col items-center justify-center py-12">
             <AlertCircle className="text-destructive mb-4 h-12 w-12" />
@@ -456,26 +603,31 @@ export const SearchResults = () => {
             </h3>
             <p>{peopleSearchError}</p>
           </div>
-        ) : displayImages.length > 0 ? (
-          <div className="grid grid-cols-1 gap-4 pb-6 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-            {displayImages.map((image, index) => (
-              <div key={image.id} className="group relative">
-                <ImageCard
-                  image={image}
-                  imageIndex={index}
-                  className="w-full transition-transform duration-200 group-hover:scale-105"
-                  onClick={() => dispatch(setCurrentViewIndex(index))}
-                />
+        ) : displayImages.length > 0 || displayVideos.length > 0 ? (
+          <>
+            {displayImages.length > 0 && (
+              <div className="grid grid-cols-1 gap-4 pb-6 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                {displayImages.map((image, index) => (
+                  <div key={image.id} className="group relative">
+                    <ImageCard
+                      image={image}
+                      imageIndex={index}
+                      className="w-full transition-transform duration-200 group-hover:scale-105"
+                      onClick={() => dispatch(setCurrentViewIndex(index))}
+                    />
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            )}
+            {videoSection}
+          </>
         ) : (
           isPeopleSuccess && (
             <div className="text-muted-foreground flex flex-col items-center justify-center py-12">
               <p>
                 {peopleQuery?.matchMode === 'match_all'
-                  ? 'No photos found with all of these people in them.'
-                  : 'No photos found with these people in them.'}
+                  ? 'No photos or videos found with all of these people in them.'
+                  : 'No photos or videos found with these people in them.'}
               </p>
             </div>
           )
@@ -515,32 +667,14 @@ export const SearchResults = () => {
             )
           )}
 
-          {/* Videos: symmetric — a video-search error is inline and never
-              hides successfully-fetched photos. */}
+          {/* Videos: likewise inline, so a video-search error never hides the photos. */}
           {videoSearchError ? (
             <div className="text-muted-foreground mb-6 flex items-center gap-2 text-sm">
               <AlertCircle className="text-destructive h-4 w-4 shrink-0" />
               <span>Couldn't load video results: {videoSearchError}</span>
             </div>
           ) : (
-            displayVideos.length > 0 && (
-              <>
-                <h2 className="mb-4 text-xl font-semibold">Videos</h2>
-                <div className="grid grid-cols-1 gap-4 pb-6 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-                  {displayVideos.map((video, index) => (
-                    <div key={video.id} className="group relative">
-                      <VideoCard
-                        video={video}
-                        className="w-full transition-transform duration-200 group-hover:scale-105"
-                        onClick={() =>
-                          dispatch(setCurrentVideoViewIndex(index))
-                        }
-                      />
-                    </div>
-                  ))}
-                </div>
-              </>
-            )
+            videoSection
           )}
 
           {/* Both searches succeeded but nothing matched. */}

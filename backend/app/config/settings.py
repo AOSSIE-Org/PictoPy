@@ -18,8 +18,8 @@ else:
 # Microservice URLs
 SYNC_MICROSERVICE_URL = "http://localhost:52124"
 
-# The album share listener. Unlike the two services above this one binds
-# 0.0.0.0, so it is reachable by anything that can route to this machine.
+# The album share listener. Unlike the backend and sync service it binds 0.0.0.0,
+# so anything that can route to this machine can reach it.
 SHARE_SERVER_PORT = 52125
 
 CONFIDENCE_PERCENT = 0.6
@@ -86,6 +86,24 @@ def _get_env_str(name: str, default: str) -> str:
     if raw is None:
         return default
     return raw
+
+
+def _get_env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    value = raw.strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    logger.warning(
+        "Invalid value %r for %s (expected a boolean); using default %s",
+        raw,
+        name,
+        default,
+    )
+    return default
 
 
 # SigLIP2 Configuration
@@ -162,13 +180,11 @@ SIGLIP2_EMBED_BATCH_SIZE = _get_env_int("SIGLIP2_EMBED_BATCH_SIZE", 8, min_value
 SIGLIP2_TEXT_MAX_LENGTH = 64
 SIGLIP2_TOKENIZER_PAD_ID = 0
 SIGLIP2_TOKENIZER_PAD_TOKEN = "<pad>"
-# bare-noun queries score low in absolute terms; 0.02 measured to cut true positives.
+# Bare-noun queries score low in absolute terms; 0.02 measurably cut true positives.
 SIGLIP2_MATCH_THRESHOLD = _get_env_float("SIGLIP2_MATCH_THRESHOLD", 0.01, min_value=0.0)
 
-# Curated-vocabulary pre-scoring. Ensembled label vectors score ~2 orders of
-# magnitude below live queries, so these floors are NOT comparable to
-# SIGLIP2_MATCH_THRESHOLD. Calibrated against a 151-image stratified eval set;
-# see backend/scripts/vocabulary/calibration_report.json.
+# Label vectors score ~100x below live queries, so these floors don't compare to
+# SIGLIP2_MATCH_THRESHOLD. Calibration: backend/scripts/vocabulary/calibration_report.json.
 SEMANTIC_SCORE_TOP_K = _get_env_int("SEMANTIC_SCORE_TOP_K", 15, min_value=1)
 # stricter cut for tag chips / tag lists; stored rows keep the full top-K
 SEMANTIC_DISPLAY_TOP_K = _get_env_int("SEMANTIC_DISPLAY_TOP_K", 5, min_value=1)
@@ -180,12 +196,8 @@ SEMANTIC_BUCKET_THRESHOLDS = {
 }
 SEMANTIC_DEFAULT_THRESHOLD = 5e-05
 
-# Video keyframe sampling. One frame every N seconds instead of per-frame
-# inference (30fps = 1800 forward passes per minute of video). The interval is
-# stretched when a video would exceed the cap, so cost per video is bounded.
-# The bounds are the single source of truth for both the sampler default here
-# and the user-preferences API schema, so the API can never accept an interval
-# the sampler would reject.
+# One frame every N seconds, not per frame (30fps = 1800 passes a minute), to bound cost.
+# These bounds also back the user-preferences schema, so the API can't accept what the sampler rejects.
 VIDEO_FRAME_INTERVAL_MIN = 0.5
 VIDEO_FRAME_INTERVAL_MAX = 300.0
 VIDEO_FRAME_INTERVAL_SECONDS = _get_env_float(
@@ -198,14 +210,26 @@ VIDEO_MAX_FRAMES_PER_VIDEO = _get_env_int(
     "VIDEO_MAX_FRAMES_PER_VIDEO", 200, min_value=1
 )
 # Frames are saved above SigLIP2's largest input (384) so a checkpoint swap
-# doesn't require re-extraction.
-VIDEO_FRAME_MAX_DIMENSION = _get_env_int("VIDEO_FRAME_MAX_DIMENSION", 640, min_value=64)
+# doesn't require re-extraction, and large enough for faces to clear
+# PICTO_CLUSTERING_MIN_FACE_SIZE: at 640px, 82% of detected faces fell below it.
+VIDEO_FRAME_MAX_DIMENSION = _get_env_int(
+    "VIDEO_FRAME_MAX_DIMENSION", 1280, min_value=64
+)
 # A tag must appear in this many frames to describe the video; drops one-off
 # detections from a single unlucky keyframe.
 VIDEO_TAG_MIN_FRAME_SUPPORT = _get_env_int(
     "VIDEO_TAG_MIN_FRAME_SUPPORT", 2, min_value=1
 )
 VIDEO_TAG_TOP_K = _get_env_int("VIDEO_TAG_TOP_K", 15, min_value=1)
+# Off by default: keyframe faces are sound, but a full DBSCAN recluster chains
+# through them -- on a real library it fused 7 people's photo clusters into one.
+VIDEO_FACE_DETECTION = _get_env_bool("VIDEO_FACE_DETECTION", False)
+# Keyframes seconds apart rarely repeat a pose, so the dedupe is loose insurance
+# against near-identical frames; the per-video cap is what bounds crowd videos.
+VIDEO_FACE_DEDUPE_THRESHOLD = _get_env_float(
+    "VIDEO_FACE_DEDUPE_THRESHOLD", 0.92, min_value=0.0, max_value=1.0
+)
+VIDEO_MAX_FACES_PER_VIDEO = _get_env_int("VIDEO_MAX_FACES_PER_VIDEO", 40, min_value=1)
 
 # Clustering Configuration
 PICTO_CLUSTERING_EPS = _get_env_float("PICTO_CLUSTERING_EPS", 0.75, min_value=0.0)
@@ -238,3 +262,22 @@ PICTO_CLUSTERING_MIN_FACE_SIZE = _get_env_int(
 
 # Separate pool for folder indexing so it never queues behind AI tagging.
 INDEXING_MAX_WORKERS = _get_env_int("INDEXING_MAX_WORKERS", 2, min_value=1, max_value=8)
+# Supported media formats. Single source of truth for backend validation
+# (image_util_is_valid_image) and the /config/supported-extensions endpoint
+# consumed by the Tauri frontend's "Open Original File" command.
+SUPPORTED_IMAGE_EXTENSIONS = {
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".webp",
+    ".bmp",
+    ".tiff",
+    ".tif",
+    ".gif",
+}
+SUPPORTED_VIDEO_EXTENSIONS = {
+    ".mp4",
+    ".mov",
+    ".webm",
+    ".m4v",
+}

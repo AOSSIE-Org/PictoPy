@@ -47,6 +47,11 @@ const clustersKeyCalls = (spy: jest.SpyInstance) =>
     ([arg]) => JSON.stringify(arg?.queryKey) === JSON.stringify(['clusters']),
   );
 
+const memoriesKeyCalls = (spy: jest.SpyInstance) =>
+  spy.mock.calls.filter(
+    ([arg]) => JSON.stringify(arg?.queryKey) === JSON.stringify(['memories']),
+  );
+
 describe('useFolderOperations - delete folder cache invalidation', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -63,6 +68,19 @@ describe('useFolderOperations - delete folder cache invalidation', () => {
     });
   });
 
+  it('invalidates the memories query when folder deletion succeeds', async () => {
+    // Deleting invalidates the 5-minute cache, so the UI reflects the backend's
+    // synchronous delete straight away.
+    deleteFolders.mockResolvedValueOnce({ success: true, data: {} });
+    const { result, invalidateSpy } = renderUseFolderOperations();
+
+    result.current.deleteFolder('folder-1');
+
+    await waitFor(() => {
+      expect(memoriesKeyCalls(invalidateSpy).length).toBeGreaterThan(0);
+    });
+  });
+
   it('does not invalidate the clusters query when folder deletion fails', async () => {
     // usePictoMutation hardcodes retry: 2, so every attempt (not just the
     // first) must reject -- otherwise the retry falls through to the mock's
@@ -72,10 +90,8 @@ describe('useFolderOperations - delete folder cache invalidation', () => {
 
     result.current.deleteFolder('folder-1');
 
-    // autoInvalidateTags still fires ['folders'] on settle regardless of
-    // outcome, so wait for that instead of an arbitrary timeout to know the
-    // mutation has actually settled before asserting clusters was skipped.
-    // retry: 2 with a 500ms retryDelay means settling can take >1s.
+    // Wait for the ['folders'] invalidation on settle, not a timeout. Two retries
+    // at 500ms can take over 1s.
     await waitFor(
       () => {
         expect(
@@ -89,5 +105,57 @@ describe('useFolderOperations - delete folder cache invalidation', () => {
     );
 
     expect(clustersKeyCalls(invalidateSpy)).toHaveLength(0);
+    expect(memoriesKeyCalls(invalidateSpy)).toHaveLength(0);
+  });
+});
+
+describe('useFolderOperations - delete folder request', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('keeps subfolders by default, following the saved setting', async () => {
+    localStorage.clear();
+    deleteFolders.mockResolvedValueOnce({ success: true, data: {} });
+    const { result } = renderUseFolderOperations();
+
+    result.current.deleteFolder('folder-1');
+
+    await waitFor(() => {
+      expect(deleteFolders).toHaveBeenCalledWith({
+        folder_ids: ['folder-1'],
+        keep_subfolders: true,
+      });
+    });
+  });
+
+  it('deletes subfolders by default when the setting is on', async () => {
+    localStorage.setItem('pictopy:deleteSubfolders', 'true');
+    deleteFolders.mockResolvedValueOnce({ success: true, data: {} });
+    const { result } = renderUseFolderOperations();
+
+    result.current.deleteFolder('folder-1');
+
+    await waitFor(() => {
+      expect(deleteFolders).toHaveBeenCalledWith({
+        folder_ids: ['folder-1'],
+        keep_subfolders: false,
+      });
+    });
+    localStorage.clear();
+  });
+
+  it('asks the backend to keep subfolders when told to', async () => {
+    deleteFolders.mockResolvedValueOnce({ success: true, data: {} });
+    const { result } = renderUseFolderOperations();
+
+    result.current.deleteFolder('folder-1', true);
+
+    await waitFor(() => {
+      expect(deleteFolders).toHaveBeenCalledWith({
+        folder_ids: ['folder-1'],
+        keep_subfolders: true,
+      });
+    });
   });
 });

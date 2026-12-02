@@ -36,6 +36,8 @@ export const useUserPreferences = () => {
     YOLO_model_size: 'nano',
     GPU_Acceleration: false,
     Video_Frame_Interval: 5,
+    Video_Face_Detection: false,
+    Metadata_Export: false,
     memories: DEFAULT_MEMORIES_PREFERENCES,
   });
 
@@ -50,10 +52,8 @@ export const useUserPreferences = () => {
 
   // Non-zero from the moment a write is queued until it settles.
   const pendingWrites = useRef(0);
-  // Bumped when a write is queued. Any read already in flight at that point
-  // describes the server from before it, however late the response arrives,
-  // which is why this counts reads rather than timing them: a read that starts
-  // first can still finish last.
+  // Bumped when a write is queued. A read stamps the value it started under, so
+  // one overtaken by a write is discarded however late its response arrives.
   const writeEpoch = useRef(0);
   const readEpoch = useRef(0);
 
@@ -104,15 +104,8 @@ export const useUserPreferences = () => {
   // value rather than what is actually stored.
   const writeQueue = useRef<Promise<unknown>>(Promise.resolve());
 
-  /**
-   * Apply a change optimistically and send it, queued behind any write already
-   * running.
-   *
-   * `build` runs when the write reaches the front of the queue, not when it was
-   * requested, so a queued change is computed from what actually landed before
-   * it. It returns the full next state and the request body, which carries only
-   * the changed keys so a concurrent edit elsewhere in settings survives.
-   */
+  // `build` runs when the write reaches the front of the queue, so it sees what landed first.
+  // It sends only changed keys, so a concurrent edit elsewhere in settings survives.
   const writePreferences = (
     build: (current: UserPreferencesData) => {
       next: UserPreferencesData;
@@ -181,6 +174,30 @@ export const useUserPreferences = () => {
     }));
 
   /**
+   * Turn finding people in videos on or off.
+   */
+  const toggleVideoFaceDetection = async () =>
+    writePreferences((current) => {
+      const Video_Face_Detection = !current.Video_Face_Detection;
+      return {
+        next: { ...current, Video_Face_Detection },
+        request: { Video_Face_Detection },
+      };
+    });
+
+  /**
+   * Turn writing metadata into the image files on or off.
+   */
+  const toggleMetadataExport = async () =>
+    writePreferences((current) => {
+      const Metadata_Export = !current.Metadata_Export;
+      return {
+        next: { ...current, Metadata_Export },
+        request: { Metadata_Export },
+      };
+    });
+
+  /**
    * Patch memories preferences.
    */
   const updateMemoriesPreferences = async (
@@ -208,6 +225,8 @@ export const useUserPreferences = () => {
     updateYoloModelSize,
     toggleGpuAcceleration,
     updateVideoFrameInterval,
+    toggleVideoFaceDetection,
+    toggleMetadataExport,
     updateMemoriesPreferences,
 
     // For refetching preferences after external events (e.g., Model Manager window closing)

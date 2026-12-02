@@ -26,6 +26,8 @@ const baseline: UserPreferencesData = {
   YOLO_model_size: 'medium',
   GPU_Acceleration: false,
   Video_Frame_Interval: 5,
+  Video_Face_Detection: false,
+  Metadata_Export: false,
   memories: {
     enabled: true,
     notifications_enabled: false,
@@ -72,13 +74,8 @@ const mountLoaded = async () => {
 const sentBodies = () =>
   mockUpdateUserPreferences.mock.calls.map(([body]) => body);
 
-/**
- * Let the query effect run.
- *
- * A response reaches the cache a tick before the effect that would apply it,
- * so asserting straight after the request resolves reads state that has not
- * been overwritten yet, whether or not anything guards it.
- */
+// A response reaches the cache a tick before the effect that applies it, so
+// asserting on resolve reads state nothing has overwritten yet.
 const settle = async () => {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -135,6 +132,28 @@ describe('useUserPreferences', () => {
     // A whole-object PUT would carry a concurrent edit's stale value along
     // with it, so each write names only its own key.
     expect(sentBodies()).toEqual([{ Video_Frame_Interval: 10 }]);
+  });
+
+  it('toggles video face detection on its own key', async () => {
+    const result = await mountLoaded();
+
+    await act(async () => {
+      await result.current.toggleVideoFaceDetection();
+    });
+
+    expect(sentBodies()).toEqual([{ Video_Face_Detection: true }]);
+    expect(result.current.preferences.Video_Face_Detection).toBe(true);
+  });
+
+  it('toggles metadata export on its own key', async () => {
+    const result = await mountLoaded();
+
+    await act(async () => {
+      await result.current.toggleMetadataExport();
+    });
+
+    expect(sentBodies()).toEqual([{ Metadata_Export: true }]);
+    expect(result.current.preferences.Metadata_Export).toBe(true);
   });
 
   it('builds a queued write from what landed before it', async () => {

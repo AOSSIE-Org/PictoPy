@@ -89,7 +89,7 @@ describe('NetflixStylePlayer', () => {
   let exitFullscreenMock: jest.Mock;
 
   beforeEach(() => {
-    // Mock HTMLMediaElement play and pause
+    // jsdom implements neither play nor pause.
     window.HTMLMediaElement.prototype.play = jest
       .fn()
       .mockImplementation(function (this: HTMLVideoElement) {

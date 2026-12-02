@@ -1,5 +1,5 @@
-# This DB module stores curated memories: persisted, scored collections of
-# images surfaced proactively rather than browsed.
+# Curated memories: persisted, scored collections of images that PictoPy
+# surfaces on its own rather than waiting to be browsed.
 import json
 import sqlite3
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple, TypedDict
@@ -137,10 +137,8 @@ def db_create_memories_table() -> None:
             """
         )
 
-        # Videos get their own table rather than a media_type column on
-        # memory_images: the real cascade is the reason that table exists, and
-        # one id column cannot reference two parents. sort_order is shared
-        # across both, so a story still reads in one chronological sequence.
+        # Its own table rather than a media_type column: one id column cannot
+        # reference two parents. sort_order is shared, so a story stays in sequence.
         cursor.execute(
             """
             CREATE TABLE IF NOT EXISTS memory_videos (
@@ -389,10 +387,12 @@ def db_delete_memory(memory_id: MemoryId) -> bool:
 
 def db_prune_empty_memories(min_images: int) -> int:
     """
-    Mark memories whose live image count fell below min_images as 'empty'.
+    Mark memories as 'empty' once they no longer have enough live media.
 
     Images deleted from the library cascade out of memory_images, so a memory
-    can silently shrink below the point where it is worth surfacing.
+    can silently shrink below the point where it is worth surfacing. A memory
+    that still holds live videos is left alone even so -- the video content
+    stands on its own regardless of how few images remain.
     """
     conn = None
     try:
@@ -404,6 +404,8 @@ def db_prune_empty_memories(min_images: int) -> int:
             WHERE status = 'complete'
               AND (SELECT COUNT(*) FROM memory_images mi
                     WHERE mi.memory_id = memories.memory_id) < ?
+              AND (SELECT COUNT(*) FROM memory_videos mv
+                    WHERE mv.memory_id = memories.memory_id) = 0
             """,
             (min_images,),
         )
@@ -1444,10 +1446,8 @@ def db_get_images_in_period(
         conn = _connect()
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
-        # Compared through datetime() rather than as raw strings: stored
-        # timestamps use a space separator while ISO bounds use "T", and "T"
-        # sorts after every digit, so a direct comparison silently matches
-        # nothing.
+        # Through datetime(), not raw strings: stored timestamps use a space where
+        # ISO bounds use "T", which sorts after every digit and matches nothing.
         cursor.execute(
             """
             SELECT id, path, thumbnailPath, captured_at, latitude, longitude,
