@@ -4,7 +4,9 @@ import {
   QueryClient,
   QueryClientProvider,
   focusManager,
+  onlineManager,
 } from '@tanstack/react-query';
+import QueryClientProviders from '@/config/QueryClientProvider';
 import { useGlobalRecluster } from '@/hooks/useGlobalRecluster';
 import {
   startGlobalReclustering,
@@ -142,6 +144,29 @@ describe('useGlobalRecluster', () => {
       expect(result.current.isSuccess).toBe(true);
     } finally {
       focusManager.setFocused(undefined);
+    }
+  });
+
+  test('runs and polls offline under the app provider', async () => {
+    // The backend is local, so offline must not pause the start or the polls.
+    mockStart.mockResolvedValue(startOk);
+    mockStatus.mockResolvedValueOnce(running).mockResolvedValueOnce(complete);
+    onlineManager.setOnline(false);
+    try {
+      const { result } = renderHook(() => useGlobalRecluster(), {
+        wrapper: QueryClientProviders,
+      });
+      act(() => {
+        result.current.trigger();
+      });
+      await flush();
+      await flush(POLL_INTERVAL_MS);
+
+      expect(mockStart).toHaveBeenCalledTimes(1);
+      expect(mockStatus).toHaveBeenCalledTimes(2);
+      expect(result.current.isSuccess).toBe(true);
+    } finally {
+      onlineManager.setOnline(true);
     }
   });
 
