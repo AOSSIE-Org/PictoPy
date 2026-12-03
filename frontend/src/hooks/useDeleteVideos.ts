@@ -10,7 +10,7 @@ import { usePictoMutation } from '@/hooks/useQueryExtension';
 interface DeleteVideosArgs {
   videoId: string;
   deleteFromDevice: boolean;
-  visibleCount: number;
+  remainingVisibleCount: number;
   viewRevision: number;
 }
 
@@ -27,7 +27,7 @@ export const useDeleteVideos = () => {
     retry: false,
     onSuccess: (
       { data: { failed_paths: failedPaths } },
-      { videoId, visibleCount, viewRevision },
+      { videoId, remainingVisibleCount, viewRevision },
     ) => {
       if (failedPaths.length > 0) {
         dispatch(
@@ -47,7 +47,7 @@ export const useDeleteVideos = () => {
       dispatch(
         removeVideos({
           ids: [videoId],
-          remainingVisibleCount: visibleCount - 1,
+          remainingVisibleCount,
           viewRevision,
         }),
       );

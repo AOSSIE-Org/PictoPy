@@ -150,7 +150,8 @@ export function VideoPlayerOverlay({ videos }: VideoPlayerOverlayProps) {
       await deleteVideos({
         videoId,
         deleteFromDevice: fromDevice,
-        visibleCount: videos.length,
+        remainingVisibleCount: videos.filter((video) => video.id !== videoId)
+          .length,
         viewRevision,
       });
     } catch {

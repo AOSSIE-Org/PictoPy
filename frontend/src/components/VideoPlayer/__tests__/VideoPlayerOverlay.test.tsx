@@ -289,6 +289,31 @@ describe('VideoPlayerOverlay', () => {
     });
   });
 
+  test('keeps the remaining video open if a scan removes the target during confirmation', async () => {
+    mockDeleteResponse([]);
+    const [first, second] = videos;
+    const { store, queryClient } = renderOverlay(0, [first, second]);
+    queryClient.setQueryData(['videos'], {
+      success: true,
+      data: [first, second],
+    });
+    const dialog = openDeleteDialog();
+
+    act(() => {
+      store.dispatch(setVideos([second]));
+    });
+    expect(screen.getByTestId('player-title')).toHaveTextContent('b.mp4');
+    fireEvent.click(dialog.getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => {
+      expect(queryClient.getQueryState(['videos'])?.isInvalidated).toBe(true);
+      expect(screen.getByTestId('player-title')).toHaveTextContent('b.mp4');
+    });
+    expect(mockDeleteRequest).toHaveBeenCalledWith('/videos/delete-videos', {
+      data: { video_ids: ['a'], delete_from_device: false },
+    });
+  });
+
   test.each([
     { visibleIds: ['b', 'c'], startIndex: 1, nextIndex: 0 },
     { visibleIds: ['c'], startIndex: 0, nextIndex: -1 },
