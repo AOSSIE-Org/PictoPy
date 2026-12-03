@@ -1,4 +1,5 @@
 # Standard library imports
+import os
 import sqlite3
 from typing import Any, List, Mapping, Optional, Tuple, TypedDict, Union
 import json
@@ -69,6 +70,15 @@ def db_create_videos_table() -> None:
     cursor.execute(
         "CREATE INDEX IF NOT EXISTS ix_videos_captured_at ON videos(captured_at)"
     )
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS excluded_video_paths (
+            path TEXT PRIMARY KEY,
+            folder_id TEXT,
+            FOREIGN KEY (folder_id) REFERENCES folders(folder_id) ON DELETE CASCADE
+        )
+        """
+    )
 
     # Guarded ALTERs because shipped databases predate these columns and
     # CREATE IF NOT EXISTS won't add them.
@@ -90,7 +100,9 @@ def db_create_videos_table() -> None:
     conn.close()
 
 
-def db_bulk_insert_videos(video_records: List[VideoRecord]) -> bool:
+def db_bulk_insert_videos(
+    video_records: List[VideoRecord], *, verify_sources: bool = False
+) -> bool:
     """Insert multiple video records in a single transaction."""
     if not video_records:
         return True
@@ -99,10 +111,21 @@ def db_bulk_insert_videos(video_records: List[VideoRecord]) -> bool:
     cursor = conn.cursor()
 
     try:
+        if verify_sources:
+            # Check under the write lock so a scan can't insert a buffered
+            # record after device deletion has removed its file and row.
+            cursor.execute("BEGIN IMMEDIATE")
+            video_records = [
+                record for record in video_records if os.path.isfile(record["path"])
+            ]
         cursor.executemany(
             """
             INSERT INTO videos (id, path, folder_id, thumbnailPath, metadata, isTagged, captured_at)
-            VALUES (:id, :path, :folder_id, :thumbnailPath, :metadata, :isTagged, :captured_at)
+            SELECT :id, :path, :folder_id, :thumbnailPath, :metadata, :isTagged, :captured_at
+            WHERE NOT EXISTS (
+                -- A scan may have started before the user removed the video.
+                SELECT 1 FROM excluded_video_paths WHERE path = :path_norm
+            )
             ON CONFLICT(path) DO UPDATE SET
                 folder_id=excluded.folder_id,
                 thumbnailPath=COALESCE(excluded.thumbnailPath, videos.thumbnailPath),
@@ -116,7 +139,13 @@ def db_bulk_insert_videos(video_records: List[VideoRecord]) -> bool:
                 -- overwrite a bad one a previous extractor guessed.
                 captured_at=excluded.captured_at
             """,
-            video_records,
+            [
+                {
+                    **record,
+                    "path_norm": os.path.normcase(os.path.abspath(record["path"])),
+                }
+                for record in video_records
+            ],
         )
         conn.commit()
         return True
@@ -197,7 +226,7 @@ def _build_video_dicts(rows: List[Tuple]) -> List[dict]:
 
 
 def db_get_video_index_by_folder_ids(
-    folder_ids: List[int],
+    folder_ids: List[FolderId],
 ) -> List[Tuple[VideoPath, Optional[str], Optional[str]]]:
     """
     Get what is already indexed for the given folders, so a rescan can tell
@@ -272,8 +301,8 @@ def db_get_videos_by_ids(video_ids: List[VideoId]) -> List[dict]:
 
 
 def db_get_videos_by_folder_ids(
-    folder_ids: List[int],
-) -> List[Tuple[VideoId, VideoPath, str]]:
+    folder_ids: List[FolderId],
+) -> List[Tuple[VideoId, VideoPath, Optional[str]]]:
     """
     Get all videos that belong to the specified folder IDs.
 
@@ -308,42 +337,72 @@ def db_get_videos_by_folder_ids(
 
 
 def db_delete_videos_by_ids(video_ids: List[VideoId]) -> bool:
-    """
-    Delete multiple videos from the database by their IDs.
+    """Delete videos from the database by ID."""
+    return db_delete_videos(video_ids) is not None
 
-    Args:
-        video_ids: List of video IDs to delete
 
-    Returns:
-        True if deletion was successful, False otherwise
-    """
+def db_delete_videos(
+    video_ids: List[VideoId], *, exclude_paths: bool = False
+) -> Optional[dict[VideoId, Optional[str]]]:
+    """Return the deleted IDs and their thumbnail paths, or None on failure."""
     if not video_ids:
-        return True
+        return {}
 
     conn = _connect()
     cursor = conn.cursor()
 
     try:
-        # Chunk by 500 to stay under SQLite's variable limit per statement,
-        # matching db_get_images_by_ids's convention.
-        deleted = 0
+        # Exclusions and row deletion must commit together so an in-flight
+        # scan cannot re-add a file the user kept on their device.
+        cursor.execute("BEGIN IMMEDIATE")
+        deleted: dict[VideoId, Optional[str]] = {}
         chunk_size = 500
         for i in range(0, len(video_ids), chunk_size):
             chunk = video_ids[i : i + chunk_size]
             placeholders = ",".join("?" for _ in chunk)
             cursor.execute(
-                f"DELETE FROM videos WHERE id IN ({placeholders})",
+                f"""
+                SELECT id, path, folder_id, thumbnailPath
+                FROM videos WHERE id IN ({placeholders})
+                """,
                 chunk,
             )
-            deleted += cursor.rowcount
+            rows = cursor.fetchall()
+            if exclude_paths:
+                cursor.executemany(
+                    "INSERT OR IGNORE INTO excluded_video_paths (path, folder_id) VALUES (?, ?)",
+                    [
+                        (os.path.normcase(os.path.abspath(path)), folder_id)
+                        for _, path, folder_id, _ in rows
+                    ],
+                )
+            cursor.execute(f"DELETE FROM videos WHERE id IN ({placeholders})", chunk)
+            if cursor.rowcount != len(rows):
+                raise sqlite3.IntegrityError("Some video rows could not be deleted")
+            deleted.update((video_id, thumbnail) for video_id, _, _, thumbnail in rows)
 
         conn.commit()
-        logger.info(f"Deleted {deleted} obsolete video(s) from database")
-        return True
+        logger.info(f"Deleted {len(deleted)} video(s) from database")
+        return {
+            video_id: deleted[video_id] for video_id in video_ids if video_id in deleted
+        }
     except sqlite3.Error as e:
         logger.error(f"Error deleting videos: {e}")
         conn.rollback()
-        return False
+        return None
+    finally:
+        conn.close()
+
+
+def db_get_excluded_video_paths() -> set[VideoPath]:
+    """Return normalized paths that should be skipped by folder scans."""
+    conn = _connect()
+    try:
+        rows = conn.execute("SELECT path FROM excluded_video_paths")
+        return {path for (path,) in rows}
+    except sqlite3.Error as e:
+        logger.error(f"Error getting excluded video paths: {e}")
+        return set()
     finally:
         conn.close()
 

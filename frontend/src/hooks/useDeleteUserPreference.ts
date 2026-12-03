@@ -3,6 +3,13 @@ import { useCallback, useState } from 'react';
 const DELETE_FROM_COMPUTER_KEY = 'pictopy:deleteFromComputer';
 const SKIP_DELETE_CONFIRM_KEY = 'pictopy:skipDeleteConfirmation';
 
+type MediaType = 'photo' | 'video';
+
+const skipConfirmationKey = (media: MediaType) =>
+  media === 'video'
+    ? `${SKIP_DELETE_CONFIRM_KEY}:video`
+    : SKIP_DELETE_CONFIRM_KEY;
+
 // Reads storage, not React state, so a delete sees the live value rather than
 // one captured at mount. A failed read counts as "off", the safer default.
 export const getDeleteFromComputerPreference = (): boolean => {
@@ -14,22 +21,13 @@ export const getDeleteFromComputerPreference = (): boolean => {
   }
 };
 
-/** Returns true if the write succeeded. */
-export const setDeleteFromComputerPreference = (value: boolean): boolean => {
-  try {
-    localStorage.setItem(DELETE_FROM_COMPUTER_KEY, String(value));
-    return true;
-  } catch (err) {
-    console.error('Failed to save "Delete From Computer" preference', err);
-    return false;
-  }
-};
-
 // Anchored to the "Delete From Computer" value it was granted under, so changing
 // that default brings the dialog back. A failed read of either key counts as "off".
-export const getSkipDeleteConfirmationPreference = (): boolean => {
+export const getSkipDeleteConfirmationPreference = (
+  media: MediaType = 'photo',
+): boolean => {
   try {
-    const anchor = localStorage.getItem(SKIP_DELETE_CONFIRM_KEY);
+    const anchor = localStorage.getItem(skipConfirmationKey(media));
     return (
       anchor !== null && anchor === String(getDeleteFromComputerPreference())
     );
@@ -43,19 +41,34 @@ export const getSkipDeleteConfirmationPreference = (): boolean => {
 // above. Returns true if the write succeeded.
 export const setSkipDeleteConfirmationPreference = (
   value: boolean,
+  media: MediaType = 'photo',
 ): boolean => {
   try {
+    const key = skipConfirmationKey(media);
     if (value) {
-      localStorage.setItem(
-        SKIP_DELETE_CONFIRM_KEY,
-        String(getDeleteFromComputerPreference()),
-      );
+      localStorage.setItem(key, String(getDeleteFromComputerPreference()));
     } else {
-      localStorage.removeItem(SKIP_DELETE_CONFIRM_KEY);
+      localStorage.removeItem(key);
     }
     return true;
   } catch (err) {
     console.error('Failed to save delete-confirmation preference', err);
+    return false;
+  }
+};
+
+/** Returns true if the write succeeded. */
+export const setDeleteFromComputerPreference = (value: boolean): boolean => {
+  try {
+    const changed = getDeleteFromComputerPreference() !== value;
+    localStorage.setItem(DELETE_FROM_COMPUTER_KEY, String(value));
+    if (changed) {
+      setSkipDeleteConfirmationPreference(false);
+      setSkipDeleteConfirmationPreference(false, 'video');
+    }
+    return true;
+  } catch (err) {
+    console.error('Failed to save "Delete From Computer" preference', err);
     return false;
   }
 };
@@ -71,9 +84,6 @@ export const useDeleteFromComputerPreference = () => {
     // succeeds, so the switch never shows a state that wasn't saved.
     if (!setDeleteFromComputerPreference(value)) return;
     setDeleteFromComputerState(value);
-    // A new default revokes "don't show again", so the next delete asks first
-    // instead of running under a default the user never confirmed.
-    setSkipDeleteConfirmationPreference(false);
   }, []);
 
   return { deleteFromComputer, setDeleteFromComputer };
