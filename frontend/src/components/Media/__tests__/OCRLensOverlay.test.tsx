@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@/test-utils';
+import { render, screen, fireEvent, waitFor, act } from '@/test-utils';
 import { OCRLensOverlay } from '../OCRLensOverlay';
 import { OCRLensToolbar } from '../OCRLensToolbar';
 
@@ -264,6 +264,123 @@ describe('OCRLensOverlay and Toolbar', () => {
       expect(mockWriteText).toHaveBeenLastCalledWith('Total: $42.50');
 
       consoleErrorSpy.mockRestore();
+    });
+
+    test('new selection cancels prior copy dismissal timer while unchanged selection still dismisses', async () => {
+      jest.useFakeTimers();
+      try {
+        render(
+          <OCRLensOverlay
+            lines={mockLines}
+            imageDimensions={{ width: 1000, height: 800 }}
+            isActive={true}
+          />,
+        );
+
+        const overlay = screen.getByTestId('ocr-lens-overlay');
+        const line0Node = screen.getByText('Total: $42.50').firstChild!;
+        const line1Node = screen.getByText('Receipt #1234').firstChild!;
+
+        selectTextRange(line0Node);
+        fireEvent.mouseUp(overlay, { clientX: 200, clientY: 150 });
+        fireEvent.click(await screen.findByTestId('ocr-pointer-copy-btn'));
+        expect(await screen.findByText('Copied!')).toBeInTheDocument();
+
+        // Spurious selectionchange with the same selection retains timed dismissal
+        fireEvent(document, new Event('selectionchange'));
+        act(() => {
+          jest.advanceTimersByTime(1000);
+        });
+        expect(screen.getByTestId('ocr-pointer-copy-btn')).toHaveTextContent(
+          'Copied!',
+        );
+
+        // Selecting new text before 1500ms cancels the prior timer
+        selectTextRange(line1Node);
+        fireEvent.mouseUp(overlay, { clientX: 220, clientY: 260 });
+        expect(screen.getByTestId('ocr-pointer-copy-btn')).toHaveTextContent(
+          'Copy',
+        );
+
+        act(() => {
+          jest.advanceTimersByTime(1000);
+        });
+        expect(screen.getByTestId('ocr-pointer-copy-btn')).toHaveTextContent(
+          'Copy',
+        );
+
+        // Copying the new selection dismisses after 1500ms when unchanged
+        fireEvent.click(screen.getByTestId('ocr-pointer-copy-btn'));
+        await waitFor(() => {
+          expect(screen.getByTestId('ocr-pointer-copy-btn')).toHaveTextContent(
+            'Copied!',
+          );
+        });
+        act(() => {
+          jest.advanceTimersByTime(1500);
+        });
+        await waitFor(() => {
+          expect(
+            screen.queryByTestId('ocr-pointer-copy-btn'),
+          ).not.toBeInTheDocument();
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    test('stale clipboard resolution from earlier selection does not update or dismiss newer selection', async () => {
+      jest.useFakeTimers();
+      let resolveFirstCopy!: () => void;
+      const firstCopyPromise = new Promise<void>((resolve) => {
+        resolveFirstCopy = resolve;
+      });
+      mockWriteText.mockReturnValueOnce(firstCopyPromise);
+      const mockCopyLine = jest.fn();
+
+      try {
+        render(
+          <OCRLensOverlay
+            lines={mockLines}
+            imageDimensions={{ width: 1000, height: 800 }}
+            isActive={true}
+            onCopyLine={mockCopyLine}
+          />,
+        );
+
+        const overlay = screen.getByTestId('ocr-lens-overlay');
+        selectTextRange(screen.getByText('Total: $42.50').firstChild!);
+        fireEvent.mouseUp(overlay, { clientX: 200, clientY: 150 });
+        fireEvent.click(await screen.findByTestId('ocr-pointer-copy-btn'));
+
+        // User selects new text while first clipboard write is still pending
+        selectTextRange(screen.getByText('Receipt #1234').firstChild!);
+        fireEvent.mouseUp(overlay, { clientX: 220, clientY: 260 });
+        expect(screen.getByTestId('ocr-pointer-copy-btn')).toHaveTextContent(
+          'Copy',
+        );
+
+        // Resolve the stale clipboard promise from the first selection
+        await act(async () => {
+          resolveFirstCopy();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+
+        expect(mockCopyLine).not.toHaveBeenCalled();
+        expect(screen.getByTestId('ocr-pointer-copy-btn')).toHaveTextContent(
+          'Copy',
+        );
+
+        act(() => {
+          jest.advanceTimersByTime(2000);
+        });
+        expect(screen.getByTestId('ocr-pointer-copy-btn')).toHaveTextContent(
+          'Copy',
+        );
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     test('scales font size adaptively and prevents clipping on dense lines', () => {

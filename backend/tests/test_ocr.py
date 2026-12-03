@@ -332,6 +332,46 @@ def test_rapidocr_falls_back_to_path_on_image_open_error(temp_image):
     assert len(lines) == 1
 
 
+def test_rapidocr_preprocessing_bgr_transparency_and_grayscale():
+    """Verify RGB->contiguous BGR, RGBA alpha compositing, and unchanged grayscale."""
+    from unittest.mock import MagicMock, patch
+
+    from app.utils.ocr import _extract_rapidocr
+
+    def _run_with_image(pil_img, suffix=".png"):
+        mock_engine = MagicMock(return_value=([], None))
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as f:
+            pil_img.save(f.name)
+            path = f.name
+        try:
+            with patch("app.utils.ocr._get_rapid_ocr_engine", return_value=mock_engine):
+                _extract_rapidocr(path)
+        finally:
+            if os.path.exists(path):
+                os.remove(path)
+        return mock_engine.call_args[0][0]
+
+    # 1. Color RGB image -> contiguous BGR
+    rgb_img = Image.new("RGB", (4, 4), color=(10, 20, 30))
+    bgr_arr = _run_with_image(rgb_img)
+    assert bgr_arr.shape == (4, 4, 3)
+    assert bgr_arr.flags["C_CONTIGUOUS"]
+    assert tuple(bgr_arr[0, 0]) == (30, 20, 10)
+
+    # 2. Transparent RGBA image (0, 0, 0, 0) -> composited onto white, then BGR
+    rgba_img = Image.new("RGBA", (4, 4), color=(0, 0, 0, 0))
+    rgba_arr = _run_with_image(rgba_img)
+    assert rgba_arr.shape == (4, 4, 3)
+    assert rgba_arr.flags["C_CONTIGUOUS"]
+    assert tuple(rgba_arr[0, 0]) == (255, 255, 255)
+
+    # 3. Grayscale 'L' image -> 2D grayscale array unchanged
+    gray_img = Image.new("L", (4, 4), color=128)
+    gray_arr = _run_with_image(gray_img)
+    assert gray_arr.shape == (4, 4)
+    assert gray_arr[0, 0] == 128
+
+
 def test_windows_ocr_detection_and_extraction(temp_image):
     """Test Windows Media OCR availability check and text extraction."""
     from unittest.mock import AsyncMock, MagicMock, patch

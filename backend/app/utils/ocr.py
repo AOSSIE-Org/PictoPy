@@ -206,8 +206,25 @@ def _extract_rapidocr(image_path: str) -> tuple[str, list[dict[str, Any]]]:
     try:
         with Image.open(image_path) as img:
             transposed = ImageOps.exif_transpose(img)
-            rgb_img = transposed.convert("RGB")
-            ocr_input = np.array(rgb_img)
+            has_transparency = (
+                transposed.mode in ("RGBA", "LA")
+                or (transposed.mode == "P" and "transparency" in transposed.info)
+                or bool(getattr(transposed, "has_transparency_data", False))
+            )
+            if transposed.mode in ("L", "1") and not has_transparency:
+                gray_img = (
+                    transposed.convert("L") if transposed.mode == "1" else transposed
+                )
+                ocr_input = np.ascontiguousarray(np.array(gray_img))
+            else:
+                if has_transparency:
+                    rgba_img = transposed.convert("RGBA")
+                    background = Image.new("RGBA", rgba_img.size, (255, 255, 255, 255))
+                    rgb_img = Image.alpha_composite(background, rgba_img).convert("RGB")
+                else:
+                    rgb_img = transposed.convert("RGB")
+                # RapidOCR assumes 3-channel ndarrays are BGR; swap from PIL RGB
+                ocr_input = np.ascontiguousarray(np.array(rgb_img)[..., ::-1])
     except Exception as e:
         logger.warning(
             f"Failed to load image with EXIF transpose, falling back to path: {e}"

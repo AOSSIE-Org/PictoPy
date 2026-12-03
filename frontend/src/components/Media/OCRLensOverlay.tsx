@@ -80,6 +80,55 @@ function isSelectionInsideOverlay(
   }
 }
 
+interface SelectionSnapshot {
+  text: string;
+  startContainer: Node | null;
+  startOffset: number;
+  endContainer: Node | null;
+  endOffset: number;
+}
+
+function getSelectionSnapshot(
+  selection: Selection | null,
+  text: string,
+): SelectionSnapshot {
+  if (selection && selection.rangeCount > 0) {
+    try {
+      const range = selection.getRangeAt(0);
+      return {
+        text,
+        startContainer: range.startContainer,
+        startOffset: range.startOffset,
+        endContainer: range.endContainer,
+        endOffset: range.endOffset,
+      };
+    } catch {
+      // Fall back to text-only snapshot
+    }
+  }
+  return {
+    text,
+    startContainer: null,
+    startOffset: 0,
+    endContainer: null,
+    endOffset: 0,
+  };
+}
+
+function isSameSelectionSnapshot(
+  a: SelectionSnapshot | null,
+  b: SelectionSnapshot,
+): boolean {
+  if (!a) return false;
+  return (
+    a.text === b.text &&
+    a.startContainer === b.startContainer &&
+    a.startOffset === b.startOffset &&
+    a.endContainer === b.endContainer &&
+    a.endOffset === b.endOffset
+  );
+}
+
 export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
   lines,
   imageDimensions,
@@ -87,27 +136,40 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
   onCopyLine,
 }) => {
   const overlayRef = useRef<HTMLDivElement>(null);
+  const copyButtonRef = useRef<HTMLButtonElement>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const selectionGenRef = useRef(0);
+  const copiedGenRef = useRef<number | null>(null);
+  const lastSelectionRef = useRef<SelectionSnapshot | null>(null);
   const [floatingButton, setFloatingButton] =
     useState<FloatingButtonState | null>(null);
   const [isCopied, setIsCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
 
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current) {
-        clearTimeout(copyTimerRef.current);
-      }
-    };
+  const clearCopyTimer = useCallback(() => {
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
   }, []);
 
   useEffect(() => {
+    return () => {
+      clearCopyTimer();
+    };
+  }, [clearCopyTimer]);
+
+  useEffect(() => {
     if (!isActive) {
+      clearCopyTimer();
+      selectionGenRef.current += 1;
+      copiedGenRef.current = null;
+      lastSelectionRef.current = null;
       setFloatingButton(null);
       setIsCopied(false);
       setCopyError(false);
     }
-  }, [isActive]);
+  }, [isActive, clearCopyTimer]);
 
   const handleSelectionUpdate = useCallback(
     (clientX?: number, clientY?: number) => {
@@ -120,9 +182,28 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
         !isSelectionInsideOverlay(selection, overlayRef.current)
       ) {
         if (!isCopied) {
+          clearCopyTimer();
+          selectionGenRef.current += 1;
+          copiedGenRef.current = null;
+          lastSelectionRef.current = null;
           setFloatingButton(null);
           setCopyError(false);
         }
+        return;
+      }
+
+      const snapshot = getSelectionSnapshot(selection, trimmed);
+      const selectionChanged = !isSameSelectionSnapshot(
+        lastSelectionRef.current,
+        snapshot,
+      );
+
+      // Retain timed dismissal and "Copied!" state when the copied selection has not changed
+      if (
+        !selectionChanged &&
+        isCopied &&
+        copiedGenRef.current === selectionGenRef.current
+      ) {
         return;
       }
 
@@ -158,16 +239,23 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
           Math.min(posY - 12, window.innerHeight - 40),
         );
 
+        if (selectionChanged) {
+          clearCopyTimer();
+          selectionGenRef.current += 1;
+          copiedGenRef.current = null;
+          lastSelectionRef.current = snapshot;
+          setIsCopied(false);
+          setCopyError(false);
+        }
+
         setFloatingButton({
           x: clampedX,
           y: clampedY,
           text: trimmed,
         });
-        setIsCopied(false);
-        setCopyError(false);
       }
     },
-    [isCopied],
+    [isCopied, clearCopyTimer],
   );
 
   useEffect(() => {
@@ -179,6 +267,10 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
         !isSelectionInsideOverlay(selection, overlayRef.current)
       ) {
         if (!isCopied) {
+          clearCopyTimer();
+          selectionGenRef.current += 1;
+          copiedGenRef.current = null;
+          lastSelectionRef.current = null;
           setFloatingButton(null);
           setCopyError(false);
         }
@@ -188,6 +280,12 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
     };
 
     const handleDocumentMouseUp = (e: MouseEvent) => {
+      if (
+        e.target instanceof Node &&
+        copyButtonRef.current?.contains(e.target)
+      ) {
+        return;
+      }
       handleSelectionUpdate(e.clientX, e.clientY);
     };
 
@@ -200,7 +298,7 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
       );
       document.removeEventListener('mouseup', handleDocumentMouseUp);
     };
-  }, [isCopied, handleSelectionUpdate]);
+  }, [isCopied, handleSelectionUpdate, clearCopyTimer]);
 
   if (!isActive || !lines || lines.length === 0) {
     return null;
@@ -223,25 +321,37 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
     e.preventDefault();
     e.stopPropagation();
 
-    if (!floatingButton?.text) return;
+    const textToCopy = floatingButton?.text;
+    if (!textToCopy) return;
 
-    if (copyTimerRef.current) {
-      clearTimeout(copyTimerRef.current);
-    }
+    const copyGeneration = selectionGenRef.current;
+    clearCopyTimer();
     setCopyError(false);
 
     try {
-      await navigator.clipboard.writeText(floatingButton.text);
+      await navigator.clipboard.writeText(textToCopy);
+      if (selectionGenRef.current !== copyGeneration) {
+        return;
+      }
+      copiedGenRef.current = copyGeneration;
       setIsCopied(true);
       if (onCopyLine) {
-        onCopyLine(floatingButton.text);
+        onCopyLine(textToCopy);
       }
       copyTimerRef.current = setTimeout(() => {
+        if (selectionGenRef.current !== copyGeneration) {
+          return;
+        }
+        copyTimerRef.current = null;
+        copiedGenRef.current = null;
         setIsCopied(false);
         setFloatingButton(null);
       }, 1500);
     } catch (err) {
       console.error('Failed to copy selected text:', err);
+      if (selectionGenRef.current !== copyGeneration) {
+        return;
+      }
       setIsCopied(false);
       setCopyError(true);
     }
@@ -325,6 +435,7 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
         typeof document !== 'undefined' &&
         createPortal(
           <button
+            ref={copyButtonRef}
             type="button"
             data-testid="ocr-pointer-copy-btn"
             className="animate-in fade-in zoom-in-95 fixed z-50 flex cursor-pointer items-center gap-1.5 rounded-full border border-sky-400/30 bg-neutral-900/95 px-3 py-1.5 text-xs font-medium text-white shadow-2xl backdrop-blur-md transition-transform duration-150 select-none hover:bg-neutral-800 active:scale-95"
