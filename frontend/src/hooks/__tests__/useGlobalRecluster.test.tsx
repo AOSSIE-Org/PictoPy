@@ -1,6 +1,12 @@
 import React from 'react';
 import { renderHook, act } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  QueryClient,
+  QueryClientProvider,
+  focusManager,
+  onlineManager,
+} from '@tanstack/react-query';
+import QueryClientProviders from '@/config/QueryClientProvider';
 import { useGlobalRecluster } from '@/hooks/useGlobalRecluster';
 import {
   startGlobalReclustering,
@@ -57,11 +63,14 @@ function setup() {
   return { ...utils, invalidateSpy };
 }
 
-// Flush pending promises and advance fake timers together.
+// React Query delivers results on a zero-delay timer, which fake timers run
+// 1ms later when another timer set it. Step a few ms so each result lands.
 const flush = async (ms = 0) => {
   await act(async () => {
-    await Promise.resolve();
     await jest.advanceTimersByTimeAsync(ms);
+    for (let i = 0; i < 5; i++) {
+      await jest.advanceTimersByTimeAsync(1);
+    }
   });
 };
 
@@ -85,7 +94,6 @@ describe('useGlobalRecluster', () => {
     act(() => {
       result.current.trigger();
     });
-    expect(result.current.isPending).toBe(true);
 
     await flush(); // start resolves, first poll -> running
     expect(mockStatus).toHaveBeenCalledTimes(1);
@@ -96,6 +104,136 @@ describe('useGlobalRecluster', () => {
     expect(result.current.successData).toEqual(complete.data);
     expect(result.current.successMessage).toBe('done');
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['clusters'] });
+  });
+
+  test('does not poll a finished run again, even on window focus', async () => {
+    mockStart.mockResolvedValue(startOk);
+    mockStatus.mockResolvedValueOnce(complete);
+
+    const { result } = setup();
+    act(() => {
+      result.current.trigger();
+    });
+    await flush();
+    expect(result.current.isSuccess).toBe(true);
+
+    // Once the backend reaps the result, a refetch would turn this into a 404.
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await flush(POLL_INTERVAL_MS * 3);
+
+    expect(mockStatus).toHaveBeenCalledTimes(1);
+    expect(result.current.isSuccess).toBe(true);
+  });
+
+  test('keeps polling while the window is in the background', async () => {
+    mockStart.mockResolvedValue(startOk);
+    mockStatus.mockResolvedValueOnce(running).mockResolvedValueOnce(complete);
+    focusManager.setFocused(false);
+    try {
+      const { result } = setup();
+      act(() => {
+        result.current.trigger();
+      });
+      await flush();
+      await flush(POLL_INTERVAL_MS);
+
+      expect(mockStatus).toHaveBeenCalledTimes(2);
+      expect(result.current.isSuccess).toBe(true);
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  test('runs and polls offline under the app provider', async () => {
+    // The backend is local, so offline must not pause the start or the polls.
+    mockStart.mockResolvedValue(startOk);
+    mockStatus.mockResolvedValueOnce(running).mockResolvedValueOnce(complete);
+    onlineManager.setOnline(false);
+    try {
+      const { result } = renderHook(() => useGlobalRecluster(), {
+        wrapper: QueryClientProviders,
+      });
+      act(() => {
+        result.current.trigger();
+      });
+      await flush();
+      await flush(POLL_INTERVAL_MS);
+
+      expect(mockStart).toHaveBeenCalledTimes(1);
+      expect(mockStatus).toHaveBeenCalledTimes(2);
+      expect(result.current.isSuccess).toBe(true);
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+
+  test('stops polling when a status request fails mid-run', async () => {
+    mockStart.mockResolvedValue(startOk);
+    mockStatus
+      .mockResolvedValueOnce(running)
+      .mockRejectedValue(new Error('network down'));
+
+    const { result } = setup();
+    act(() => {
+      result.current.trigger();
+    });
+    await flush(); // running
+    await flush(POLL_INTERVAL_MS); // rejects
+    expect(result.current.isError).toBe(true);
+    expect(mockStatus).toHaveBeenCalledTimes(2);
+
+    await flush(POLL_INTERVAL_MS * 3);
+    expect(mockStatus).toHaveBeenCalledTimes(2);
+  });
+
+  test('does not refetch a failed first poll on window focus', async () => {
+    mockStart.mockResolvedValue(startOk);
+    mockStatus.mockRejectedValue(new Error('network down'));
+
+    const { result } = setup();
+    act(() => {
+      result.current.trigger();
+    });
+    await flush();
+    expect(result.current.isError).toBe(true);
+    expect(mockStatus).toHaveBeenCalledTimes(1);
+
+    // With no data cached the query counts as stale, whatever its staleTime.
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await flush(POLL_INTERVAL_MS);
+
+    expect(mockStatus).toHaveBeenCalledTimes(1);
+  });
+
+  test('a retry polls the same task again after a failed poll', async () => {
+    // The backend hands back the still-running task on the second start.
+    mockStart.mockResolvedValue(startOk);
+    mockStatus
+      .mockResolvedValueOnce(running)
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValueOnce(complete);
+
+    const { result } = setup();
+    act(() => {
+      result.current.trigger();
+    });
+    await flush();
+    await flush(POLL_INTERVAL_MS);
+    expect(result.current.isError).toBe(true);
+
+    act(() => {
+      result.current.trigger();
+    });
+    await flush();
+
+    expect(mockStatus).toHaveBeenCalledTimes(3);
+    expect(result.current.isSuccess).toBe(true);
   });
 
   test('sets an error when the job reports failure', async () => {

@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   startGlobalReclustering,
   getGlobalReclusterStatus,
   GlobalReclusterStatusData,
 } from '@/api/api-functions/face_clusters';
+import {
+  usePictoMutation,
+  usePictoQuery,
+  type BackendRes,
+} from '@/hooks/useQueryExtension';
 import { getErrorMessage } from '@/lib/utils';
 
 const POLL_INTERVAL_MS = 2000;
@@ -35,104 +40,121 @@ export type UseGlobalReclusterResult = ReclusterState & { trigger: () => void };
 const toError = (err: unknown): Error =>
   err instanceof Error ? err : new Error(getErrorMessage(err));
 
+const startRecluster = async () => {
+  const res = await startGlobalReclustering();
+  if (!res.data?.task_id) {
+    throw new Error('Backend did not return a task_id for reclustering.');
+  }
+  return res;
+};
+
 // Starts the backend's recluster job and polls it until it completes or fails.
 export function useGlobalRecluster(): UseGlobalReclusterResult {
   const queryClient = useQueryClient();
-  const pollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Identifies the latest trigger() call. A callback bails if a newer trigger
-  // (or unmount) has since bumped this, so stale runs can't leak updates.
-  const runIdRef = useRef(0);
-  const [state, setState] = useState<ReclusterState>(idleState);
+  const [taskId, setTaskId] = useState<string | null>(null);
 
-  const stopPolling = useCallback(() => {
-    if (pollTimeoutRef.current) {
-      clearTimeout(pollTimeoutRef.current);
-      pollTimeoutRef.current = null;
-    }
-  }, []);
+  // A retry would only delay a failure the user should see right away.
+  const start = usePictoMutation({
+    mutationFn: startRecluster,
+    retry: false,
+  });
 
-  // On unmount, invalidate any in-flight run and stop polling.
-  useEffect(() => {
-    return () => {
-      runIdRef.current += 1;
-      stopPolling();
-    };
-  }, [stopPolling]);
+  const status = usePictoQuery<
+    BackendRes<GlobalReclusterStatusData>,
+    unknown,
+    GlobalReclusterStatusData
+  >({
+    queryKey: ['global-recluster', taskId],
+    queryFn: () => getGlobalReclusterStatus(taskId as string),
+    enabled: taskId !== null,
+    retry: false,
+    // A settled result never changes, and refetching it after the backend
+    // reaps it would turn a finished run into a 404.
+    staleTime: Infinity,
+    // With no data, a failed first poll is stale and focus would refetch it.
+    refetchOnWindowFocus: false,
+    // A failed poll keeps the last 'running' data, so stop on the error itself.
+    refetchInterval: (query) =>
+      query.state.status !== 'error' &&
+      query.state.data?.data?.status === 'running'
+        ? POLL_INTERVAL_MS
+        : false,
+    // A minimized window must keep polling, or the result can be reaped first.
+    refetchIntervalInBackground: true,
+  });
 
+  const { mutate } = start;
   const trigger = useCallback(() => {
-    const runId = runIdRef.current + 1;
-    runIdRef.current = runId;
-    const isActive = () => runId === runIdRef.current;
+    setTaskId(null);
+    // Per-call onSuccess fires only for the latest mutate, so a rapid second
+    // trigger can't leave the first run's task being polled.
+    mutate(undefined, {
+      onSuccess: (res) => {
+        const id = res.data?.task_id ?? null;
+        // A retry can get the same still-running task back; drop its cached failure.
+        queryClient.removeQueries({
+          queryKey: ['global-recluster', id],
+          exact: true,
+        });
+        setTaskId(id);
+      },
+    });
+  }, [mutate, queryClient]);
 
-    stopPolling();
-    setState({ ...idleState, isPending: true });
+  const result = taskId !== null ? status.data : undefined;
+  const isSettled = result !== undefined && result.data?.status !== 'running';
 
-    startGlobalReclustering()
-      .then((startRes) => {
-        if (!isActive()) return;
+  useEffect(() => {
+    if (isSettled) {
+      void queryClient.invalidateQueries({ queryKey: ['clusters'] });
+    }
+  }, [isSettled, taskId, queryClient]);
 
-        const taskId = startRes.data?.task_id;
-        if (!taskId) {
-          throw new Error('Backend did not return a task_id for reclustering.');
-        }
-
-        // Self-scheduling poll: the next tick is only queued after the current
-        // request resolves, so requests can't stack up or overlap.
-        const poll = async () => {
-          try {
-            const statusRes = await getGlobalReclusterStatus(taskId);
-            if (!isActive()) return;
-
-            if (statusRes.data?.status === 'running') {
-              pollTimeoutRef.current = setTimeout(poll, POLL_INTERVAL_MS);
-              return;
-            }
-
-            stopPolling();
-            queryClient.invalidateQueries({ queryKey: ['clusters'] });
-
-            if (!statusRes.success || statusRes.data?.status === 'error') {
-              setState({
-                ...idleState,
-                isError: true,
-                error: new Error(
-                  statusRes.message || 'Global reclustering failed.',
-                ),
-                errorMessage: statusRes.message,
-              });
-              return;
-            }
-
-            setState({
-              ...idleState,
-              isSuccess: true,
-              successData: statusRes.data,
-              successMessage: statusRes.message,
-            });
-          } catch (err: unknown) {
-            if (!isActive()) return;
-            stopPolling();
-            setState({
-              ...idleState,
-              isError: true,
-              error: toError(err),
-              errorMessage: getErrorMessage(err),
-            });
-          }
-        };
-
-        poll();
-      })
-      .catch((err: unknown) => {
-        if (!isActive()) return;
-        setState({
+  // Memoized so `error` keeps its identity; feedback effects depend on it.
+  const state = useMemo<ReclusterState>(() => {
+    if (start.isError) {
+      return {
+        ...idleState,
+        isError: true,
+        error: toError(start.error),
+        errorMessage: getErrorMessage(start.error),
+      };
+    }
+    if (taskId !== null && status.isError) {
+      return {
+        ...idleState,
+        isError: true,
+        error: toError(status.error),
+        errorMessage: getErrorMessage(status.error),
+      };
+    }
+    if (result !== undefined && isSettled) {
+      if (!result.success || result.data?.status === 'error') {
+        return {
           ...idleState,
           isError: true,
-          error: toError(err),
-          errorMessage: getErrorMessage(err),
-        });
-      });
-  }, [stopPolling, queryClient]);
+          error: new Error(result.message || 'Global reclustering failed.'),
+          errorMessage: result.message,
+        };
+      }
+      return {
+        ...idleState,
+        isSuccess: true,
+        successData: result.data,
+        successMessage: result.message,
+      };
+    }
+    return { ...idleState, isPending: start.isPending || taskId !== null };
+  }, [
+    start.isError,
+    start.error,
+    start.isPending,
+    taskId,
+    status.isError,
+    status.error,
+    result,
+    isSettled,
+  ]);
 
   return { trigger, ...state };
 }
