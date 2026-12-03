@@ -1642,3 +1642,28 @@ class TestFoldersIntegration:
 
         mock_enable_batch.assert_called_once_with(folder_ids)
         mock_delete_batch.assert_called_once_with(folder_ids, keep_subfolders=False)
+
+
+class TestSharedConnectionLikeCaseSensitivity:
+    # No LIKE query uses the shared helper yet, so this guards it before one
+    # moves onto it (#1346).
+
+    def test_like_is_case_insensitive_through_shared_connection(self):
+        from app.database import connection as connection_module
+
+        db_fd, db_path = tempfile.mkstemp()
+        try:
+            with patch.object(connection_module, "DATABASE_PATH", db_path):
+                with connection_module.get_db_connection() as conn:
+                    conn.execute("CREATE TABLE t (value TEXT)")
+                    conn.execute("INSERT INTO t (value) VALUES ('CamelCase')")
+
+                with connection_module.get_db_connection() as conn:
+                    rows = conn.execute(
+                        "SELECT value FROM t WHERE value LIKE ?", ("camelcase",)
+                    ).fetchall()
+        finally:
+            os.close(db_fd)
+            os.unlink(db_path)
+
+        assert [row[0] for row in rows] == ["CamelCase"]
