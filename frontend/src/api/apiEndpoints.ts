@@ -84,3 +84,8 @@ export const memoriesEndpoints = {
   today: '/memories/today',
   byId: (memoryId: string) => `/memories/${memoryId}`,
 };
+
+export const ocrEndpoints = {
+  status: '/ocr/status',
+  extract: '/ocr/extract',
+};

@@ -50,7 +50,7 @@ These implement specific features and often use the primitives above:
 
 ### Media and gallery
 
-- **Media/** – `ChronologicalGallery`, `ImageCard`, `ImageViewer`, `MediaView`, `MediaThumbnails`, `MediaInfoPanel`, `MediaViewControls`, `ZoomControls`, `NavigationButtons`, `ImageTags`
+- **Media/** – `ChronologicalGallery`, `ImageCard`, `ImageViewer`, `MediaView`, `MediaThumbnails`, `MediaInfoPanel`, `MediaViewControls`, `ZoomControls`, `NavigationButtons`, `ImageTags`, `OCRLensOverlay`, `OCRLensToolbar`
 - **FaceCollections** – Face clusters and naming UI. Each card counts a person's photos and, when finding
   people in videos is on, their videos ("12 photos · 3 videos"), via `getPhotoCountText` in `utils/personUtils.ts`
 - **PersonImages** (`pages/PersonImages/`) – One person's page: their photos, then their videos, which open in the

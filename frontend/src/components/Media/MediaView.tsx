@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useRef } from 'react';
+import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { MediaViewProps } from '@/types/Media';
@@ -13,7 +13,12 @@ import { MediaInfoPanel } from './MediaInfoPanel';
 import { ImageViewer } from './ImageViewer';
 import { NavigationButtons } from './NavigationButtons';
 import { ConfirmDialog } from '@/components/Dialog/ConfirmDialog';
+import { OCRLensOverlay } from './OCRLensOverlay';
+import { OCRLensToolbar } from './OCRLensToolbar';
 import type { ImageViewerRef } from './ImageViewer';
+import type { OverlayRenderProps } from './ZoomableImage';
+import { extractImageOCR } from '@/api/api-functions/ocr';
+import { OCRExtractData } from '@/types/ocr';
 
 // Custom hooks
 import { useImageViewControls } from '@/hooks/useImageViewControls';
@@ -59,6 +64,95 @@ export function MediaView({
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deleteFromDevice, setDeleteFromDevice] = useState(false);
   const [dontShowAgain, setDontShowAgain] = useState(false);
+  const [isLensActive, setIsLensActive] = useState(false);
+  const [isLensLoading, setIsLensLoading] = useState(false);
+  const [lensData, setLensData] = useState<OCRExtractData | null>(null);
+  const activeImageIdRef = useRef<string | null>(null);
+  const requestIdRef = useRef(0);
+
+  // Turn off lens and clear OCR state
+  const turnOffLens = useCallback(() => {
+    setIsLensActive(false);
+    setLensData(null);
+    setIsLensLoading(false);
+    activeImageIdRef.current = null;
+    requestIdRef.current++;
+  }, []);
+
+  const fetchLensOCR = useCallback(async (imgId?: string, imgPath?: string) => {
+    if (!imgId && !imgPath) return;
+    const fetchTargetKey = imgId || imgPath || '';
+    activeImageIdRef.current = fetchTargetKey;
+    const currentRequestId = ++requestIdRef.current;
+    setLensData(null);
+    setIsLensLoading(true);
+    try {
+      const resp = await extractImageOCR({
+        image_id: imgId,
+        image_path: imgPath,
+      });
+      // Guard against race conditions: only update if this is still the active image and request
+      if (
+        resp.success &&
+        resp.data &&
+        activeImageIdRef.current === fetchTargetKey &&
+        requestIdRef.current === currentRequestId
+      ) {
+        setLensData(resp.data);
+      }
+    } catch (err) {
+      console.error('Failed to extract text for Lens:', err);
+    } finally {
+      if (
+        activeImageIdRef.current === fetchTargetKey &&
+        requestIdRef.current === currentRequestId
+      ) {
+        setIsLensLoading(false);
+      }
+    }
+  }, []);
+
+  const handleToggleLens = useCallback(() => {
+    if (isLensActive) {
+      turnOffLens();
+    } else {
+      setIsLensActive(true);
+      if (currentImage) {
+        fetchLensOCR(currentImage.id, currentImage.path);
+      }
+    }
+  }, [isLensActive, currentImage, fetchLensOCR, turnOffLens]);
+
+  const handleOpenLens = useCallback(() => {
+    if (!isLensActive) {
+      setIsLensActive(true);
+      if (currentImage) {
+        fetchLensOCR(currentImage.id, currentImage.path);
+      }
+    }
+  }, [isLensActive, currentImage, fetchLensOCR]);
+
+  // Track active image key to deactivate lens when switching images
+  const currentImageKey = currentImage
+    ? currentImage.id || currentImage.path
+    : null;
+  const prevImageKeyRef = useRef<string | null>(currentImageKey);
+
+  // Reset lens when navigating away from an image (e.g. to a video or next image)
+  useEffect(() => {
+    if (prevImageKeyRef.current !== currentImageKey) {
+      prevImageKeyRef.current = currentImageKey;
+      if (isLensActive) {
+        turnOffLens();
+      }
+    }
+  }, [currentImageKey, isLensActive, turnOffLens]);
+
+  useEffect(() => {
+    if (type !== 'image' && isLensActive) {
+      turnOffLens();
+    }
+  }, [type, isLensActive, turnOffLens]);
 
   // Custom hooks
   const { viewState, handlers } = useImageViewControls();
@@ -70,29 +164,40 @@ export function MediaView({
   // Navigation handlers
   const handleNextImage = useCallback(() => {
     if (currentViewIndex < images.length - 1) {
+      if (isLensActive) turnOffLens();
       dispatch(setCurrentViewIndex(currentViewIndex + 1));
       resetViewerState();
     }
-  }, [dispatch, resetViewerState, currentViewIndex, images.length]);
+  }, [
+    dispatch,
+    resetViewerState,
+    currentViewIndex,
+    images.length,
+    isLensActive,
+    turnOffLens,
+  ]);
 
   const handlePreviousImage = useCallback(() => {
     if (currentViewIndex > 0) {
+      if (isLensActive) turnOffLens();
       dispatch(setCurrentViewIndex(currentViewIndex - 1));
       resetViewerState();
     }
-  }, [dispatch, resetViewerState, currentViewIndex]);
+  }, [dispatch, resetViewerState, currentViewIndex, isLensActive, turnOffLens]);
 
   const handleClose = useCallback(() => {
+    if (isLensActive) turnOffLens();
     dispatch(closeImageView());
     onClose && onClose();
-  }, [dispatch, onClose]);
+  }, [dispatch, onClose, isLensActive, turnOffLens]);
 
   const handleThumbnailClick = useCallback(
     (index: number) => {
+      if (isLensActive) turnOffLens();
       dispatch(setCurrentViewIndex(index));
       resetViewerState();
     },
-    [dispatch, resetViewerState],
+    [dispatch, resetViewerState, isLensActive, turnOffLens],
   );
 
   const location = useLocation();
@@ -127,9 +232,10 @@ export function MediaView({
 
   // Loop to first image handler for slideshow
   const handleLoopToStart = useCallback(() => {
+    if (isLensActive) turnOffLens();
     dispatch(setCurrentViewIndex(0));
     resetViewerState();
-  }, [dispatch, resetViewerState]);
+  }, [dispatch, resetViewerState, isLensActive, turnOffLens]);
 
   // Slideshow functionality
   const { isSlideshowActive, toggleSlideshow } = useSlideshow(
@@ -206,7 +312,6 @@ export function MediaView({
 
   // Safe variables
   const currentImagePath = currentImage.path;
-  const currentImageKey = currentImage.id || currentImage.path;
   const currentImageAlt = `image-${currentViewIndex}`;
   return (
     <div className="fixed inset-0 z-50 mt-0 flex flex-col bg-linear-to-b from-white/95 to-white/98 backdrop-blur-lg dark:from-black/95 dark:to-black/98">
@@ -222,6 +327,8 @@ export function MediaView({
         onToggleSlideshow={toggleSlideshow}
         onClose={handleClose}
         type={type}
+        onOpenOCR={type === 'image' ? handleToggleLens : undefined}
+        isLensActive={isLensActive}
       />
 
       <ConfirmDialog
@@ -259,6 +366,44 @@ export function MediaView({
             alt={currentImageAlt}
             rotation={viewState.rotation}
             resetSignal={resetSignal}
+            renderOverlay={({
+              rawDimensions,
+              imageOffset,
+              rotation,
+            }: OverlayRenderProps) =>
+              isLensActive ? (
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: `${imageOffset.left}px`,
+                    top: `${imageOffset.top}px`,
+                    width: `${rawDimensions.width}px`,
+                    height: `${rawDimensions.height}px`,
+                    transform: `rotate(${rotation}deg)`,
+                    transformOrigin: 'center center',
+                    pointerEvents: 'auto',
+                    userSelect: 'text',
+                  }}
+                >
+                  <OCRLensOverlay
+                    lines={lensData?.lines || []}
+                    imageDimensions={rawDimensions}
+                    isActive={isLensActive}
+                  />
+                </div>
+              ) : null
+            }
+          />
+        )}
+
+        {/* Floating Lens Toolbar */}
+        {type === 'image' && isLensActive && (
+          <OCRLensToolbar
+            isLoading={isLensLoading}
+            lineCount={lensData?.lines?.length || 0}
+            fullText={lensData?.text || ''}
+            onCloseLens={turnOffLens}
+            showThumbnails={showThumbnails}
           />
         )}
 
@@ -303,6 +448,7 @@ export function MediaView({
         currentImage={currentImage}
         currentIndex={currentViewIndex}
         totalImages={totalImages}
+        onOpenOCR={type === 'image' ? handleOpenLens : undefined}
       />
     </div>
   );
