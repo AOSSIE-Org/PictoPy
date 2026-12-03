@@ -164,6 +164,28 @@ describe('useGlobalRecluster', () => {
     expect(mockStatus).toHaveBeenCalledTimes(2);
   });
 
+  test('does not refetch a failed first poll on window focus', async () => {
+    mockStart.mockResolvedValue(startOk);
+    mockStatus.mockRejectedValue(new Error('network down'));
+
+    const { result } = setup();
+    act(() => {
+      result.current.trigger();
+    });
+    await flush();
+    expect(result.current.isError).toBe(true);
+    expect(mockStatus).toHaveBeenCalledTimes(1);
+
+    // With no data cached the query counts as stale, whatever its staleTime.
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await flush(POLL_INTERVAL_MS);
+
+    expect(mockStatus).toHaveBeenCalledTimes(1);
+  });
+
   test('a retry polls the same task again after a failed poll', async () => {
     // The backend hands back the still-running task on the second start.
     mockStart.mockResolvedValue(startOk);
