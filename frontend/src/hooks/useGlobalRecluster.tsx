@@ -54,11 +54,9 @@ export function useGlobalRecluster(): UseGlobalReclusterResult {
   const [taskId, setTaskId] = useState<string | null>(null);
 
   // A retry would only delay a failure the user should see right away.
-  // The backend is local, so the browser's offline state must not pause either call.
   const start = usePictoMutation({
     mutationFn: startRecluster,
     retry: false,
-    networkMode: 'always',
   });
 
   const status = usePictoQuery<
@@ -70,7 +68,6 @@ export function useGlobalRecluster(): UseGlobalReclusterResult {
     queryFn: () => getGlobalReclusterStatus(taskId as string),
     enabled: taskId !== null,
     retry: false,
-    networkMode: 'always',
     // A settled result never changes, and refetching it after the backend
     // reaps it would turn a finished run into a 404.
     staleTime: Infinity,
