@@ -27,10 +27,7 @@ export const createShare = async (
   return response.data;
 };
 
-/**
- * Stop serving a share. The network listener closes with the last one.
- * @param token - The share's token
- */
+// The network listener closes with the last share revoked.
 export const revokeShare = async (token: string): Promise<BackendRes<null>> => {
   const response = await apiClient.delete(shareEndpoints.revokeShare(token));
   return response.data;
