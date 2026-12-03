@@ -6,15 +6,15 @@ import { removeVideos } from '@/features/videoSlice';
 import { MEMORIES_QUERY_KEY } from '@/hooks/useMemories';
 import { useMutationFeedback } from '@/hooks/useMutationFeedback';
 import { usePictoMutation } from '@/hooks/useQueryExtension';
+import { Video } from '@/types/Media';
 
 interface DeleteVideosArgs {
   videoId: string;
   deleteFromDevice: boolean;
-  remainingVisibleCount: number;
   viewRevision: number;
 }
 
-export const useDeleteVideos = () => {
+export const useDeleteVideos = (getVisibleVideos: () => Video[]) => {
   const dispatch = useDispatch();
   const queryClient = useQueryClient();
 
@@ -27,7 +27,7 @@ export const useDeleteVideos = () => {
     retry: false,
     onSuccess: (
       { data: { failed_paths: failedPaths } },
-      { videoId, remainingVisibleCount, viewRevision },
+      { videoId, viewRevision },
     ) => {
       if (failedPaths.length > 0) {
         dispatch(
@@ -42,6 +42,9 @@ export const useDeleteVideos = () => {
         return;
       }
 
+      const remainingVisibleCount = getVisibleVideos().filter(
+        (video) => video.id !== videoId,
+      ).length;
       // This request targets one video. An empty success means it was already
       // absent, for example if a folder scan removed it first.
       dispatch(

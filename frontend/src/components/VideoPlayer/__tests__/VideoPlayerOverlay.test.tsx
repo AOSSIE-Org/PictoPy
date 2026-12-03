@@ -270,6 +270,38 @@ describe('VideoPlayerOverlay', () => {
     expect(screen.queryByTestId('player-title')).not.toBeInTheDocument();
   });
 
+  test('keeps a newly scanned video open when deletion finishes', async () => {
+    let finishDelete = () => {};
+    mockDeleteRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishDelete = () =>
+            resolve({
+              data: {
+                success: true,
+                data: { deleted_ids: ['a'], failed_paths: [] },
+              },
+            });
+        }),
+    );
+    const [first, second] = videos;
+    const { store } = renderOverlay(0, [first]);
+
+    fireEvent.click(openDeleteDialog().getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(mockDeleteRequest).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      store.dispatch(setVideos([first, second]));
+    });
+    expect(screen.getByTestId('player-title')).toHaveTextContent('a.mp4');
+
+    await act(async () => finishDelete());
+    await waitFor(() => {
+      expect(store.getState().videos.videos).toEqual([second]);
+      expect(screen.getByTestId('player-title')).toHaveTextContent('b.mp4');
+    });
+  });
+
   test('clears the viewer if a background scan already removed the video', async () => {
     mockDeleteResponse([]);
     const { store } = renderOverlay(0, videos, ['c']);

@@ -38,7 +38,10 @@ export function VideoPlayerOverlay({ videos }: VideoPlayerOverlayProps) {
   const currentIndex = useSelector(selectCurrentVideoIndex);
   const viewRevision = useSelector(selectVideoViewRevision);
   const { toggleFavourite } = useToggleVideoFav();
-  const { deleteVideos, deleteVideosPending } = useDeleteVideos();
+  const latestView = useRef({ videos, currentIndex, viewRevision });
+  const { deleteVideos, deleteVideosPending } = useDeleteVideos(
+    () => latestView.current.videos,
+  );
   const playerRef = useRef<HTMLDivElement>(null);
   const [showInfo, setShowInfo] = useState(false);
   // Off by default every time the viewer opens — never auto-advance unasked.
@@ -48,7 +51,6 @@ export function VideoPlayerOverlay({ videos }: VideoPlayerOverlayProps) {
   const [dontShowAgain, setDontShowAgain] = useState(false);
   const [playbackSuspended, setPlaybackSuspended] = useState(false);
   const deleteInProgress = deleteVideosPending || playbackSuspended;
-  const previousView = useRef({ videos, currentIndex, viewRevision });
 
   const currentVideo =
     currentIndex >= 0 && currentIndex < videos.length
@@ -56,8 +58,8 @@ export function VideoPlayerOverlay({ videos }: VideoPlayerOverlayProps) {
       : null;
 
   useLayoutEffect(() => {
-    const previous = previousView.current;
-    previousView.current = { videos, currentIndex, viewRevision };
+    const previous = latestView.current;
+    latestView.current = { videos, currentIndex, viewRevision };
     if (
       currentIndex < 0 ||
       previous.videos === videos ||
@@ -150,8 +152,6 @@ export function VideoPlayerOverlay({ videos }: VideoPlayerOverlayProps) {
       await deleteVideos({
         videoId,
         deleteFromDevice: fromDevice,
-        remainingVisibleCount: videos.filter((video) => video.id !== videoId)
-          .length,
         viewRevision,
       });
     } catch {
