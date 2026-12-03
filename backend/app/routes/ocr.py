@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import os
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
 
+from app.database.folders import db_get_all_folders
 from app.database.images import db_get_image_by_id
 from app.logging.setup_logging import get_logger
 from app.schemas.ocr import (
@@ -24,13 +26,33 @@ router = APIRouter()
 logger = get_logger(__name__)
 
 
+def _error_detail(error: str, message: str) -> dict[str, Any]:
+    return ErrorResponse(success=False, error=error, message=message).model_dump()
+
+
+def _is_path_in_indexed_folders(image_path: str) -> bool:
+    """Verify the resolved target path resides inside an indexed folder."""
+    real_target = os.path.normcase(os.path.realpath(image_path))
+    for folder_path in db_get_all_folders():
+        real_folder = os.path.normcase(os.path.realpath(folder_path))
+        try:
+            if (
+                os.path.commonpath([real_target, real_folder]) == real_folder
+                and real_target != real_folder
+            ):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 @router.get(
     "/status",
     response_model=OCRStatusResponse,
     responses={500: {"model": ErrorResponse}},
     summary="Get OCR engine status and availability",
 )
-def get_ocr_status():
+def get_ocr_status() -> OCRStatusResponse:
     """Returns whether OCR is available, what engines are supported, and which is active."""
     try:
         status_info = get_ocr_engine_status()
@@ -48,7 +70,7 @@ def get_ocr_status():
         logger.error(f"Error checking OCR status: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to check OCR status: {e!s}",
+            detail=_error_detail("Internal server error", "Failed to check OCR status"),
         )
 
 
@@ -57,12 +79,13 @@ def get_ocr_status():
     response_model=OCRExtractResponse,
     responses={
         400: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
         404: {"model": ErrorResponse},
         500: {"model": ErrorResponse},
     },
     summary="Extract text from an image using local OCR",
 )
-def extract_ocr_text(request: OCRExtractRequest):
+def extract_ocr_text(request: OCRExtractRequest) -> OCRExtractResponse:
     """
     Extract text from an image by image_id or filesystem path in real time.
     """
@@ -72,24 +95,32 @@ def extract_ocr_text(request: OCRExtractRequest):
     # If image_id provided, look up canonical image path from DB
     if image_id:
         image = db_get_image_by_id(image_id)
-        if image and image.get("path"):
-            image_path = image.get("path")
-        elif not image_path:
+        if not image or not image.get("path"):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Image with id '{image_id}' not found",
+                detail=_error_detail("Not found", "Image not found"),
             )
-
-    if not image_path:
+        image_path = image["path"]
+    elif image_path:
+        if not _is_path_in_indexed_folders(image_path):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=_error_detail(
+                    "Forbidden", "Image path is outside indexed folders"
+                ),
+            )
+    else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Either 'image_id' or 'image_path' must be provided",
+            detail=_error_detail(
+                "Bad request", "Either 'image_id' or 'image_path' must be provided"
+            ),
         )
 
-    if not os.path.exists(image_path):
+    if not os.path.isfile(image_path):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Image file not found at path: {image_path}",
+            detail=_error_detail("Not found", "Image file not found"),
         )
 
     try:
@@ -97,18 +128,25 @@ def extract_ocr_text(request: OCRExtractRequest):
     except OCRNotAvailableError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
+            detail=_error_detail("OCR unavailable", str(e)),
         )
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
+            detail=_error_detail("Invalid image", str(e)),
         )
     except Exception as e:
         logger.error(f"Failed to perform OCR on image '{image_path}': {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"OCR extraction failed: {e!s}",
+            detail=_error_detail("Internal server error", "OCR extraction failed"),
+        )
+
+    if extraction["engine_used"] == "failed":
+        logger.error(f"All OCR engines failed for image '{image_path}'")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=_error_detail("OCR extraction failed", "OCR extraction failed"),
         )
 
     return OCRExtractResponse(

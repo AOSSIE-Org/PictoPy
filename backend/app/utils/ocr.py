@@ -101,9 +101,10 @@ def _extract_apple_vision(image_path: str) -> tuple[str, list[dict[str, Any]]]:
     request.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
 
     handler = Vision.VNImageRequestHandler.alloc().initWithURL_options_(url, None)
-    success = handler.performRequests_error_([request], None)
+    success, error = handler.performRequests_error_([request], None)
     if not success:
-        raise RuntimeError("Apple Vision performRequests failed")
+        detail = f": {error}" if error is not None else ""
+        raise RuntimeError(f"Apple Vision performRequests failed{detail}")
 
     results = request.results() or []
     lines: list[dict[str, Any]] = []
@@ -199,22 +200,21 @@ def _extract_windows_ocr(image_path: str) -> tuple[str, list[dict[str, Any]]]:
 def _extract_rapidocr(image_path: str) -> tuple[str, list[dict[str, Any]]]:
     """Extract text and bounding boxes using RapidOCR on-device ONNX engine."""
     engine = _get_rapid_ocr_engine()
-    result = None
+    ocr_input: Any = image_path
 
     # Load with PIL and apply EXIF orientation transpose so coordinates match browser display
     try:
         with Image.open(image_path) as img:
             transposed = ImageOps.exif_transpose(img)
             rgb_img = transposed.convert("RGB")
-            img_arr = np.array(rgb_img)
-            with _rapid_ocr_lock:
-                result, _ = engine(img_arr)
+            ocr_input = np.array(rgb_img)
     except Exception as e:
         logger.warning(
             f"Failed to load image with EXIF transpose, falling back to path: {e}"
         )
-        with _rapid_ocr_lock:
-            result, _ = engine(image_path)
+
+    with _rapid_ocr_lock:
+        result, _ = engine(ocr_input)
 
     if not result:
         return "", []

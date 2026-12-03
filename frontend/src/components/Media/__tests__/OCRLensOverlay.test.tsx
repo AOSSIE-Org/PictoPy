@@ -2,11 +2,33 @@ import { render, screen, fireEvent, waitFor } from '@/test-utils';
 import { OCRLensOverlay } from '../OCRLensOverlay';
 import { OCRLensToolbar } from '../OCRLensToolbar';
 
+function selectTextRange(
+  startNode: Node,
+  endNode: Node = startNode,
+): Selection {
+  const selection = window.getSelection();
+  if (!selection) {
+    throw new Error('Selection API is not available');
+  }
+  const range = document.createRange();
+  range.setStart(startNode, 0);
+  range.setEnd(
+    endNode,
+    endNode.nodeType === Node.TEXT_NODE
+      ? (endNode.textContent?.length ?? 0)
+      : endNode.childNodes.length,
+  );
+  selection.removeAllRanges();
+  selection.addRange(range);
+  return selection;
+}
+
 describe('OCRLensOverlay and Toolbar', () => {
   const mockWriteText = jest.fn();
 
   beforeEach(() => {
     jest.clearAllMocks();
+    window.getSelection()?.removeAllRanges();
     mockWriteText.mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       value: {
@@ -15,6 +37,10 @@ describe('OCRLensOverlay and Toolbar', () => {
       configurable: true,
       writable: true,
     });
+  });
+
+  afterEach(() => {
+    window.getSelection()?.removeAllRanges();
   });
 
   describe('OCRLensOverlay', () => {
@@ -76,12 +102,8 @@ describe('OCRLensOverlay and Toolbar', () => {
         />,
       );
 
-      const mockSelection = {
-        toString: () => 'Total: $42.50',
-      };
-      jest
-        .spyOn(window, 'getSelection')
-        .mockReturnValue(mockSelection as unknown as Selection);
+      const line0TextNode = screen.getByText('Total: $42.50').firstChild!;
+      selectTextRange(line0TextNode);
 
       const overlay = screen.getByTestId('ocr-lens-overlay');
       fireEvent.mouseUp(overlay, { clientX: 200, clientY: 150 });
@@ -99,7 +121,7 @@ describe('OCRLensOverlay and Toolbar', () => {
       expect(await screen.findByText('Copied!')).toBeInTheDocument();
     });
 
-    test('supports selecting multiple lines and copies full multi-line text', async () => {
+    test('supports selecting multiple lines and copies rendered multi-line text', async () => {
       const mockCopyLine = jest.fn();
       render(
         <OCRLensOverlay
@@ -110,13 +132,12 @@ describe('OCRLensOverlay and Toolbar', () => {
         />,
       );
 
-      const multiLineText = 'Total: $42.50\nReceipt #1234';
-      const mockSelection = {
-        toString: () => multiLineText,
-      };
-      jest
-        .spyOn(window, 'getSelection')
-        .mockReturnValue(mockSelection as unknown as Selection);
+      const startNode = screen.getByText('Total: $42.50').firstChild!;
+      const endNode = screen.getByText('Receipt #1234').firstChild!;
+      const selection = selectTextRange(startNode, endNode);
+      const expectedText = selection.toString().trim();
+      expect(expectedText).toContain('Total: $42.50');
+      expect(expectedText).toContain('Receipt #1234');
 
       const overlay = screen.getByTestId('ocr-lens-overlay');
       fireEvent.mouseUp(overlay, { clientX: 250, clientY: 300 });
@@ -127,9 +148,9 @@ describe('OCRLensOverlay and Toolbar', () => {
       fireEvent.click(pointerCopyBtn);
 
       await waitFor(() => {
-        expect(mockWriteText).toHaveBeenCalledWith(multiLineText);
+        expect(mockWriteText).toHaveBeenCalledWith(expectedText);
       });
-      expect(mockCopyLine).toHaveBeenCalledWith(multiLineText);
+      expect(mockCopyLine).toHaveBeenCalledWith(expectedText);
     });
 
     test('hides pointer copy button when selection is cleared', async () => {
@@ -141,10 +162,8 @@ describe('OCRLensOverlay and Toolbar', () => {
         />,
       );
 
-      // First show the button
-      jest.spyOn(window, 'getSelection').mockReturnValue({
-        toString: () => 'Selected Text',
-      } as unknown as Selection);
+      const line0TextNode = screen.getByText('Total: $42.50').firstChild!;
+      const selection = selectTextRange(line0TextNode);
 
       const overlay = screen.getByTestId('ocr-lens-overlay');
       fireEvent.mouseUp(overlay, { clientX: 200, clientY: 150 });
@@ -153,16 +172,98 @@ describe('OCRLensOverlay and Toolbar', () => {
         await screen.findByTestId('ocr-pointer-copy-btn'),
       ).toBeInTheDocument();
 
-      // Clear selection and fire selectionchange
-      jest.spyOn(window, 'getSelection').mockReturnValue({
-        toString: () => '',
-      } as unknown as Selection);
-
+      selection.removeAllRanges();
       fireEvent(document, new Event('selectionchange'));
 
       expect(
         screen.queryByTestId('ocr-pointer-copy-btn'),
       ).not.toBeInTheDocument();
+    });
+
+    test('ignores selections outside the OCR overlay and hides copy button', async () => {
+      render(
+        <div>
+          <p data-testid="outside-text">Outside panel text</p>
+          <OCRLensOverlay
+            lines={mockLines}
+            imageDimensions={{ width: 1000, height: 800 }}
+            isActive={true}
+          />
+        </div>,
+      );
+
+      const line0TextNode = screen.getByText('Total: $42.50').firstChild!;
+      selectTextRange(line0TextNode);
+      fireEvent.mouseUp(screen.getByTestId('ocr-lens-overlay'), {
+        clientX: 200,
+        clientY: 150,
+      });
+      expect(
+        await screen.findByTestId('ocr-pointer-copy-btn'),
+      ).toBeInTheDocument();
+
+      const outsideNode = screen.getByTestId('outside-text').firstChild!;
+      selectTextRange(outsideNode);
+      fireEvent.mouseUp(document, { clientX: 100, clientY: 100 });
+
+      expect(
+        screen.queryByTestId('ocr-pointer-copy-btn'),
+      ).not.toBeInTheDocument();
+    });
+
+    test('shows copy button on keyboard selectionchange inside overlay without mouseup', async () => {
+      render(
+        <OCRLensOverlay
+          lines={mockLines}
+          imageDimensions={{ width: 1000, height: 800 }}
+          isActive={true}
+        />,
+      );
+
+      const line0TextNode = screen.getByText('Total: $42.50').firstChild!;
+      selectTextRange(line0TextNode);
+      fireEvent(document, new Event('selectionchange'));
+
+      const pointerCopyBtn = await screen.findByTestId('ocr-pointer-copy-btn');
+      expect(pointerCopyBtn).toBeInTheDocument();
+      expect(pointerCopyBtn).toHaveTextContent('Copy');
+    });
+
+    test('shows failure feedback and preserves selection for retry when clipboard write fails', async () => {
+      const consoleErrorSpy = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+      mockWriteText.mockRejectedValueOnce(new Error('Clipboard denied'));
+
+      render(
+        <OCRLensOverlay
+          lines={mockLines}
+          imageDimensions={{ width: 1000, height: 800 }}
+          isActive={true}
+        />,
+      );
+
+      const line0TextNode = screen.getByText('Total: $42.50').firstChild!;
+      selectTextRange(line0TextNode);
+      fireEvent.mouseUp(screen.getByTestId('ocr-lens-overlay'), {
+        clientX: 200,
+        clientY: 150,
+      });
+
+      const pointerCopyBtn = await screen.findByTestId('ocr-pointer-copy-btn');
+      fireEvent.click(pointerCopyBtn);
+
+      expect(
+        await screen.findByText('Copy failed - Retry'),
+      ).toBeInTheDocument();
+      expect(screen.queryByText('Copied!')).not.toBeInTheDocument();
+
+      mockWriteText.mockResolvedValueOnce(undefined);
+      fireEvent.click(screen.getByTestId('ocr-pointer-copy-btn'));
+      expect(await screen.findByText('Copied!')).toBeInTheDocument();
+      expect(mockWriteText).toHaveBeenLastCalledWith('Total: $42.50');
+
+      consoleErrorSpy.mockRestore();
     });
 
     test('scales font size adaptively and prevents clipping on dense lines', () => {
@@ -310,6 +411,64 @@ describe('OCRLensOverlay and Toolbar', () => {
       );
 
       expect(toolbar).toHaveClass('bottom-48');
+    });
+
+    test('shows error message with retry action and reserves No text detected for empty success', () => {
+      const onRetry = jest.fn();
+      const { rerender } = render(
+        <OCRLensToolbar
+          isLoading={false}
+          lineCount={0}
+          fullText=""
+          error="Failed to extract text"
+          onRetry={onRetry}
+          onCloseLens={jest.fn()}
+        />,
+      );
+
+      expect(screen.getByText('Failed to extract text')).toBeInTheDocument();
+      expect(screen.queryByText('No text detected')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+      expect(onRetry).toHaveBeenCalledTimes(1);
+
+      rerender(
+        <OCRLensToolbar
+          isLoading={false}
+          lineCount={0}
+          fullText=""
+          error={null}
+          onRetry={onRetry}
+          onCloseLens={jest.fn()}
+        />,
+      );
+      expect(screen.getByText('No text detected')).toBeInTheDocument();
+    });
+
+    test('shows failure feedback and remains retryable when Copy All fails', async () => {
+      const consoleErrorSpy = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+      mockWriteText.mockRejectedValueOnce(new Error('Clipboard failed'));
+
+      render(
+        <OCRLensToolbar
+          isLoading={false}
+          lineCount={2}
+          fullText={'Line 1\nLine 2'}
+          onCloseLens={jest.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /copy all/i }));
+      expect(await screen.findByText('Copy failed')).toBeInTheDocument();
+      expect(screen.queryByText('Copied!')).not.toBeInTheDocument();
+
+      mockWriteText.mockResolvedValueOnce(undefined);
+      fireEvent.click(screen.getByRole('button', { name: /copy failed/i }));
+      expect(await screen.findByText('Copied!')).toBeInTheDocument();
+
+      consoleErrorSpy.mockRestore();
     });
   });
 });

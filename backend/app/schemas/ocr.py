@@ -1,3 +1,4 @@
+# Requires Python 3.10+ (CI targets 3.11/3.12) for PEP 604 `|` union annotations.
 from pydantic import BaseModel, ConfigDict, Field
 
 

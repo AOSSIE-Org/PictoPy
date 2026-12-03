@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Copy } from 'lucide-react';
+import { Check, Copy, AlertCircle } from 'lucide-react';
 import { OCRTextLine } from '@/types/ocr';
 
 interface OCRLensOverlayProps {
@@ -58,15 +58,56 @@ function getTextWidth(text: string, fontSize: number): number {
   return estimateTextWidthFallback(text, fontSize);
 }
 
+function isSelectionInsideOverlay(
+  selection: Selection | null,
+  overlayEl: HTMLElement | null,
+): boolean {
+  if (!selection || !overlayEl || selection.rangeCount === 0) {
+    return false;
+  }
+  const { anchorNode, focusNode } = selection;
+  if (anchorNode && focusNode) {
+    return overlayEl.contains(anchorNode) && overlayEl.contains(focusNode);
+  }
+  try {
+    const range = selection.getRangeAt(0);
+    return (
+      overlayEl.contains(range.startContainer) &&
+      overlayEl.contains(range.endContainer)
+    );
+  } catch {
+    return false;
+  }
+}
+
 export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
   lines,
   imageDimensions,
   isActive,
   onCopyLine,
 }) => {
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [floatingButton, setFloatingButton] =
     useState<FloatingButtonState | null>(null);
   const [isCopied, setIsCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isActive) {
+      setFloatingButton(null);
+      setIsCopied(false);
+      setCopyError(false);
+    }
+  }, [isActive]);
 
   const handleSelectionUpdate = useCallback(
     (clientX?: number, clientY?: number) => {
@@ -74,9 +115,13 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
       const text = selection?.toString() || '';
       const trimmed = text.trim();
 
-      if (!trimmed) {
+      if (
+        !trimmed ||
+        !isSelectionInsideOverlay(selection, overlayRef.current)
+      ) {
         if (!isCopied) {
           setFloatingButton(null);
+          setCopyError(false);
         }
         return;
       }
@@ -89,9 +134,17 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
         if (selection && selection.rangeCount > 0) {
           try {
             const range = selection.getRangeAt(0);
-            const rect = range.getBoundingClientRect();
-            posX = rect.right;
-            posY = rect.top;
+            const rect =
+              typeof range.getBoundingClientRect === 'function'
+                ? range.getBoundingClientRect()
+                : (range.commonAncestorContainer instanceof Element
+                    ? range.commonAncestorContainer
+                    : range.commonAncestorContainer.parentElement
+                  )?.getBoundingClientRect();
+            if (rect) {
+              posX = rect.right;
+              posY = rect.top;
+            }
           } catch {
             // Ignore range calculation errors
           }
@@ -111,6 +164,7 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
           text: trimmed,
         });
         setIsCopied(false);
+        setCopyError(false);
       }
     },
     [isCopied],
@@ -119,11 +173,18 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
   useEffect(() => {
     const handleDocumentSelectionChange = () => {
       const selection = window.getSelection();
-      if (!selection || !selection.toString().trim()) {
+      const trimmed = selection?.toString().trim() || '';
+      if (
+        !trimmed ||
+        !isSelectionInsideOverlay(selection, overlayRef.current)
+      ) {
         if (!isCopied) {
           setFloatingButton(null);
+          setCopyError(false);
         }
+        return;
       }
+      handleSelectionUpdate();
     };
 
     const handleDocumentMouseUp = (e: MouseEvent) => {
@@ -164,23 +225,31 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
 
     if (!floatingButton?.text) return;
 
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+    }
+    setCopyError(false);
+
     try {
       await navigator.clipboard.writeText(floatingButton.text);
       setIsCopied(true);
       if (onCopyLine) {
         onCopyLine(floatingButton.text);
       }
-      setTimeout(() => {
+      copyTimerRef.current = setTimeout(() => {
         setIsCopied(false);
         setFloatingButton(null);
       }, 1500);
     } catch (err) {
       console.error('Failed to copy selected text:', err);
+      setIsCopied(false);
+      setCopyError(true);
     }
   };
 
   return (
     <div
+      ref={overlayRef}
       data-testid="ocr-lens-overlay"
       className="pointer-events-auto absolute inset-0 select-text selection:bg-sky-500/35 selection:text-transparent"
       onPointerDown={handlePointerDown}
@@ -270,12 +339,21 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
               e.stopPropagation();
             }}
             onClick={handleCopySelection}
-            title="Copy selected text"
+            title={
+              copyError
+                ? 'Failed to copy. Click to retry.'
+                : 'Copy selected text'
+            }
           >
             {isCopied ? (
               <>
                 <Check className="h-3.5 w-3.5 text-emerald-400" />
                 <span className="text-emerald-400">Copied!</span>
+              </>
+            ) : copyError ? (
+              <>
+                <AlertCircle className="h-3.5 w-3.5 text-rose-400" />
+                <span className="text-rose-400">Copy failed - Retry</span>
               </>
             ) : (
               <>

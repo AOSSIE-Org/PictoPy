@@ -67,6 +67,7 @@ export function MediaView({
   const [isLensActive, setIsLensActive] = useState(false);
   const [isLensLoading, setIsLensLoading] = useState(false);
   const [lensData, setLensData] = useState<OCRExtractData | null>(null);
+  const [lensError, setLensError] = useState<string | null>(null);
   const activeImageIdRef = useRef<string | null>(null);
   const requestIdRef = useRef(0);
 
@@ -74,6 +75,7 @@ export function MediaView({
   const turnOffLens = useCallback(() => {
     setIsLensActive(false);
     setLensData(null);
+    setLensError(null);
     setIsLensLoading(false);
     activeImageIdRef.current = null;
     requestIdRef.current++;
@@ -85,6 +87,7 @@ export function MediaView({
     activeImageIdRef.current = fetchTargetKey;
     const currentRequestId = ++requestIdRef.current;
     setLensData(null);
+    setLensError(null);
     setIsLensLoading(true);
     try {
       const resp = await extractImageOCR({
@@ -93,15 +96,23 @@ export function MediaView({
       });
       // Guard against race conditions: only update if this is still the active image and request
       if (
-        resp.success &&
-        resp.data &&
         activeImageIdRef.current === fetchTargetKey &&
         requestIdRef.current === currentRequestId
       ) {
-        setLensData(resp.data);
+        if (resp.success && resp.data) {
+          setLensData(resp.data);
+        } else {
+          setLensError(resp.message || 'Failed to extract text');
+        }
       }
     } catch (err) {
       console.error('Failed to extract text for Lens:', err);
+      if (
+        activeImageIdRef.current === fetchTargetKey &&
+        requestIdRef.current === currentRequestId
+      ) {
+        setLensError('Failed to extract text');
+      }
     } finally {
       if (
         activeImageIdRef.current === fetchTargetKey &&
@@ -111,6 +122,12 @@ export function MediaView({
       }
     }
   }, []);
+
+  const handleRetryLens = useCallback(() => {
+    if (currentImage) {
+      fetchLensOCR(currentImage.id, currentImage.path);
+    }
+  }, [currentImage, fetchLensOCR]);
 
   const handleToggleLens = useCallback(() => {
     if (isLensActive) {
@@ -402,6 +419,8 @@ export function MediaView({
             isLoading={isLensLoading}
             lineCount={lensData?.lines?.length || 0}
             fullText={lensData?.text || ''}
+            error={lensError}
+            onRetry={handleRetryLens}
             onCloseLens={turnOffLens}
             showThumbnails={showThumbnails}
           />

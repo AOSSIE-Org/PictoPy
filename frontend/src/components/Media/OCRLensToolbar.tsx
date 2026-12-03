@@ -1,5 +1,13 @@
-import React, { useState } from 'react';
-import { ScanText, Copy, Check, X, Loader2 } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import {
+  ScanText,
+  Copy,
+  Check,
+  X,
+  Loader2,
+  AlertCircle,
+  RotateCcw,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
 interface OCRLensToolbarProps {
@@ -8,6 +16,8 @@ interface OCRLensToolbarProps {
   fullText: string;
   onCloseLens: () => void;
   showThumbnails?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 export const OCRLensToolbar: React.FC<OCRLensToolbarProps> = ({
@@ -16,17 +26,36 @@ export const OCRLensToolbar: React.FC<OCRLensToolbarProps> = ({
   fullText,
   onCloseLens,
   showThumbnails = false,
+  error = null,
+  onRetry,
 }) => {
   const [copiedAll, setCopiedAll] = useState(false);
+  const [copyError, setCopyError] = useState(false);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) {
+        clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleCopyAll = async () => {
     if (!fullText) return;
+    if (feedbackTimerRef.current) {
+      clearTimeout(feedbackTimerRef.current);
+    }
+    setCopyError(false);
     try {
       await navigator.clipboard.writeText(fullText);
       setCopiedAll(true);
-      setTimeout(() => setCopiedAll(false), 2000);
+      feedbackTimerRef.current = setTimeout(() => setCopiedAll(false), 2000);
     } catch (err) {
       console.error('Failed to copy all text:', err);
+      setCopiedAll(false);
+      setCopyError(true);
+      feedbackTimerRef.current = setTimeout(() => setCopyError(false), 2500);
     }
   };
 
@@ -48,29 +77,67 @@ export const OCRLensToolbar: React.FC<OCRLensToolbarProps> = ({
       </div>
 
       {/* Detection status */}
-      <span className="text-muted-foreground px-1 text-xs">
-        {isLoading
-          ? 'Scanning image...'
-          : lineCount > 0
-            ? `${lineCount} ${lineCount === 1 ? 'block' : 'blocks'} detected`
-            : 'No text detected'}
+      <span
+        className={`px-1 text-xs ${
+          !isLoading && error
+            ? 'text-destructive flex items-center gap-1'
+            : 'text-muted-foreground'
+        }`}
+      >
+        {isLoading ? (
+          'Scanning image...'
+        ) : error ? (
+          <>
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+            <span>{error}</span>
+          </>
+        ) : lineCount > 0 ? (
+          `${lineCount} ${lineCount === 1 ? 'block' : 'blocks'} detected`
+        ) : (
+          'No text detected'
+        )}
       </span>
 
-      {/* Copy All Button */}
-      {!isLoading && lineCount > 0 && (
+      {/* Retry Extraction Button */}
+      {!isLoading && error && onRetry && (
         <Button
           size="sm"
-          variant={copiedAll ? 'default' : 'secondary'}
+          variant="secondary"
+          className="h-7 gap-1.5 rounded-full px-3 text-xs"
+          onClick={onRetry}
+          title="Retry text extraction"
+        >
+          <RotateCcw className="h-3 w-3" />
+          Retry
+        </Button>
+      )}
+
+      {/* Copy All Button */}
+      {!isLoading && !error && lineCount > 0 && (
+        <Button
+          size="sm"
+          variant={
+            copiedAll ? 'default' : copyError ? 'destructive' : 'secondary'
+          }
           className={`h-7 gap-1.5 rounded-full px-3 text-xs transition-colors ${
             copiedAll ? 'bg-emerald-600 text-white hover:bg-emerald-700' : ''
           }`}
           onClick={handleCopyAll}
-          title="Copy all detected text from photo"
+          title={
+            copyError
+              ? 'Failed to copy text. Click to retry.'
+              : 'Copy all detected text from photo'
+          }
         >
           {copiedAll ? (
             <>
               <Check className="h-3 w-3" />
               Copied!
+            </>
+          ) : copyError ? (
+            <>
+              <AlertCircle className="h-3 w-3" />
+              Copy failed
             </>
           ) : (
             <>

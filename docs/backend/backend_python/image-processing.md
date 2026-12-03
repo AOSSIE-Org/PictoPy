@@ -134,7 +134,7 @@ Unlike heavy deep-learning workflows that require downloading hundreds of megaby
 
 - **macOS**: Built-in **Apple Vision Framework** (`Vision.VNRecognizeTextRequest`), utilizing the Apple Neural Engine and GPU for offline, on-device text recognition.
 - **Windows**: Built-in **Windows Media OCR** (`winsdk.windows.media.ocr.OcrEngine`), using the user's active system language packs.
-- **Debian / Linux**: Managed through a modular engine status inspector (`GET /ocr/status`), enabling graceful feature availability without external network dependencies.
+- **Debian / Linux**: Runs on-device ONNX extraction via **RapidOCR** (`_extract_rapidocr`, using the `rapidocr-onnxruntime` dependency), which also serves as an automatic fallback when native engines fail on macOS or Windows. Engine availability is managed through a modular engine status inspector (`GET /ocr/status`), enabling graceful feature availability without external network dependencies.
 
 ### Ephemeral In-Memory Execution
 

@@ -54,8 +54,8 @@ Extract, select, and copy text directly from photos within the full-screen media
 - **Native OS Acceleration**: Leverages the operating system's built-in text recognition capabilities:
   - **macOS**: Apple Vision Framework (`VNRecognizeTextRequest`) with hardware Neural Engine acceleration.
   - **Windows**: Windows Media OCR (`Windows.Media.Ocr.OcrEngine`) using native language profiles.
-  - **Linux / Debian**: Modular status detection that gracefully manages feature availability without crashes or external network calls.
-- **Zero Model Downloads & Zero Database Persistence**: Purely on-demand in-memory processing with no bulky models downloaded and no extracted text stored in the database.
+  - **Linux / Debian**: On-device ONNX extraction with RapidOCR (`_extract_rapidocr` via `rapidocr-onnxruntime`), which also acts as an automatic fallback when native engines fail on macOS or Windows; availability is inspected via `GET /ocr/status` without external network calls.
+- **No External Model Downloads & Zero Database Persistence**: Purely on-demand in-memory processing with no external model downloads required at runtime and no extracted text stored in the database.
 
 ### Memories Feature
 
@@ -123,7 +123,7 @@ Automatically creates meaningful photo collections inspired by Google Photos:
 | Object Detection  | YOLOv11                         |
 | Face Recognition  | FaceNet                         |
 | Semantic Search   | SigLIP2                         |
-| OCR (Text Lens)   | Apple Vision, Windows Media OCR |
+| OCR (Text Lens)   | Apple Vision, Windows Media OCR, RapidOCR (`rapidocr-onnxruntime`) |
 | API Framework     | FastAPI                         |
 | State Management  | Redux Toolkit                   |
 | Styling           | Tailwind CSS                    |

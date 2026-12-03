@@ -98,15 +98,82 @@ def test_get_ocr_status():
 def test_extract_missing_parameters():
     response = client.post("/ocr/extract", json={})
     assert response.status_code == 400
-    assert "must be provided" in response.json()["detail"]
+    detail = response.json()["detail"]
+    assert detail["success"] is False
+    assert "must be provided" in detail["message"]
 
 
-def test_extract_nonexistent_image_path():
+def test_extract_unindexed_image_path_rejected():
+    unindexed_path = "/path/does/not/exist/image_test_123.jpg"
     response = client.post(
         "/ocr/extract",
-        json={"image_path": "/path/does/not/exist/image_test_123.jpg"},
+        json={"image_path": unindexed_path},
+    )
+    assert response.status_code == 403
+    detail = response.json()["detail"]
+    assert detail["success"] is False
+    assert unindexed_path not in detail["message"]
+
+
+def test_extract_nonexistent_image_in_indexed_folder():
+    from unittest.mock import patch
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        missing_path = os.path.join(tmpdir, "missing_image.png")
+        with patch("app.routes.ocr.db_get_all_folders", return_value=[tmpdir]):
+            response = client.post(
+                "/ocr/extract",
+                json={"image_path": missing_path},
+            )
+    assert response.status_code == 404
+    detail = response.json()["detail"]
+    assert detail["success"] is False
+    assert missing_path not in detail["message"]
+
+
+def test_extract_invalid_image_id_does_not_fallback_to_path(temp_image):
+    response = client.post(
+        "/ocr/extract",
+        json={"image_id": "nonexistent-id-999", "image_path": temp_image},
     )
     assert response.status_code == 404
+    assert response.json()["detail"]["success"] is False
+
+
+def test_extract_returns_500_when_engine_fails(temp_image):
+    from unittest.mock import patch
+
+    test_image_id = f"test-image-ocr-{uuid.uuid4().hex[:8]}"
+    insert_test_image(test_image_id, temp_image)
+
+    with patch(
+        "app.routes.ocr.extract_text_from_image",
+        return_value={"text": "", "lines": [], "engine_used": "failed"},
+    ):
+        response = client.post(
+            "/ocr/extract",
+            json={"image_id": test_image_id},
+        )
+    assert response.status_code == 500
+    detail = response.json()["detail"]
+    assert detail["success"] is False
+    assert detail["message"] == "OCR extraction failed"
+
+
+def test_cors_restricts_unknown_origins():
+    allowed_resp = client.get(
+        "/ocr/status",
+        headers={"Origin": "http://localhost:1420"},
+    )
+    assert allowed_resp.headers.get("access-control-allow-origin") == (
+        "http://localhost:1420"
+    )
+
+    blocked_resp = client.get(
+        "/ocr/status",
+        headers={"Origin": "https://evil.example.com"},
+    )
+    assert "access-control-allow-origin" not in blocked_resp.headers
 
 
 def test_extract_text_success_and_cache(temp_image):
@@ -204,7 +271,7 @@ def test_apple_vision_detection_and_extraction(temp_image):
     mock_vision.VNRecognizeTextRequest.alloc().init.return_value = mock_request
 
     mock_handler = MagicMock()
-    mock_handler.performRequests_error_.return_value = True
+    mock_handler.performRequests_error_.return_value = (True, None)
     mock_vision.VNImageRequestHandler.alloc().initWithURL_options_.return_value = (
         mock_handler
     )
@@ -224,6 +291,45 @@ def test_apple_vision_detection_and_extraction(temp_image):
         assert lines[0]["confidence"] == 0.99
         assert lines[0]["box"] is not None
         assert len(lines[0]["box"]) == 4
+
+        mock_handler.performRequests_error_.return_value = (False, "Vision NSError")
+        with pytest.raises(RuntimeError, match="Vision NSError"):
+            _extract_apple_vision(temp_image)
+
+
+def test_rapidocr_does_not_retry_inference_failure(temp_image):
+    """Inference errors must propagate without retrying with raw image path."""
+    from unittest.mock import MagicMock, patch
+    from app.utils.ocr import _extract_rapidocr
+
+    mock_engine = MagicMock(side_effect=RuntimeError("Inference failed"))
+    with (
+        patch("app.utils.ocr._get_rapid_ocr_engine", return_value=mock_engine),
+        pytest.raises(RuntimeError, match="Inference failed"),
+    ):
+        _extract_rapidocr(temp_image)
+
+    assert mock_engine.call_count == 1
+
+
+def test_rapidocr_falls_back_to_path_on_image_open_error(temp_image):
+    """Image loading errors fall back to passing the path once to RapidOCR."""
+    from unittest.mock import MagicMock, patch
+    from app.utils.ocr import _extract_rapidocr
+
+    mock_engine = MagicMock(
+        return_value=([[[[0, 0], [10, 0], [10, 10], [0, 10]], "Fallback", 0.9]], None)
+    )
+    with (
+        patch("app.utils.ocr._get_rapid_ocr_engine", return_value=mock_engine),
+        patch("app.utils.ocr.Image.open", side_effect=OSError("PIL decode error")),
+    ):
+        text, lines = _extract_rapidocr(temp_image)
+
+    assert mock_engine.call_count == 1
+    assert mock_engine.call_args[0][0] == temp_image
+    assert text == "Fallback"
+    assert len(lines) == 1
 
 
 def test_windows_ocr_detection_and_extraction(temp_image):
