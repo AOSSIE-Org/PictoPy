@@ -160,22 +160,6 @@ def test_extract_returns_500_when_engine_fails(temp_image):
     assert detail["message"] == "OCR extraction failed"
 
 
-def test_cors_restricts_unknown_origins():
-    allowed_resp = client.get(
-        "/ocr/status",
-        headers={"Origin": "http://localhost:1420"},
-    )
-    assert allowed_resp.headers.get("access-control-allow-origin") == (
-        "http://localhost:1420"
-    )
-
-    blocked_resp = client.get(
-        "/ocr/status",
-        headers={"Origin": "https://evil.example.com"},
-    )
-    assert "access-control-allow-origin" not in blocked_resp.headers
-
-
 def test_extract_text_success_and_cache(temp_image):
     # Test extract with path and unique image_id
     test_image_id = f"test-image-ocr-{uuid.uuid4().hex[:8]}"

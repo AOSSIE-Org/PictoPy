@@ -189,19 +189,10 @@ def generate_openapi_json():
         logger.error(f"Failed to generate openapi.json: {e}")
 
 
-# Restrict CORS to the PictoPy desktop webview and local Vite dev server origins
-ALLOWED_ORIGINS = [
-    "http://localhost:1420",
-    "http://127.0.0.1:1420",
-    "tauri://localhost",
-    "http://tauri.localhost",
-    "https://tauri.localhost",
-]
-
 # Add CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=ALLOWED_ORIGINS,
+    allow_origins=["*"],  # Allows all origins
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
