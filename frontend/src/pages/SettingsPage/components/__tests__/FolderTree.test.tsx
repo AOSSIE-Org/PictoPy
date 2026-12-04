@@ -69,17 +69,17 @@ describe('FolderTree', () => {
   it('shows per-folder file totals including subfolders', () => {
     renderTree();
 
-    expect(screen.getByText('6 files')).toBeInTheDocument();
-    expect(screen.getByText('3 files')).toBeInTheDocument();
-    expect(screen.getByText('0 files')).toBeInTheDocument();
+    expect(screen.getByText('6')).toBeInTheDocument();
+    expect(screen.getByText('3')).toBeInTheDocument();
+    expect(screen.getByText('0')).toBeInTheDocument();
   });
 
   it('labels the columns above the tree', () => {
     renderTree();
 
-    expect(screen.getByText('Name')).toBeInTheDocument();
-    expect(screen.getByText('Files')).toBeInTheDocument();
-    expect(screen.getByText('AI tagging')).toBeInTheDocument();
+    expect(screen.getByText('NAME')).toBeInTheDocument();
+    expect(screen.getByText('FILES')).toBeInTheDocument();
+    expect(screen.getByText('AI TAGGING')).toBeInTheDocument();
   });
 
   it('shows the full path under top-level folders only', () => {
@@ -137,6 +137,17 @@ describe('FolderTree', () => {
 
     expect(rowFor('2024')).toHaveAttribute('aria-selected', 'true');
     expect(rowFor('Archive')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('clears the selection when clicking outside the table', () => {
+    renderTree();
+
+    fireEvent.click(rowFor('2024'));
+    expect(rowFor('2024')).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.pointerDown(document.body);
+
+    expect(rowFor('2024')).toHaveAttribute('aria-selected', 'false');
   });
 
   it('fills every selected row and borders only the current one', () => {
@@ -230,7 +241,7 @@ describe('FolderTree', () => {
     const row = rowFor('Photos');
     const spinner = within(row).getByRole('status');
     expect(spinner.textContent).not.toMatch(/Processing|\d+\.\d/);
-    expect(within(row).queryByText('0 files')).not.toBeInTheDocument();
+    expect(within(row).queryByText('0')).not.toBeInTheDocument();
     // The AI tagging toggle stays hidden until indexing resolves, so it cannot
     // be switched on before any images exist.
     expect(within(row).queryByRole('switch')).not.toBeInTheDocument();

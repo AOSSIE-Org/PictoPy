@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 
 import { ConfirmDialog } from '@/components/Dialog/ConfirmDialog';
@@ -49,6 +49,7 @@ const FolderTree: React.FC<FolderTreeProps> = ({
   const [current, setCurrent] = useState<string | null>(null);
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [pendingDelete, setPendingDelete] = useState<string[] | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
 
   const tree = useMemo(() => buildFolderTree(folders), [folders]);
   const rows = useMemo(
@@ -68,6 +69,18 @@ const FolderTree: React.FC<FolderTreeProps> = ({
       previous && knownIds.has(previous) ? previous : null,
     );
   }, [folders]);
+
+  useEffect(() => {
+    const clearOutside = (event: PointerEvent) => {
+      if (containerRef.current?.contains(event.target as Node)) {
+        return;
+      }
+      setSelected(new Set());
+      setCurrent(null);
+    };
+    document.addEventListener('pointerdown', clearOutside);
+    return () => document.removeEventListener('pointerdown', clearOutside);
+  }, []);
 
   useEffect(() => {
     if (!menu) {
@@ -189,8 +202,9 @@ const FolderTree: React.FC<FolderTreeProps> = ({
     nodes: FolderTreeNode[],
     depth: number,
   ): React.ReactNode =>
-    nodes.map((node) => {
+    nodes.map((node, index) => {
       const { folder } = node;
+      const isFirstRow = depth === 0 && index === 0;
       const isRoot = depth === 0;
       const isSelected = selected.has(folder.folder_id);
       const isCurrent = current === folder.folder_id;
@@ -203,7 +217,11 @@ const FolderTree: React.FC<FolderTreeProps> = ({
       const folderIconClass = cn('shrink-0', isRoot ? 'h-6 w-6' : 'h-5 w-5');
 
       return (
-        <div key={folder.folder_id} role="none">
+        <div
+          key={folder.folder_id}
+          role="none"
+          className={cn(!isFirstRow && 'border-border/60 border-t')}
+        >
           <div
             role="treeitem"
             aria-level={depth + 1}
@@ -314,7 +332,6 @@ const FolderTree: React.FC<FolderTreeProps> = ({
                 ) : (
                   <>
                     {node.totalFiles.toLocaleString()}{' '}
-                    {node.totalFiles === 1 ? 'file' : 'files'}
                   </>
                 )}
               </span>
@@ -332,7 +349,7 @@ const FolderTree: React.FC<FolderTreeProps> = ({
                     ) : (
                       !isIndexing &&
                       folder.AI_Tagging && (
-                        <span className="flex h-6 items-center justify-center rounded-md bg-emerald-500/15 px-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                        <span className="flex h-6 items-center justify-center rounded-sm bg-emerald-500/15 px-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
                           Enabled
                         </span>
                       )
@@ -342,7 +359,7 @@ const FolderTree: React.FC<FolderTreeProps> = ({
                     <Switch
                       aria-label={`AI tagging for ${folderName(folder.folder_path)}`}
                       className={cn(
-                        'pointer-events-none absolute top-1/2 left-0 h-4 w-7 -translate-y-1/2 opacity-0 transition-opacity disabled:opacity-0 data-[state=unchecked]:bg-gray-400 dark:data-[state=unchecked]:bg-gray-600 [&>span]:size-3 [&>span]:!bg-gray-700 [&>span]:data-[state=checked]:translate-x-3 dark:[&>span]:!bg-gray-700',
+                        'data-[state=checked]:bg-primary/80 dark:data-[state=checked]:bg-primary pointer-events-none absolute top-1/2 left-0 h-[18px] w-[34px] -translate-y-1/2 opacity-0 transition-opacity disabled:opacity-0 data-[state=unchecked]:bg-gray-400 dark:data-[state=unchecked]:bg-gray-600 [&>span]:size-[15px] [&>span]:!bg-gray-700 [&>span]:data-[state=checked]:translate-x-[16px] dark:[&>span]:!bg-gray-700',
                         !isTagging &&
                           'group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/row:disabled:opacity-50',
                       )}
@@ -382,18 +399,18 @@ const FolderTree: React.FC<FolderTreeProps> = ({
 
   return (
     <>
-      <div className="rounded-lg border">
-        <div className="text-muted-foreground flex items-center gap-2 border-b py-2.5 pr-8 pl-4 text-base font-medium">
-          <span className="flex-1 pl-7">Name</span>
+      <div ref={containerRef} className="rounded-lg border">
+        <div className="text-muted-foreground bg-secondary dark:bg-background/30 flex items-center gap-2 rounded-t-lg border-b py-2.5 pr-8 pl-4 text-sm font-medium">
+          <span className="flex-1 pl-7">NAME</span>
           <div className="flex shrink-0 items-center gap-6 pl-4">
-            <span className="w-28 text-left">Files</span>
-            <span className="w-40 text-left">AI tagging</span>
+            <span className="w-28 text-left">FILES</span>
+            <span className="w-40 text-left">AI TAGGING</span>
           </div>
         </div>
         <div
           role="tree"
           aria-label="Folders"
-          className="tree-scrollbar relative max-h-80 overflow-y-auto p-1"
+          className="tree-scrollbar relative max-h-80 overflow-y-auto py-1"
           onClick={() => {
             setSelected(new Set());
             setCurrent(null);
