@@ -101,7 +101,7 @@ Before setting up the Python backend and sync-microservice, you need to have **M
    fastapi dev --port 52123
    ```
 
-   The server will start on `http://localhost:52123` by default. In test mode, the server will automatically restart if any errors are detected or if source files are modified.
+   Open `http://localhost:52123` to reach the server. In development mode, FastAPI reloads the server when Python source files change.
 
    ![Server running screenshot](/docs/assets/screenshots/serverRunning.png)
 
@@ -139,7 +139,7 @@ Before setting up the Python backend and sync-microservice, you need to have **M
    fastapi dev --port 52124
    ```
 
-   The server will start on `http://localhost:52124` by default. In development mode, the server will automatically restart if any errors are detected or if source files are modified.
+   Open `http://localhost:52124` to reach the server. In development mode, FastAPI reloads the server when Python source files change.
 
 ## Running the Complete Application
 
