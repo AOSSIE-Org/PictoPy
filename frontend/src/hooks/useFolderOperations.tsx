@@ -137,10 +137,6 @@ export const useFolderOperations = () => {
     mutationFn: async (folderIds: string[]) =>
       deleteFolders({ folder_ids: folderIds }),
     autoInvalidateTags: ['folders'],
-    // Deleting folders cascades to their images and faces, so any cluster built from
-    // them is now stale. This has to be a separate call: autoInvalidateTags is passed
-    // through as a single queryKey and matches by prefix, so ['folders', 'clusters']
-    // would match neither query.
     // Clusters and memories become stale on folder deletion. They require separate invalidation calls
     // because autoInvalidateTags uses prefix matching, meaning a combined queryKey wouldn't match either.
     onSuccess: () => {

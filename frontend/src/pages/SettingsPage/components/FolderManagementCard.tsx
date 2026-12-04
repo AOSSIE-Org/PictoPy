@@ -17,7 +17,7 @@ import { Progress } from '@/components/ui/progress';
 import { useSelector } from 'react-redux';
 import { RootState } from '@/app/store';
 import FolderPicker from '@/components/FolderPicker/FolderPicker';
-import { ConfirmDialog } from '@/components/ConfirmDialog/ConfirmDialog';
+import { ConfirmDialog } from '@/components/Dialog/ConfirmDialog';
 import { cn } from '@/lib/utils';
 
 import { Badge } from '@/components/ui/badge';
