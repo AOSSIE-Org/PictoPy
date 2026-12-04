@@ -21,6 +21,14 @@ export type IndexingStatus =
 export const isIndexingPending = (status?: IndexingStatus): boolean =>
   status !== 'completed' && status !== 'interrupted';
 
+/** Whether any folder still has background work that changes its counts or flags. */
+export const hasPendingFolderWork = (folders: FolderDetails[]): boolean =>
+  folders.some(
+    (folder) =>
+      isIndexingPending(folder.indexing_status) ||
+      (folder.AI_Tagging && folder.taggingCompleted === false),
+  );
+
 /** Number of folders nested anywhere below `folderId`. */
 export const countSubfolders = (
   folders: FolderDetails[],

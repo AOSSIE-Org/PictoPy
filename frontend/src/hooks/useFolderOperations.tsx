@@ -10,7 +10,7 @@ import {
 } from '@/api/api-functions';
 import { selectAllFolders } from '@/features/folderSelectors';
 import { setFolders } from '@/features/folderSlice';
-import { FolderDetails, isIndexingPending } from '@/types/Folder';
+import { FolderDetails, hasPendingFolderWork } from '@/types/Folder';
 import { useMutationFeedback } from './useMutationFeedback';
 import { MEMORIES_QUERY_KEY } from '@/hooks/useMemories';
 import { getDeleteSubfoldersPreference } from '@/hooks/useDeleteSubfoldersPreference';
@@ -28,13 +28,7 @@ export const useFolderOperations = () => {
   const foldersQuery = usePictoQuery({
     queryKey: ['folders'],
     queryFn: getAllFolders,
-    refetchInterval: folders.some(
-      (f) =>
-        f.AI_Tagging &&
-        (isIndexingPending(f.indexing_status) || f.taggingCompleted === false),
-    )
-      ? 1000
-      : false,
+    refetchInterval: hasPendingFolderWork(folders) ? 1000 : false,
     refetchIntervalInBackground: true,
   });
 

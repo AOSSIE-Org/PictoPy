@@ -12,6 +12,7 @@ const folder = (
   folder_path,
   last_modified_time: 0,
   AI_Tagging: false,
+  indexing_status: 'completed',
   ...overrides,
 });
 
@@ -214,6 +215,26 @@ describe('FolderTree', () => {
 
     expect(screen.getByText('Processing')).toBeInTheDocument();
     expect(screen.queryByText('Enabled')).not.toBeInTheDocument();
+  });
+
+  it('shows a spinner in the files column instead of the count while indexing', () => {
+    renderTree({
+      folders: [
+        folder('photos', 'C:\\Photos', {
+          indexing_status: 'not_started',
+          AI_Tagging: true,
+        }),
+      ],
+    });
+
+    const row = rowFor('Photos');
+    const spinner = within(row).getByRole('status');
+    expect(spinner.textContent).not.toMatch(/Processing|\d+\.\d/);
+    expect(within(row).queryByText('0 files')).not.toBeInTheDocument();
+    // The AI tagging toggle stays hidden until indexing resolves, so it cannot
+    // be switched on before any images exist.
+    expect(within(row).queryByRole('switch')).not.toBeInTheDocument();
+    expect(within(row).queryByText('Enabled')).not.toBeInTheDocument();
   });
 
   it('disables the row switch while AI tagging is running', () => {

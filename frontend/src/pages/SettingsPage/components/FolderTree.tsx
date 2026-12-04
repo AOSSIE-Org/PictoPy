@@ -5,7 +5,7 @@ import { ConfirmDialog } from '@/components/Dialog/ConfirmDialog';
 import { ProcessingLoader } from '@/components/Loader/ProcessingLoader';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
-import { FolderDetails } from '@/types/Folder';
+import { FolderDetails, isIndexingPending } from '@/types/Folder';
 import {
   buildFolderTree,
   flattenFolderTree,
@@ -197,6 +197,7 @@ const FolderTree: React.FC<FolderTreeProps> = ({
       const isCollapsed = collapsed.has(folder.folder_id);
       const hasChildren = node.children.length > 0;
       const isTagging = folder.AI_Tagging && folder.taggingCompleted === false;
+      const isIndexing = isIndexingPending(folder.indexing_status);
       const folderIcon =
         isCollapsed || !hasChildren ? '/folder.svg' : '/folder-open.svg';
       const folderIconClass = cn('shrink-0', isRoot ? 'h-6 w-6' : 'h-5 w-5');
@@ -305,11 +306,17 @@ const FolderTree: React.FC<FolderTreeProps> = ({
             >
               <span
                 className={cn(
-                  'text-muted-foreground w-28 shrink-0 text-left text-base',
+                  'text-muted-foreground flex w-28 shrink-0 items-center text-left text-base',
                 )}
               >
-                {node.totalFiles.toLocaleString()}{' '}
-                {node.totalFiles === 1 ? 'file' : 'files'}
+                {isIndexing ? (
+                  <ProcessingLoader showDetails={false} />
+                ) : (
+                  <>
+                    {node.totalFiles.toLocaleString()}{' '}
+                    {node.totalFiles === 1 ? 'file' : 'files'}
+                  </>
+                )}
               </span>
               <span className="flex w-40 shrink-0 justify-start">
                 <span className="relative flex h-7 w-40 items-center justify-start">
@@ -323,6 +330,7 @@ const FolderTree: React.FC<FolderTreeProps> = ({
                     {isTagging ? (
                       <ProcessingLoader />
                     ) : (
+                      !isIndexing &&
                       folder.AI_Tagging && (
                         <span className="flex h-6 items-center justify-center rounded-md bg-emerald-500/15 px-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
                           Enabled
@@ -330,19 +338,21 @@ const FolderTree: React.FC<FolderTreeProps> = ({
                       )
                     )}
                   </span>
-                  <Switch
-                    aria-label={`AI tagging for ${folderName(folder.folder_path)}`}
-                    className={cn(
-                      'pointer-events-none absolute top-1/2 left-0 h-4 w-7 -translate-y-1/2 opacity-0 transition-opacity disabled:opacity-0 data-[state=unchecked]:bg-gray-400 dark:data-[state=unchecked]:bg-gray-600 [&>span]:size-3 [&>span]:!bg-gray-700 [&>span]:data-[state=checked]:translate-x-3 dark:[&>span]:!bg-gray-700',
-                      !isTagging &&
-                        'group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-hover/row:disabled:opacity-50 focus-visible:pointer-events-auto focus-visible:opacity-100',
-                    )}
-                    checked={folder.AI_Tagging}
-                    onCheckedChange={(enabled) =>
-                      onSetAITagging([folder.folder_id], enabled)
-                    }
-                    disabled={actionsPending || isTagging}
-                  />
+                  {!isIndexing && (
+                    <Switch
+                      aria-label={`AI tagging for ${folderName(folder.folder_path)}`}
+                      className={cn(
+                        'pointer-events-none absolute top-1/2 left-0 h-4 w-7 -translate-y-1/2 opacity-0 transition-opacity disabled:opacity-0 data-[state=unchecked]:bg-gray-400 dark:data-[state=unchecked]:bg-gray-600 [&>span]:size-3 [&>span]:!bg-gray-700 [&>span]:data-[state=checked]:translate-x-3 dark:[&>span]:!bg-gray-700',
+                        !isTagging &&
+                          'group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/row:disabled:opacity-50',
+                      )}
+                      checked={folder.AI_Tagging}
+                      onCheckedChange={(enabled) =>
+                        onSetAITagging([folder.folder_id], enabled)
+                      }
+                      disabled={actionsPending || isTagging}
+                    />
+                  )}
                 </span>
               </span>
             </div>

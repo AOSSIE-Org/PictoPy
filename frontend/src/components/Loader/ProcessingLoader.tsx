@@ -7,25 +7,31 @@ const DELAYS = Array.from({ length: 9 }, (_, i) => {
   return (col + Math.abs(row - 1)) * 90;
 });
 
-const useElapsed = (): string => {
+const useElapsed = (enabled: boolean): string => {
   const [tenths, setTenths] = useState(0);
   useEffect(() => {
+    if (!enabled) return;
     const timer = setInterval(() => setTenths((t) => t + 1), 100);
     return () => clearInterval(timer);
-  }, []);
+  }, [enabled]);
   const seconds = tenths / 10;
   return seconds < 60
     ? `${seconds.toFixed(1)}s`
     : `${Math.floor(seconds / 60)}m ${(seconds % 60).toFixed(1)}s`;
 };
 
-export const ProcessingLoader: React.FC<{ label?: string }> = ({
-  label = 'Processing',
-}) => {
-  const elapsed = useElapsed();
+export const ProcessingLoader: React.FC<{
+  label?: string;
+  showDetails?: boolean;
+}> = ({ label = 'Processing', showDetails = true }) => {
+  const elapsed = useElapsed(showDetails);
 
   return (
-    <span className="flex items-center gap-2.5">
+    <span
+      className="flex items-center gap-2.5"
+      role={showDetails ? undefined : 'status'}
+      aria-label={showDetails ? undefined : label}
+    >
       <span
         aria-hidden="true"
         className="grid grid-cols-[repeat(3,4px)] gap-[1.5px]"
@@ -41,20 +47,24 @@ export const ProcessingLoader: React.FC<{ label?: string }> = ({
           />
         ))}
       </span>
-      <span
-        className="bg-clip-text text-[13px] font-medium text-transparent"
-        style={{
-          backgroundImage:
-            'linear-gradient(90deg, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%)',
-          backgroundSize: '200% 100%',
-          animation: 'shimmer-text 1.4s linear infinite',
-        }}
-      >
-        {label}
-      </span>
-      <span className="text-muted-foreground font-mono text-[12px] tabular-nums">
-        {elapsed}
-      </span>
+      {showDetails && (
+        <>
+          <span
+            className="bg-clip-text text-[13px] font-medium text-transparent"
+            style={{
+              backgroundImage:
+                'linear-gradient(90deg, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%)',
+              backgroundSize: '200% 100%',
+              animation: 'shimmer-text 1.4s linear infinite',
+            }}
+          >
+            {label}
+          </span>
+          <span className="text-muted-foreground font-mono text-[12px] tabular-nums">
+            {elapsed}
+          </span>
+        </>
+      )}
     </span>
   );
 };
