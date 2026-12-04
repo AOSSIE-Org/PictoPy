@@ -261,12 +261,6 @@ const FolderManagementCard: React.FC = () => {
     if (!isConfirmDialogOpen) return;
     if (singleFolderToDelete) {
       deleteMultipleFolders([singleFolderToDelete.folder_id]);
-      setSelectedFolderIds((prev) => {
-        if (!prev.has(singleFolderToDelete.folder_id)) return prev;
-        const next = new Set(prev);
-        next.delete(singleFolderToDelete.folder_id);
-        return next;
-      });
       setSingleFolderToDelete(null);
       return;
     }
