@@ -126,6 +126,9 @@ def db_create_images_table() -> None:
     cursor.execute(
         "CREATE INDEX IF NOT EXISTS ix_images_favourite_captured_at ON images(isFavourite, captured_at)"
     )
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS ix_images_folder_id ON images(folder_id)"
+    )
 
     # favouritedAt: when the image was last favourited (NULL if never, or
     # pre-dates this column). Guarded ALTER because shipped databases predate

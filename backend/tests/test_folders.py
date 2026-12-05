@@ -13,7 +13,7 @@ from concurrent.futures import Future, ProcessPoolExecutor
 
 
 from app.routes.folders import router as folders_router
-from app.routes.folders import _curate_memories
+from app.routes.folders import _curate_memories, post_AI_tagging_enabled_sequence
 
 from app.database.folders import (
     db_create_folders_table,
@@ -35,6 +35,7 @@ from app.database.folders import (
     db_get_all_folder_ids,
     db_get_all_folders,
     db_find_parent_folder_id,
+    db_set_tagging_completed,
 )
 from app.database.images import db_create_images_table
 from app.database.videos import db_create_videos_table
@@ -410,16 +411,21 @@ class TestFoldersAPI:
         # Indexing hasn't finished yet - no sweep queued yet
         app_state.executor.submit.assert_not_called()
 
-        # Indexing finishes -> catch-up sweep must be queued now
+        # Indexing finishes -> catch-up sweep must be queued now, scoped to the added tree
         index_future.set_result(True)
-        app_state.executor.submit.assert_called_once()
+        app_state.executor.submit.assert_called_once_with(
+            post_AI_tagging_enabled_sequence, []
+        )
 
     # ============================================================================
     # POST /folders/enable-ai-tagging - Enable AI Tagging Tests
     # ============================================================================
 
+    @patch("app.routes.folders.db_set_tagging_completed")
     @patch("app.routes.folders.db_enable_ai_tagging_batch")
-    def test_enable_ai_tagging_success(self, mock_enable_batch, client):
+    def test_enable_ai_tagging_success(
+        self, mock_enable_batch, mock_set_tagging, client
+    ):
         """Test successfully enabling AI tagging for folders."""
         mock_enable_batch.return_value = 3  # 3 folders updated
 
@@ -436,8 +442,11 @@ class TestFoldersAPI:
 
         mock_enable_batch.assert_called_once_with(["folder-1", "folder-2", "folder-3"])
 
+    @patch("app.routes.folders.db_set_tagging_completed")
     @patch("app.routes.folders.db_enable_ai_tagging_batch")
-    def test_enable_ai_tagging_single_folder(self, mock_enable_batch, client):
+    def test_enable_ai_tagging_single_folder(
+        self, mock_enable_batch, mock_set_tagging, client
+    ):
         """Test enabling AI tagging for single folder."""
         mock_enable_batch.return_value = 1
 
@@ -484,9 +493,10 @@ class TestFoldersAPI:
         assert data["detail"]["success"] is False
         assert data["detail"]["error"] == "Internal server error"
 
+    @patch("app.routes.folders.db_set_tagging_completed")
     @patch("app.routes.folders.db_enable_ai_tagging_batch")
     def test_enable_ai_tagging_background_processing_called(
-        self, mock_enable_batch, client
+        self, mock_enable_batch, mock_set_tagging, client
     ):
         """Test that background processing is triggered after enabling AI tagging."""
         mock_enable_batch.return_value = 2
@@ -497,9 +507,100 @@ class TestFoldersAPI:
 
         assert response.status_code == 200
 
-        # Verify background processing was triggered
+        # The flag is cleared before the task is submitted, so the refetch that
+        # follows this response already shows tagging as running, and scoped to
+        # the requested folders so other folders do not show a loader.
+        mock_set_tagging.assert_called_once_with(False, ["folder-1", "folder-2"])
+
+        # Verify background processing was triggered with the same folder IDs
         app_state = client.app.state
-        app_state.executor.submit.assert_called_once()
+        app_state.executor.submit.assert_called_once_with(
+            post_AI_tagging_enabled_sequence, ["folder-1", "folder-2"]
+        )
+
+    def test_enable_ai_tagging_scopes_pending_flag_to_requested_folders(
+        self, client, test_db
+    ):
+        """Enabling AI tagging on one folder must not reset taggingCompleted on others."""
+        db_insert_folders_batch(
+            [
+                ("folder-a", "/tmp/photos-a", None, 1693526400, True, True),
+                ("folder-b", "/tmp/photos-b", None, 1693526500, False, False),
+            ]
+        )
+
+        response = client.post(
+            "/folders/enable-ai-tagging", json={"folder_ids": ["folder-b"]}
+        )
+
+        assert response.status_code == 200
+        conn = sqlite3.connect(test_db)
+        try:
+            states = {
+                row[0]: (bool(row[1]), bool(row[2]))
+                for row in conn.execute(
+                    "SELECT folder_id, AI_Tagging, taggingCompleted FROM folders"
+                )
+            }
+        finally:
+            conn.close()
+
+        assert states["folder-a"] == (True, True)
+        assert states["folder-b"] == (True, False)
+
+    @patch("app.routes.folders.db_set_tagging_completed")
+    @patch("app.routes.folders.db_enable_ai_tagging_batch")
+    def test_enable_ai_tagging_clears_pending_flag_when_worker_future_fails(
+        self, mock_enable_batch, mock_set_tagging, client
+    ):
+        """Worker crashes must still clear taggingCompleted via the done callback."""
+        mock_enable_batch.return_value = 1
+        tagging_future: Future = Future()
+        client.app.state.executor.submit.return_value = tagging_future
+
+        response = client.post(
+            "/folders/enable-ai-tagging", json={"folder_ids": ["folder-1"]}
+        )
+
+        assert response.status_code == 200
+        mock_set_tagging.assert_called_once_with(False, ["folder-1"])
+
+        tagging_future.set_exception(RuntimeError("worker crashed"))
+        mock_set_tagging.assert_any_call(True, ["folder-1"])
+        assert mock_set_tagging.call_count == 2
+
+    @patch("app.routes.folders.db_set_tagging_completed")
+    @patch("app.routes.folders.folder_util_add_multiple_folder_trees")
+    @patch("app.routes.folders.folder_util_delete_obsolete_folders")
+    @patch("app.routes.folders.folder_util_get_filesystem_direct_child_folders")
+    @patch("app.routes.folders.db_get_direct_child_folders")
+    def test_sync_folder_clears_pending_flag_when_worker_future_fails(
+        self,
+        mock_db_children,
+        mock_fs_children,
+        mock_delete_obsolete,
+        mock_add_trees,
+        mock_set_tagging,
+        client,
+        tmp_path,
+    ):
+        """Sync worker crashes must clear taggingCompleted for synced folders."""
+        mock_db_children.return_value = []
+        mock_fs_children.return_value = []
+        mock_delete_obsolete.return_value = (0, [])
+        mock_add_trees.return_value = (1, [("child-1", str(tmp_path / "child"))])
+
+        sync_future: Future = Future()
+        client.app.state.executor.submit.return_value = sync_future
+
+        response = client.post(
+            "/folders/sync-folder",
+            json={"folder_id": "root-1", "folder_path": str(tmp_path)},
+        )
+
+        assert response.status_code == 200
+        sync_future.set_exception(RuntimeError("worker crashed"))
+        mock_set_tagging.assert_called_once_with(True, ["root-1", "child-1"])
 
     # ============================================================================
     # POST /folders/disable-ai-tagging - Disable AI Tagging Tests
@@ -841,8 +942,11 @@ class TestFoldersAPI:
 
         assert response.status_code == 422
 
+    @patch("app.routes.folders.db_set_tagging_completed")
     @patch("app.routes.folders.db_enable_ai_tagging_batch")
-    def test_enable_ai_tagging_partial_update(self, mock_enable_batch, client):
+    def test_enable_ai_tagging_partial_update(
+        self, mock_enable_batch, mock_set_tagging, client
+    ):
         """Test enabling AI tagging when only some folders are updated."""
         mock_enable_batch.return_value = 2
 
@@ -1341,6 +1445,45 @@ class TestFoldersUnit:
         result = db_disable_ai_tagging_batch(["tmp"])
         assert result == 1
         mock_update_batch.assert_called_once_with(["tmp"], False)
+
+    def test_db_set_tagging_completed_scoped_only_updates_ai_tagged_folders(
+        self, test_db
+    ):
+        db_insert_folders_batch(
+            [
+                ("ai-on-target", "/tmp/a", None, 1, True, False),
+                ("ai-on-other", "/tmp/b", None, 1, True, False),
+                ("ai-off", "/tmp/c", None, 1, False, False),
+            ]
+        )
+
+        updated = db_set_tagging_completed(True, ["ai-on-target", "ai-off"])
+        assert updated == 1
+
+        conn = sqlite3.connect(test_db)
+        try:
+            flags = {
+                row[0]: bool(row[1])
+                for row in conn.execute(
+                    "SELECT folder_id, taggingCompleted FROM folders"
+                )
+            }
+        finally:
+            conn.close()
+
+        assert flags == {
+            "ai-on-target": True,
+            "ai-on-other": False,
+            "ai-off": False,
+        }
+
+    def test_db_set_tagging_completed_uses_busy_timeout(self, test_db):
+        with patch(
+            "app.database.folders.sqlite3.connect", wraps=sqlite3.connect
+        ) as mock_connect:
+            db_set_tagging_completed(True, ["folder-1"])
+
+        mock_connect.assert_called_once_with(test_db, timeout=30.0)
 
     def test_db_get_folder_ids_by_path_prefix(self, test_db):
         conn = sqlite3.connect(test_db)

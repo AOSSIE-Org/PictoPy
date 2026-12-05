@@ -139,12 +139,12 @@ def cluster_util_face_clusters_sync(force_full_reclustering: bool = False):
                 db_update_metadata(current_metadata, cursor)
             return 0, total_faces_skipped
 
-        results = [result.to_dict() for result in results]
+        result_dicts = [result.to_dict() for result in results]
 
         # Extract unique clusters with their names (without face images yet)
         unique_clusters = {}
-        for result in results:
-            cluster_id = result["cluster_id"]
+        for result in result_dicts:
+            cluster_id = str(result["cluster_id"])
             cluster_name = result["cluster_name"]
             if cluster_id not in unique_clusters:
                 unique_clusters[cluster_id] = {
@@ -166,7 +166,7 @@ def cluster_util_face_clusters_sync(force_full_reclustering: bool = False):
             db_insert_clusters_batch(cluster_list, cursor)
 
             # Now update face cluster assignments (foreign keys will be valid)
-            db_update_face_cluster_ids_batch(results, cursor)
+            db_update_face_cluster_ids_batch(result_dicts, cursor)
 
             # Finally, generate and update face images for each cluster
             for cluster_id in unique_clusters.keys():
@@ -260,7 +260,7 @@ def cluster_util_cluster_all_face_embeddings(
     eps: float = PICTO_CLUSTERING_EPS,
     min_samples: int = PICTO_CLUSTERING_MIN_SAMPLES,
     similarity_threshold: float = PICTO_CLUSTERING_SIMILARITY_THRESHOLD,
-    merge_threshold: float = None,
+    merge_threshold: Optional[float] = None,
 ) -> Tuple[List[ClusterResult], int]:
     """
     Cluster face embeddings using DBSCAN with similarity validation.
@@ -358,12 +358,14 @@ def cluster_util_cluster_all_face_embeddings(
             f"Too few embeddings for eps estimation, using config default: {eps}"
         )
 
-    # Perform DBSCAN clustering with precomputed distances
+    # Perform DBSCAN clustering with precomputed distances.
+    # Stay single-process here: this already runs inside ProcessPoolExecutor,
+    # where nested joblib worker processes can hang on Windows.
     dbscan = DBSCAN(
         eps=eps,
         min_samples=min_samples,
         metric="precomputed",
-        n_jobs=-1,  # Use all available CPU cores
+        n_jobs=1,
     )
 
     cluster_labels = dbscan.fit_predict(distances)
@@ -709,7 +711,7 @@ def _merge_similar_clusters(
                 cluster_name_votes[result.cluster_uuid].append(result.cluster_name)
 
         # Determine final name for each cluster
-        final_cluster_names = {}
+        final_cluster_names: Dict[str, Optional[str]] = {}
         for cluster_uuid, names in cluster_name_votes.items():
             if names:
                 # Majority vote: most common name wins
@@ -789,6 +791,7 @@ def _update_cluster_face_image(
     if own_connection:
         conn = sqlite3.connect(DATABASE_PATH)
         cursor = conn.cursor()
+    assert cursor is not None
 
     try:
         cursor.execute(

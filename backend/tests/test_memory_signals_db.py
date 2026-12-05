@@ -686,7 +686,7 @@ class TestTaggingCompletedLifecycle:
                 *AI_PIPELINE_STEPS[1:],
             ):
                 stack.enter_context(patch.object(folders, step))
-            assert folders.post_sync_folder_sequence("/ai", 1, []) is True
+            assert folders.post_sync_folder_sequence("/ai", ai_folder, []) is True
 
         assert db_is_indexing_busy() is False
 
@@ -1055,7 +1055,7 @@ class TestCurationHook:
                     side_effect=lambda trigger: order.append(f"curate:{trigger}"),
                 )
             )
-            assert folders.post_folder_add_sequence("/photos", 1) is True
+            assert folders.post_folder_add_sequence("/photos", "1") is True
 
         assert order.index("status:completed") < order.index("curate:folder_add")
 
@@ -1082,7 +1082,7 @@ class TestCurationHook:
                     side_effect=lambda trigger: order.append(f"curate:{trigger}"),
                 )
             )
-            assert folders.post_sync_folder_sequence("/photos", 1, []) is True
+            assert folders.post_sync_folder_sequence("/photos", "1", []) is True
 
         assert order.index("semantic_util_score_images") < order.index(
             "curate:sync_folder"

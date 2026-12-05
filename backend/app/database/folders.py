@@ -474,11 +474,12 @@ def db_get_all_folder_details() -> (
                 COALESCE(v.video_count, 0) as video_count
             FROM folders f
             LEFT JOIN (
-                SELECT folder_id, COUNT(id) as image_count
+                -- COUNT(*) can be served from the folder_id index alone.
+                SELECT folder_id, COUNT(*) as image_count
                 FROM images GROUP BY folder_id
             ) i ON i.folder_id = f.folder_id
             LEFT JOIN (
-                SELECT folder_id, COUNT(id) as video_count
+                SELECT folder_id, COUNT(*) as video_count
                 FROM videos GROUP BY folder_id
             ) v ON v.folder_id = f.folder_id
             ORDER BY f.folder_path
@@ -511,22 +512,36 @@ def db_get_direct_child_folders(parent_folder_id: str) -> List[Tuple[str, str]]:
         conn.close()
 
 
-def db_set_tagging_completed(completed: bool) -> int:
+def db_set_tagging_completed(
+    completed: bool, folder_ids: Optional[List[str]] = None
+) -> int:
     """
-    Mark every AI-tagged folder as finished tagging, or back to pending.
+    Mark AI-tagged folders as finished tagging, or back to pending.
 
-    The column exists on the folders table but nothing used to write it after
-    insert, so anything reading it saw every AI-tagged folder as permanently
-    mid-tagging. The tagging sequences now clear it on entry and set it on
-    exit. Returns the number of folders updated.
+    Pass folder_ids to flag only the folders a run actually covers; omitting it
+    touches every AI-tagged folder. Scoping matters: the UI shows a loader for
+    each pending folder, so a global pending flag makes unrelated folders spin.
+    Returns the number of folders updated.
     """
-    conn = sqlite3.connect(DATABASE_PATH)
+    if folder_ids is not None and not folder_ids:
+        return 0
+
+    # Higher timeout avoids dropping the completion update on transient write
+    # locks from concurrent indexing or API requests.
+    conn = sqlite3.connect(DATABASE_PATH, timeout=30.0)
     cursor = conn.cursor()
     try:
-        cursor.execute(
-            "UPDATE folders SET taggingCompleted = ? WHERE AI_Tagging = 1",
-            (1 if completed else 0,),
-        )
+        if folder_ids is None:
+            cursor.execute(
+                "UPDATE folders SET taggingCompleted = ? WHERE AI_Tagging = 1",
+                (1 if completed else 0,),
+            )
+        else:
+            placeholders = ",".join("?" for _ in folder_ids)
+            cursor.execute(
+                f"UPDATE folders SET taggingCompleted = ? WHERE AI_Tagging = 1 AND folder_id IN ({placeholders})",
+                (1 if completed else 0, *folder_ids),
+            )
         conn.commit()
         return cursor.rowcount
     except sqlite3.Error as e:

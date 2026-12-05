@@ -37,6 +37,7 @@ import { useUserPreferences } from '@/hooks/useUserPreferences';
 import { usePictoQuery } from '@/hooks/useQueryExtension';
 import { useDeleteFromComputerPreference } from '@/hooks/useDeleteUserPreference';
 import { useDeleteSubfoldersPreference } from '@/hooks/useDeleteSubfoldersPreference';
+import { useAITagSubfoldersPreference } from '@/hooks/useAITagSubfoldersPreference';
 import type { UpdateUserPreferencesRequest } from '@/api/api-functions/user_preferences';
 
 import {
@@ -80,6 +81,8 @@ const UserPreferencesCard: React.FC = () => {
     useDeleteFromComputerPreference();
   const { deleteSubfolders, setDeleteSubfolders } =
     useDeleteSubfoldersPreference();
+  const { aiTagSubfolders, setAITagSubfolders } =
+    useAITagSubfoldersPreference();
   const [installedTiers, setInstalledTiers] = useState<ModelTier[]>([]);
   const [loadingTiers, setLoadingTiers] = useState(true);
   const [tierFetchError, setTierFetchError] = useState<string | null>(null);
@@ -388,6 +391,32 @@ const UserPreferencesCard: React.FC = () => {
               id="delete-subfolders"
               checked={deleteSubfolders}
               onCheckedChange={setDeleteSubfolders}
+            />
+          </div>
+        </div>
+
+        {/* AI Tag Subfolders Setting */}
+        <div className="flex items-center justify-between">
+          <div className="space-y-1">
+            <Label
+              htmlFor="ai-tag-subfolders"
+              className="text-foreground text-sm font-medium"
+            >
+              AI Tag Subfolders
+            </Label>
+            <p className="text-muted-foreground text-xs">
+              When on, changing AI tagging for a folder also changes its
+              subfolders by default. When off, only the selected folder changes.
+              You can still choose each time.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <FolderTree className="h-4 w-4 text-gray-500" />
+            <Switch
+              className="cursor-pointer"
+              id="ai-tag-subfolders"
+              checked={aiTagSubfolders}
+              onCheckedChange={setAITagSubfolders}
             />
           </div>
         </div>
