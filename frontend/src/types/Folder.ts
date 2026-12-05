@@ -29,11 +29,11 @@ export const hasPendingFolderWork = (folders: FolderDetails[]): boolean =>
       (folder.AI_Tagging && folder.taggingCompleted === false),
   );
 
-/** Number of folders nested anywhere below `folderId`. */
-export const countSubfolders = (
+/** IDs of every folder nested anywhere below `folderId`. */
+export const collectSubfolderIds = (
   folders: FolderDetails[],
   folderId: string,
-): number => {
+): string[] => {
   const children = new Map<string, string[]>();
   for (const f of folders) {
     if (!f.parent_folder_id) continue;
@@ -46,16 +46,22 @@ export const countSubfolders = (
   // instead of looping, and the folder never counts as its own subfolder.
   const visited = new Set<string>([folderId]);
   const stack = [...(children.get(folderId) ?? [])];
-  let count = 0;
+  const ids: string[] = [];
   while (stack.length) {
     const id = stack.pop() as string;
     if (visited.has(id)) continue;
     visited.add(id);
-    count++;
+    ids.push(id);
     stack.push(...(children.get(id) ?? []));
   }
-  return count;
+  return ids;
 };
+
+/** Number of folders nested anywhere below `folderId`. */
+export const countSubfolders = (
+  folders: FolderDetails[],
+  folderId: string,
+): number => collectSubfolderIds(folders, folderId).length;
 
 export interface GetAllFoldersData {
   folders: FolderDetails[];

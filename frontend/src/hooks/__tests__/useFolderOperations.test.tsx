@@ -117,6 +117,7 @@ describe('useFolderOperations - delete folder cache invalidation', () => {
     await waitFor(() =>
       expect(deleteFolders).toHaveBeenCalledWith({
         folder_ids: ['folder-1', 'folder-2'],
+        keep_subfolders: true,
       }),
     );
   });

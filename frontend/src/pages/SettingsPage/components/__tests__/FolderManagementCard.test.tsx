@@ -1,4 +1,4 @@
-import { render, screen } from '@/test-utils';
+import { fireEvent, render, screen } from '@/test-utils';
 import userEvent from '@testing-library/user-event';
 
 import FolderManagementCard from '../FolderManagementCard';
@@ -7,6 +7,7 @@ import { useDeleteSubfoldersPreference } from '@/hooks/useDeleteSubfoldersPrefer
 import type { FolderDetails } from '@/types/Folder';
 
 const mockDeleteFolder = jest.fn();
+const mockSetAITagging = jest.fn();
 
 const folder = (id: string, parent?: string): FolderDetails => ({
   folder_id: id,
@@ -14,24 +15,25 @@ const folder = (id: string, parent?: string): FolderDetails => ({
   parent_folder_id: parent,
   last_modified_time: 0,
   AI_Tagging: false,
+  indexing_status: 'completed',
 });
 
 // /parent has two subfolders (a child and a grandchild), /solo has none.
-const mockFolders = [
+const defaultFolders = (): FolderDetails[] => [
   folder('parent'),
   folder('child', 'parent'),
   folder('grandchild', 'child'),
   folder('solo'),
 ];
 
+let mockFolders = defaultFolders();
+
 jest.mock('@/hooks/useFolderOperations', () => ({
   useFolderOperations: () => ({
     folders: mockFolders,
-    toggleAITagging: jest.fn(),
+    setAITagging: mockSetAITagging,
     deleteFolder: mockDeleteFolder,
-    enableAITaggingPending: false,
-    disableAITaggingPending: false,
-    deleteFolderPending: false,
+    actionsPending: false,
   }),
 }));
 jest.mock('@/hooks/useLibraryProcessingStatus', () => ({
@@ -61,15 +63,25 @@ const renderWithSettings = () =>
     </>,
   );
 
-const clickDelete = (user: ReturnType<typeof userEvent.setup>, path: string) =>
-  user.click(screen.getByRole('button', { name: `Delete folder ${path}` }));
+const clickDelete = (
+  user: ReturnType<typeof userEvent.setup>,
+  path: string,
+) => {
+  fireEvent.contextMenu(screen.getByTitle(path), {
+    clientX: 10,
+    clientY: 10,
+  });
+  return user.click(screen.getByRole('menuitem', { name: 'Delete' }));
+};
 
 const confirmDelete = (user: ReturnType<typeof userEvent.setup>) =>
   user.click(screen.getByRole('button', { name: 'Delete' }));
 
 beforeEach(() => {
   localStorage.clear();
+  mockFolders = defaultFolders();
   mockDeleteFolder.mockClear();
+  mockSetAITagging.mockClear();
 });
 
 describe('FolderManagementCard folder deletion', () => {
@@ -239,5 +251,91 @@ describe('FolderManagementCard folder deletion', () => {
 
     setItemSpy.mockRestore();
     errorSpy.mockRestore();
+  });
+});
+
+describe('FolderManagementCard AI tagging', () => {
+  const clickAITagging = (
+    user: ReturnType<typeof userEvent.setup>,
+    name: string,
+  ) =>
+    user.click(screen.getByRole('switch', { name: `AI tagging for ${name}` }));
+
+  it('enables AI tagging for a leaf folder without a dialog', async () => {
+    const user = userEvent.setup();
+    render(<FolderManagementCard />);
+
+    await clickAITagging(user, 'solo');
+
+    expect(mockSetAITagging).toHaveBeenCalledWith(['solo'], true);
+    expect(screen.queryByText('Enable AI tagging')).not.toBeInTheDocument();
+  });
+
+  it('asks before enabling a folder that has subfolders', async () => {
+    const user = userEvent.setup();
+    render(<FolderManagementCard />);
+
+    await clickAITagging(user, 'parent');
+
+    expect(screen.getByText('Enable AI tagging')).toBeInTheDocument();
+    expect(screen.getByLabelText('Also enable 2 subfolders')).toBeChecked();
+    expect(mockSetAITagging).not.toHaveBeenCalled();
+  });
+
+  it('enables the folder and its subfolders by default', async () => {
+    const user = userEvent.setup();
+    render(<FolderManagementCard />);
+
+    await clickAITagging(user, 'parent');
+    await user.click(screen.getByRole('button', { name: 'Enable' }));
+
+    const folderIds = mockSetAITagging.mock.calls[0][0];
+    expect(folderIds).toEqual(
+      expect.arrayContaining(['parent', 'child', 'grandchild']),
+    );
+    expect(folderIds).toHaveLength(3);
+    expect(mockSetAITagging).toHaveBeenCalledWith(expect.any(Array), true);
+  });
+
+  it('can enable only the selected folder', async () => {
+    const user = userEvent.setup();
+    render(<FolderManagementCard />);
+
+    await clickAITagging(user, 'parent');
+    await user.click(screen.getByLabelText('Also enable 2 subfolders'));
+    await user.click(screen.getByRole('button', { name: 'Enable' }));
+
+    expect(mockSetAITagging).toHaveBeenCalledWith(['parent'], true);
+  });
+
+  it('cancelling changes nothing', async () => {
+    const user = userEvent.setup();
+    render(<FolderManagementCard />);
+
+    await clickAITagging(user, 'parent');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    expect(mockSetAITagging).not.toHaveBeenCalled();
+  });
+
+  it('asks before disabling a folder that has subfolders', async () => {
+    mockFolders = mockFolders.map((f) =>
+      f.folder_id === 'parent' ? { ...f, AI_Tagging: true } : f,
+    );
+    const user = userEvent.setup();
+    render(<FolderManagementCard />);
+
+    await clickAITagging(user, 'parent');
+
+    expect(screen.getByText('Disable AI tagging')).toBeInTheDocument();
+    expect(screen.getByLabelText('Also disable 2 subfolders')).toBeChecked();
+
+    await user.click(screen.getByRole('button', { name: 'Disable' }));
+
+    const folderIds = mockSetAITagging.mock.calls[0][0];
+    expect(folderIds).toEqual(
+      expect.arrayContaining(['parent', 'child', 'grandchild']),
+    );
+    expect(mockSetAITagging).toHaveBeenCalledWith(expect.any(Array), false);
   });
 });

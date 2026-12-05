@@ -3,6 +3,7 @@ import { Folder } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 
 import FolderPicker from '@/components/FolderPicker/FolderPicker';
+import { AITaggingFolderDialog } from '@/components/Dialog/AITaggingFolderDialog';
 import { DeleteFolderDialog } from '@/components/Dialog/DeleteFolderDialog';
 import {
   getDeleteSubfoldersPreference,
@@ -12,7 +13,11 @@ import {
 } from '@/hooks/useDeleteSubfoldersPreference';
 
 import { useFolderOperations } from '@/hooks/useFolderOperations';
-import { FolderDetails, countSubfolders } from '@/types/Folder';
+import {
+  FolderDetails,
+  collectSubfolderIds,
+  countSubfolders,
+} from '@/types/Folder';
 
 import FolderTree from './FolderTree';
 import SettingsCard from './SettingsCard';
@@ -21,10 +26,14 @@ import SettingsCard from './SettingsCard';
 const FolderManagementCard: React.FC = () => {
   const queryClient = useQueryClient();
   const { folders, setAITagging, deleteFolder, deleteFolders, actionsPending } =
-  useFolderOperations();
+    useFolderOperations();
   const [folderToDelete, setFolderToDelete] = useState<FolderDetails | null>(
     null,
   );
+  const [folderAITagging, setFolderAITagging] = useState<{
+    folder: FolderDetails;
+    enabled: boolean;
+  } | null>(null);
 
   // Force data refresh when window regains focus or visibility
   useEffect(() => {
@@ -67,11 +76,42 @@ const FolderManagementCard: React.FC = () => {
       ? countSubfolders(folders, folder.folder_id) > 0
       : false;
 
-    if (folder && hasSubfolders && !getSkipFolderDeleteConfirmationPreference()) {
+    if (
+      folder &&
+      hasSubfolders &&
+      !getSkipFolderDeleteConfirmationPreference()
+    ) {
       setFolderToDelete(folder);
     } else {
       deleteFolder(folderIds[0], !getDeleteSubfoldersPreference());
     }
+  };
+
+  const handleSetAITagging = (folderIds: string[], enabled: boolean) => {
+    // Several folders: no per-folder subfolder context, so change just those.
+    if (folderIds.length !== 1) {
+      setAITagging(folderIds, enabled);
+      return;
+    }
+
+    const folder = folders.find((f) => f.folder_id === folderIds[0]);
+    if (!folder || countSubfolders(folders, folder.folder_id) === 0) {
+      setAITagging(folderIds, enabled);
+      return;
+    }
+
+    setFolderAITagging({ folder, enabled });
+  };
+
+  const handleConfirmAITagging = (includeSubfolders: boolean) => {
+    if (!folderAITagging) {
+      return;
+    }
+    const { folder, enabled } = folderAITagging;
+    const folderIds = includeSubfolders
+      ? [folder.folder_id, ...collectSubfolderIds(folders, folder.folder_id)]
+      : [folder.folder_id];
+    setAITagging(folderIds, enabled);
   };
 
   const handleConfirmDelete = (
@@ -106,7 +146,7 @@ const FolderManagementCard: React.FC = () => {
         <FolderTree
           folders={folders}
           onDelete={handleDeleteClick}
-          onSetAITagging={setAITagging}
+          onSetAITagging={handleSetAITagging}
           actionsPending={actionsPending}
         />
       ) : (
@@ -119,6 +159,20 @@ const FolderManagementCard: React.FC = () => {
             Add your first photo library folder to get started
           </p>
         </div>
+      )}
+
+      {folderAITagging && (
+        <AITaggingFolderDialog
+          open
+          onOpenChange={(open) => !open && setFolderAITagging(null)}
+          folderPath={folderAITagging.folder.folder_path}
+          subfolderCount={countSubfolders(
+            folders,
+            folderAITagging.folder.folder_id,
+          )}
+          enabled={folderAITagging.enabled}
+          onConfirm={handleConfirmAITagging}
+        />
       )}
 
       {folderToDelete && (
