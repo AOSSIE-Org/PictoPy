@@ -11,21 +11,18 @@ const DELAYS = Array.from({ length: 9 }, (_, i) => {
 
 export const ProcessingLoader: React.FC<{
   label?: string;
+  percentage?: number;
   showDetails?: boolean;
   children?: React.ReactNode;
-}> = ({ label = 'Processing', showDetails = true, children }) => (
+}> = ({ label = 'Processing', percentage, showDetails = true, children }) => (
   <span
-    className={cn(
-      children
-        ? 'grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5 gap-y-1'
-        : 'flex items-center gap-2.5',
-    )}
+    className="flex min-w-0 items-center gap-3"
     role={showDetails ? undefined : 'status'}
     aria-label={showDetails ? undefined : label}
   >
     <span
       aria-hidden="true"
-      className="grid grid-cols-[repeat(3,4px)] gap-[1.5px]"
+      className="grid shrink-0 grid-cols-[repeat(3,4px)] gap-[1.5px]"
     >
       {DELAYS.map((delay, index) => (
         <span
@@ -39,20 +36,27 @@ export const ProcessingLoader: React.FC<{
       ))}
     </span>
     {showDetails && (
-      <span
-        className="w-fit justify-self-start bg-clip-text text-[13px] font-medium text-transparent"
-        style={{
-          backgroundImage:
-            'linear-gradient(90deg, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%)',
-          backgroundSize: '200% 100%',
-          animation: 'shimmer-text 1.4s linear infinite',
-        }}
-      >
-        {label}
+      <span className={cn('flex min-w-0 flex-col gap-1', children && 'w-36')}>
+        <span className="flex items-baseline justify-between gap-2">
+          <span
+            className="w-fit bg-clip-text text-[13px] font-medium text-transparent"
+            style={{
+              backgroundImage:
+                'linear-gradient(90deg, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%)',
+              backgroundSize: '200% 100%',
+              animation: 'shimmer-text 1.4s linear infinite',
+            }}
+          >
+            {label}
+          </span>
+          {percentage !== undefined && (
+            <span className="text-muted-foreground text-[13px] font-medium tabular-nums">
+              {percentage}%
+            </span>
+          )}
+        </span>
+        {children}
       </span>
-    )}
-    {showDetails && children && (
-      <span className="col-start-2 block">{children}</span>
     )}
   </span>
 );

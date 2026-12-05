@@ -342,7 +342,7 @@ const FolderTree: React.FC<FolderTreeProps> = ({
                   <>{node.totalFiles.toLocaleString()} </>
                 )}
               </span>
-              <div className="flex w-72 shrink-0 items-center gap-2">
+              <div className="flex w-72 shrink-0 items-center gap-4">
                 <Switch
                   aria-label={`AI tagging for ${folderName(folder.folder_path)}`}
                   className="data-[state=checked]:bg-primary/80 dark:data-[state=checked]:bg-primary h-[18px] w-[34px] shrink-0 data-[state=unchecked]:bg-gray-400 dark:data-[state=unchecked]:bg-gray-600 [&>span]:size-[15px] [&>span]:!bg-gray-700 [&>span]:data-[state=checked]:translate-x-[16px] dark:[&>span]:!bg-gray-700"
@@ -354,10 +354,10 @@ const FolderTree: React.FC<FolderTreeProps> = ({
                 />
                 {isIndexing && <ProcessingLoader label="Indexing" />}
                 {isProcessing && (
-                  <ProcessingLoader label={`Processing ${taggingPercentage}%`}>
+                  <ProcessingLoader percentage={taggingPercentage}>
                     <Progress
                       value={taggingPercentage}
-                      className="bg-muted h-1.5"
+                      className="bg-secondary dark:bg-background/60 h-1.5"
                       indicatorClassName="bg-blue-500"
                     />
                   </ProcessingLoader>

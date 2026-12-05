@@ -431,8 +431,13 @@ describe('FolderTree', () => {
     ).not.toBeInTheDocument();
 
     expect(
-      within(rowFor('2024')).getByText('Processing 40%'),
+      within(rowFor('2024')).getByText('Processing'),
     ).toBeInTheDocument();
+
+    expect(
+      within(rowFor('2024')).getByText('40%'),
+    ).toBeInTheDocument();
+    
     expect(
       within(rowFor('2024')).queryByText('Enabled'),
     ).not.toBeInTheDocument();
