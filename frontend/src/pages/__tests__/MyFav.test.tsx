@@ -1,8 +1,10 @@
 import { render, screen } from '@/test-utils';
+import { waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MyFav } from '../Home/MyFav';
 import { fetchAllImages, fetchAllVideos } from '@/api/api-functions';
 import { Image, Video } from '@/types/Media';
+import { apiClient } from '@/api/axiosConfig';
 
 jest.mock('@/api/api-functions', () => ({
   fetchAllImages: jest.fn(),
@@ -11,6 +13,11 @@ jest.mock('@/api/api-functions', () => ({
 
 jest.mock('@tauri-apps/api/core', () => ({
   convertFileSrc: (path: string) => path,
+}));
+
+jest.mock('@/components/VideoPlayer/NetflixStylePlayer', () => ({
+  __esModule: true,
+  default: ({ title }: { title: string }) => <h2>{title}</h2>,
 }));
 
 jest.mock('@/hooks/useToggleFav', () => ({
@@ -86,6 +93,53 @@ describe('MyFav (Favorites) page', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     localStorage.clear();
+  });
+
+  test('continues to the next favourite after deleting the middle video', async () => {
+    const videos = ['a', 'b', 'c'].map((id, index) =>
+      makeVideo({
+        id,
+        path: `/videos/${id}.mp4`,
+        metadata: {
+          ...videoMetadata,
+          name: `${id}.mp4`,
+          date_created: `2024-01-0${3 - index}T00:00:00`,
+        },
+      }),
+    );
+    let listed = videos;
+    jest.mocked(fetchAllImages).mockResolvedValue({ success: true, data: [] });
+    jest.mocked(fetchAllVideos).mockImplementation(async () => ({
+      success: true,
+      data: listed,
+    }));
+    jest.mocked(apiClient.delete).mockImplementationOnce(async () => {
+      listed = videos.filter((video) => video.id !== 'b');
+      return {
+        data: {
+          success: true,
+          data: { deleted_ids: ['b'], failed_paths: [] },
+        },
+      };
+    });
+
+    const user = userEvent.setup();
+    render(<MyFav />);
+    await user.click(await screen.findByRole('button', { name: 'Play b.mp4' }));
+    expect(screen.getByRole('heading', { name: 'b.mp4' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Delete video' }));
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: 'Delete',
+      }),
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Play b.mp4' })).toBeNull();
+      expect(
+        screen.getByRole('heading', { name: 'c.mp4' }),
+      ).toBeInTheDocument();
+    });
   });
 
   test('renders favourited images and videos mixed together, excluding non-favourites', async () => {

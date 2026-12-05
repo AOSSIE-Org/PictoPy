@@ -16,7 +16,7 @@ const makeVideo = (id: string): Video => ({
 });
 
 describe('videoSlice', () => {
-  const initialState = { videos: [], currentViewIndex: -1 };
+  const initialState = videoReducer(undefined, { type: 'test/init' });
 
   test('setVideos replaces the list', () => {
     const videos = [makeVideo('a'), makeVideo('b')];

@@ -1,11 +1,13 @@
 import React from 'react';
-import { Info, Heart, X, Folder, ListVideo } from 'lucide-react';
+import { Info, Heart, X, Folder, ListVideo, Trash2 } from 'lucide-react';
 
 interface VideoViewerControlsProps {
   showInfo: boolean;
   onToggleInfo: () => void;
   onOpenFolder: () => void | Promise<void>;
   onToggleFavourite: () => void;
+  onDelete: () => void;
+  deleteDisabled: boolean;
   isFavourite: boolean;
   autoPlayNext: boolean;
   onToggleAutoPlayNext: () => void;
@@ -18,6 +20,8 @@ export const VideoViewerControls: React.FC<VideoViewerControlsProps> = ({
   onToggleInfo,
   onOpenFolder,
   onToggleFavourite,
+  onDelete,
+  deleteDisabled,
   isFavourite,
   autoPlayNext,
   onToggleAutoPlayNext,
@@ -37,6 +41,16 @@ export const VideoViewerControls: React.FC<VideoViewerControlsProps> = ({
         title={showInfo ? 'Hide Info' : 'Show Info'}
       >
         <Info className="h-5 w-5" />
+      </button>
+
+      <button
+        onClick={onDelete}
+        disabled={deleteDisabled}
+        className="cursor-pointer rounded-full bg-white/80 p-2.5 text-gray-700 shadow-md transition-all duration-200 hover:bg-rose-500/80 hover:text-white hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-50 dark:bg-black/50 dark:text-white/90 dark:shadow-none dark:hover:bg-rose-500/80 dark:hover:text-white"
+        aria-label="Delete video"
+        title="Delete video"
+      >
+        <Trash2 className="h-5 w-5" />
       </button>
 
       <button
