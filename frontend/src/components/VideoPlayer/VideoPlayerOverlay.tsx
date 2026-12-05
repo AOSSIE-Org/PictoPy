@@ -35,13 +35,19 @@ interface VideoPlayerOverlayProps {
 
 export function VideoPlayerOverlay({ videos }: VideoPlayerOverlayProps) {
   const dispatch = useDispatch();
-  const currentIndex = useSelector(selectCurrentVideoIndex);
+  const requestedIndex = useSelector(selectCurrentVideoIndex);
   const viewRevision = useSelector(selectVideoViewRevision);
   const { toggleFavourite } = useToggleVideoFav();
-  const latestView = useRef({ videos, currentIndex, viewRevision });
+  const latestVideos = useRef(videos);
   const { deleteVideos, deleteVideosPending } = useDeleteVideos(
-    () => latestView.current.videos,
+    () => latestVideos.current,
   );
+  const [selection, setSelection] = useState(() => ({
+    videos,
+    requestedIndex,
+    viewRevision,
+    index: requestedIndex,
+  }));
   const playerRef = useRef<HTMLDivElement>(null);
   const [showInfo, setShowInfo] = useState(false);
   // Off by default every time the viewer opens — never auto-advance unasked.
@@ -52,31 +58,39 @@ export function VideoPlayerOverlay({ videos }: VideoPlayerOverlayProps) {
   const [playbackSuspended, setPlaybackSuspended] = useState(false);
   const deleteInProgress = deleteVideosPending || playbackSuspended;
 
-  const currentVideo =
-    currentIndex >= 0 && currentIndex < videos.length
-      ? videos[currentIndex]
-      : null;
+  if (
+    selection.videos !== videos ||
+    selection.requestedIndex !== requestedIndex ||
+    selection.viewRevision !== viewRevision
+  ) {
+    let index = requestedIndex;
+    // Resolve list changes before committing so a retained video keeps its player.
+    if (
+      requestedIndex >= 0 &&
+      selection.requestedIndex === requestedIndex &&
+      selection.viewRevision === viewRevision
+    ) {
+      const previousId = selection.videos[selection.index]?.id;
+      const retainedIndex = videos.findIndex(
+        (video) => video.id === previousId,
+      );
+      index =
+        retainedIndex >= 0
+          ? retainedIndex
+          : Math.min(requestedIndex, videos.length - 1);
+    }
+    setSelection({ videos, requestedIndex, viewRevision, index });
+  }
+
+  const currentIndex = selection.index;
+  const currentVideo = videos[currentIndex];
 
   useLayoutEffect(() => {
-    const previous = latestView.current;
-    latestView.current = { videos, currentIndex, viewRevision };
-    if (
-      currentIndex < 0 ||
-      previous.videos === videos ||
-      previous.viewRevision !== viewRevision ||
-      previous.currentIndex !== currentIndex
-    ) {
-      return;
+    latestVideos.current = videos;
+    if (currentIndex !== requestedIndex) {
+      dispatch(setCurrentViewIndex(currentIndex));
     }
-
-    // A delete from an older viewer can shift this list while it is open.
-    // Keep the same video selected if it is still present.
-    const previousId = previous.videos[currentIndex]?.id;
-    const index = videos.findIndex((video) => video.id === previousId);
-    const nextIndex =
-      index >= 0 ? index : Math.min(currentIndex, videos.length - 1);
-    if (nextIndex !== currentIndex) dispatch(setCurrentViewIndex(nextIndex));
-  }, [currentIndex, dispatch, videos, viewRevision]);
+  }, [currentIndex, dispatch, requestedIndex, videos]);
 
   const handleClose = useCallback(() => {
     dispatch(closeVideoView());

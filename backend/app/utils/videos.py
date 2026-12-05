@@ -28,12 +28,12 @@ from pydantic import ValidationError
 from app.config.settings import THUMBNAIL_IMAGES_PATH, VIDEO_FRAMES_PATH
 from app.database.videos import (
     VideoRecord,
-    db_bulk_insert_videos,
     db_delete_videos,
     db_get_excluded_video_paths,
     db_get_video_index_by_folder_ids,
     db_get_videos_by_folder_ids,
     db_get_videos_by_ids,
+    db_upsert_videos,
 )
 from app.utils.extract_location_metadata import (
     DATE_SOURCE_CONTAINER,
@@ -106,7 +106,6 @@ def video_util_process_folder_videos(folder_data: List[Tuple[str, str, bool]]) -
 
         all_video_records: List[VideoRecord] = []
         all_folder_ids = []
-        superseded_thumbnails: List[str] = []
         excluded_paths = db_get_excluded_video_paths()
 
         for folder_path, folder_id, recursive in folder_data:
@@ -135,15 +134,11 @@ def video_util_process_folder_videos(folder_data: List[Tuple[str, str, bool]]) -
                     )
                 }
 
-                folder_video_records = video_util_prepare_video_records(
-                    video_files, folder_path_to_id, already_indexed
-                )
-                superseded_thumbnails.extend(
-                    video_util_collect_superseded_thumbnails(
-                        folder_video_records, already_indexed
+                all_video_records.extend(
+                    video_util_prepare_video_records(
+                        video_files, folder_path_to_id, already_indexed
                     )
                 )
-                all_video_records.extend(folder_video_records)
 
             except Exception as e:
                 logger.error(f"Error processing folder {folder_path}: {e}")
@@ -153,26 +148,13 @@ def video_util_process_folder_videos(folder_data: List[Tuple[str, str, bool]]) -
             video_util_remove_obsolete_videos(all_folder_ids)
 
         if all_video_records:
-            inserted = db_bulk_insert_videos(all_video_records, verify_sources=True)
-            if inserted:
-                # Rows now point at the new posters, so the old ones are free
-                video_util_remove_thumbnail_files(superseded_thumbnails)
-                excluded_paths = db_get_excluded_video_paths()
-                # A deletion may have skipped a record after its poster was made.
-                video_util_remove_thumbnail_files(
-                    record.get("thumbnailPath")
-                    for record in all_video_records
-                    if os.path.normcase(os.path.abspath(record["path"]))
-                    in excluded_paths
-                    or not os.path.isfile(record["path"])
-                )
-            else:
-                # Nothing references the posters we just wrote; the surviving
-                # rows still point at their original, untouched thumbnails.
+            unused_thumbnails = db_upsert_videos(all_video_records, verify_sources=True)
+            if unused_thumbnails is None:
                 video_util_remove_thumbnail_files(
                     record.get("thumbnailPath") for record in all_video_records
                 )
-            return inserted
+                return False
+            video_util_remove_thumbnail_files(unused_thumbnails)
 
         return True  # No videos to process is not an error
     except Exception as e:
@@ -192,28 +174,6 @@ def video_util_remove_thumbnail_files(
             logger.info(f"Removed thumbnail: {thumbnail_path}")
         except OSError as e:
             logger.error(f"Error removing thumbnail {thumbnail_path}: {e}")
-
-
-def video_util_collect_superseded_thumbnails(
-    records: List[VideoRecord], already_indexed: IndexedVideos
-) -> List[str]:
-    """Posters a rescan is about to replace.
-
-    Held back until the upsert succeeds, so a failed write never leaves a row
-    pointing at a thumbnail that has already been deleted.
-    """
-    superseded = []
-    for record in records:
-        new_thumbnail = record.get("thumbnailPath")
-        # Regeneration failed, so the row keeps its existing poster
-        if not new_thumbnail:
-            continue
-
-        old_thumbnail, _ = already_indexed.get(record["path"], (None, {}))
-        if old_thumbnail and old_thumbnail != new_thumbnail:
-            superseded.append(old_thumbnail)
-
-    return superseded
 
 
 def video_util_source_is_unchanged(

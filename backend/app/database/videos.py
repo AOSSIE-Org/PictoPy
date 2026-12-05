@@ -104,20 +104,47 @@ def db_bulk_insert_videos(
     video_records: List[VideoRecord], *, verify_sources: bool = False
 ) -> bool:
     """Insert multiple video records in a single transaction."""
+    return db_upsert_videos(video_records, verify_sources=verify_sources) is not None
+
+
+def db_upsert_videos(
+    video_records: List[VideoRecord], *, verify_sources: bool = False
+) -> Optional[set[str]]:
+    """Return thumbnail paths no longer referenced after commit, or None on failure."""
     if not video_records:
-        return True
+        return set()
 
     conn = _connect()
     cursor = conn.cursor()
 
     try:
+        # Source verification and thumbnail ownership must use the same write
+        # lock as the upsert so concurrent scans and deletions can't change them.
+        cursor.execute("BEGIN IMMEDIATE")
+        unused_thumbnails = {
+            thumbnail
+            for record in video_records
+            if (thumbnail := record.get("thumbnailPath"))
+        }
         if verify_sources:
-            # Check under the write lock so a scan can't insert a buffered
-            # record after device deletion has removed its file and row.
-            cursor.execute("BEGIN IMMEDIATE")
             video_records = [
                 record for record in video_records if os.path.isfile(record["path"])
             ]
+
+        paths = list(
+            {record["path"] for record in video_records if record.get("thumbnailPath")}
+        )
+        chunk_size = 500
+        for i in range(0, len(paths), chunk_size):
+            chunk = paths[i : i + chunk_size]
+            placeholders = ",".join("?" for _ in chunk)
+            cursor.execute(
+                f"""SELECT thumbnailPath FROM videos
+                WHERE path IN ({placeholders}) AND thumbnailPath IS NOT NULL""",
+                chunk,
+            )
+            unused_thumbnails.update(thumbnail for (thumbnail,) in cursor)
+
         cursor.executemany(
             """
             INSERT INTO videos (id, path, folder_id, thumbnailPath, metadata, isTagged, captured_at)
@@ -147,12 +174,25 @@ def db_bulk_insert_videos(
                 for record in video_records
             ],
         )
+
+        # Keep posters still referenced by a row, including rows skipped by
+        # exclusions and rows that kept their old poster via COALESCE.
+        candidates = list(unused_thumbnails)
+        for i in range(0, len(candidates), chunk_size):
+            chunk = candidates[i : i + chunk_size]
+            placeholders = ",".join("?" for _ in chunk)
+            cursor.execute(
+                f"SELECT thumbnailPath FROM videos WHERE thumbnailPath IN ({placeholders})",
+                chunk,
+            )
+            unused_thumbnails.difference_update(thumbnail for (thumbnail,) in cursor)
+
         conn.commit()
-        return True
+        return unused_thumbnails
     except sqlite3.Error as e:
         logger.error(f"Error inserting video records: {e}")
         conn.rollback()
-        return False
+        return None
     finally:
         conn.close()
 

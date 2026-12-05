@@ -130,6 +130,29 @@ describe('VideoPlayerOverlay', () => {
     expect(screen.getByTestId('player-title')).toHaveTextContent('a.mp4');
   });
 
+  test.each([
+    { change: 'removal', refreshedVideos: videos.slice(1) },
+    { change: 'reordering', refreshedVideos: [...videos.slice(1), videos[0]] },
+  ])(
+    'keeps the current player mounted after a scan reports a $change',
+    ({ refreshedVideos }) => {
+      const { store } = renderOverlay(2);
+      const playerTitle = screen.getByTestId('player-title');
+      expect(playerTitle).toHaveTextContent('c.mp4');
+
+      act(() => {
+        store.dispatch(setVideos(refreshedVideos));
+      });
+
+      expect(screen.getByTestId('player-title')).toBe(playerTitle);
+      expect(store.getState().videos.currentViewIndex).toBe(1);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Previous video' }));
+      expect(screen.getByTestId('player-title')).toHaveTextContent('b.mp4');
+      expect(screen.getByTestId('player-title')).not.toBe(playerTitle);
+    },
+  );
+
   test('places Delete video between Info and Open Folder', () => {
     renderOverlay(0);
 

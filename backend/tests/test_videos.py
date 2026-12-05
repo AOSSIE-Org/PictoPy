@@ -30,14 +30,12 @@ from app.database.videos import (
     db_get_video_by_id,
 )
 from app.utils.videos import (
-    IndexedVideos,
     video_util_is_valid_video,
     video_util_get_videos_from_folder,
     video_util_generate_thumbnail,
     video_util_extract_metadata,
     video_util_prepare_video_records,
     video_util_process_folder_videos,
-    video_util_collect_superseded_thumbnails,
     video_util_frame_directory,
     video_util_source_is_unchanged,
     video_util_remove_thumbnail_files,
@@ -371,7 +369,7 @@ class TestProcessFolderVideos:
         os.remove(real_video_file)
 
         monkeypatch.setattr(
-            videos_module, "db_bulk_insert_videos", lambda records, **kwargs: False
+            videos_module, "db_upsert_videos", lambda records, **kwargs: None
         )
         assert videos_module.video_util_process_folder_videos(folder_data) is False
 
@@ -381,6 +379,63 @@ class TestProcessFolderVideos:
         assert os.path.exists(original["thumbnailPath"])
         # The poster written for the abandoned record is not left behind
         assert len(os.listdir(thumb_dir)) == 1
+
+    def test_scan_preserves_thumbnail_when_source_disappears_before_upsert(
+        self,
+        test_db: str,
+        test_folder_id: str,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import app.utils.videos as videos_module
+
+        monkeypatch.setattr(videos_module, "THUMBNAIL_IMAGES_PATH", str(tmp_path))
+        sources = [tmp_path / "missing.mp4", tmp_path / "present.mp4"]
+        old_posters = [tmp_path / "old-missing.jpg", tmp_path / "old-present.jpg"]
+        new_posters = [tmp_path / "new-missing.jpg", tmp_path / "new-present.jpg"]
+        for file in [*sources, *old_posters, *new_posters]:
+            file.write_bytes(b"data")
+        assert db_bulk_insert_videos(
+            [
+                make_video_record(
+                    source.stem, str(source), test_folder_id, thumbnailPath=str(poster)
+                )
+                for source, poster in zip(sources, old_posters)
+            ]
+        )
+        prepared = [
+            make_video_record(
+                f"scan-{source.stem}",
+                str(source),
+                test_folder_id,
+                thumbnailPath=str(poster),
+            )
+            for source, poster in zip(sources, new_posters)
+        ]
+        monkeypatch.setattr(
+            videos_module, "video_util_prepare_video_records", lambda *_: prepared
+        )
+        remove_obsolete = videos_module.video_util_remove_obsolete_videos
+
+        def remove_source_after_cleanup(folder_ids: list[str]) -> int:
+            removed_count = remove_obsolete(folder_ids)
+            sources[0].unlink()
+            return removed_count
+
+        monkeypatch.setattr(
+            videos_module,
+            "video_util_remove_obsolete_videos",
+            remove_source_after_cleanup,
+        )
+        assert video_util_process_folder_videos(
+            [(str(tmp_path), test_folder_id, False)]
+        )
+
+        assert {row["id"]: row["thumbnailPath"] for row in db_get_all_videos()} == {
+            "missing": str(old_posters[0]),
+            "present": str(new_posters[1]),
+        }
+        assert set(tmp_path.glob("*.jpg")) == {old_posters[0], new_posters[1]}
 
     def test_rescan_regenerates_a_missing_thumbnail(
         self, test_db, test_folder_id, real_video_file, temp_media_dir, monkeypatch
@@ -897,11 +952,6 @@ class TestDeleteVideosAPI:
 
 
 class TestVideoUtilEdgeCases:
-    def test_collect_superseded_skips_records_without_thumbnail(self):
-        records: list[VideoRecord] = [{"path": "/v/a.mp4", "thumbnailPath": None}]
-        already: IndexedVideos = {"/v/a.mp4": ("/thumbs/old.jpg", {})}
-        assert video_util_collect_superseded_thumbnails(records, already) == []
-
     def test_source_is_unchanged_missing_file(self):
         assert video_util_source_is_unchanged("/nope/missing.mp4", {}) is False
 
