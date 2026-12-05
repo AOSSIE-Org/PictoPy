@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useParams, useNavigate, useLocation } from 'react-router';
 import { Button } from '@/components/ui/button';
-import { ArrowLeft, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, Plus, Trash2, Image as ImageIcon } from 'lucide-react';
 import { ImageCard } from '@/components/Media/ImageCard';
 import { DetailPageHeader } from '@/components/DetailPage/DetailPageHeader';
 import { MediaView } from '@/components/Media/MediaView';
@@ -278,7 +278,7 @@ export const AlbumDetail = () => {
                 </Button>
               )}
               <Button size="sm" onClick={() => setIsAddImagesDialogOpen(true)}>
-                <Plus className="mr-2 h-4 w-4" />
+                <Plus className="h-4 w-4" />
                 Add Images
               </Button>
             </>
@@ -287,7 +287,7 @@ export const AlbumDetail = () => {
       />
 
       {/* Images Grid */}
-      <div className="flex-1 overflow-y-auto pt-2">
+      <div className="flex flex-1 flex-col overflow-y-auto pt-2">
         {isLoadingContent ? (
           <div className="grid grid-cols-2 gap-4 pb-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
             {Array.from({ length: 12 }).map((_, index) => (
@@ -295,16 +295,19 @@ export const AlbumDetail = () => {
             ))}
           </div>
         ) : images.length === 0 ? (
-          <div className="flex h-full items-center justify-center">
-            <div className="text-center">
-              <p className="text-muted-foreground mb-4">
-                No images in this album yet
-              </p>
-              <Button onClick={() => setIsAddImagesDialogOpen(true)}>
-                <Plus className="mr-2 h-4 w-4" />
-                Add Images
-              </Button>
-            </div>
+          <div className="flex flex-1 flex-col items-center justify-center gap-4 pb-16 text-center">
+            <ImageIcon
+              className="text-muted-foreground h-24 w-24"
+              strokeWidth={1}
+              aria-hidden="true"
+            />
+            <p className="text-muted-foreground text-lg">
+              No images in this album yet
+            </p>
+            <Button size="sm" onClick={() => setIsAddImagesDialogOpen(true)}>
+              <Plus className="h-4 w-4" />
+              Add Images
+            </Button>
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-4 pb-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
