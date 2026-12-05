@@ -40,14 +40,14 @@ describe('buildFolderTree', () => {
     ]);
   });
 
-  it('totals files for a folder and its subfolders', () => {
+  it('counts only the files directly in each folder', () => {
     const tree = buildFolderTree([
       folder('photos', 'C:\\Photos', { image_count: 2, video_count: 1 }),
       folder('2024', 'C:\\Photos\\2024', { image_count: 3 }),
       folder('archive', 'C:\\Photos\\Archive', { video_count: 4 }),
     ]);
 
-    expect(tree[0].totalFiles).toBe(10);
+    expect(tree[0].totalFiles).toBe(3);
     expect(
       tree[0].children.map((node) => [node.folder.folder_id, node.totalFiles]),
     ).toEqual([

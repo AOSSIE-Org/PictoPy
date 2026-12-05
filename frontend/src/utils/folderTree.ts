@@ -54,16 +54,7 @@ export const buildFolderTree = (folders: FolderDetails[]): FolderTreeNode[] => {
 
   const sortByPath = (list: FolderTreeNode[]): FolderTreeNode[] =>
     list
-      .map((node) => {
-        const children = sortByPath(node.children);
-        return {
-          ...node,
-          children,
-          totalFiles:
-            node.totalFiles +
-            children.reduce((sum, child) => sum + child.totalFiles, 0),
-        };
-      })
+      .map((node) => ({ ...node, children: sortByPath(node.children) }))
       .sort((a, b) =>
         a.folder.folder_path.localeCompare(b.folder.folder_path, undefined, {
           numeric: true,

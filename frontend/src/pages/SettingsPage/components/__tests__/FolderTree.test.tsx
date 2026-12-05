@@ -66,12 +66,12 @@ describe('FolderTree', () => {
     expect(rowFor('Trip')).toHaveStyle({ paddingLeft: '44px' });
   });
 
-  it('shows per-folder file totals including subfolders', () => {
+  it('shows only the files directly in each folder', () => {
     renderTree();
 
-    expect(screen.getByText('6')).toBeInTheDocument();
-    expect(screen.getByText('3')).toBeInTheDocument();
-    expect(screen.getByText('0')).toBeInTheDocument();
+    expect(within(rowFor('Photos')).getByText('3')).toBeInTheDocument();
+    expect(within(rowFor('2024')).getByText('3')).toBeInTheDocument();
+    expect(within(rowFor('Archive')).getByText('0')).toBeInTheDocument();
   });
 
   it('labels the columns above the tree', () => {
