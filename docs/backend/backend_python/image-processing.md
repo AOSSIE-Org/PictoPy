@@ -126,6 +126,20 @@ For the full technical breakdown — architecture diagrams, database schema,
 model calibration details, and known limitations — see the dedicated
 [Semantic Search](semantic-search.md) page.
 
+## On-Device OCR with Native OS Frameworks
+
+PictoPy includes an interactive on-device Optical Character Recognition (OCR) Lens for extracting and copying text from photos.
+
+Unlike heavy deep-learning workflows that require downloading hundreds of megabytes of neural network weights, PictoPy's OCR architecture leverages built-in, hardware-accelerated text recognition engines already shipped with the user's operating system:
+
+- **macOS**: Built-in **Apple Vision Framework** (`Vision.VNRecognizeTextRequest`), utilizing the Apple Neural Engine and GPU for offline, on-device text recognition.
+- **Windows**: Built-in **Windows Media OCR** (`winsdk.windows.media.ocr.OcrEngine`), using the user's active system language packs.
+- **Debian / Linux**: Runs on-device ONNX extraction via **RapidOCR** (`_extract_rapidocr`, using the `rapidocr-onnxruntime` dependency), which also serves as an automatic fallback when native engines fail on macOS or Windows. Engine availability is managed through a modular engine status inspector (`GET /ocr/status`), enabling graceful feature availability without external network dependencies.
+
+### Ephemeral In-Memory Execution
+
+Text extraction is triggered purely on-demand via `POST /ocr/extract` when the user activates Lens mode in the media viewer. The results—including bounding boxes and recognized text strings—are returned directly to the frontend for interactive selection and are **never persisted to SQLite**, ensuring optimal privacy and zero disk overhead.
+
 ## How It All Fits Together
 
 When you add a new photo, we first look for objects and faces. If we find faces, we generate embeddings for them. These embeddings then get added to our face clusters.
