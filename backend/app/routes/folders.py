@@ -118,9 +118,7 @@ def _finish_tagging_on_future_done(
         return
     exc = future.exception()
     if exc is not None:
-        logger.error(
-            f"Background tagging task failed ({exc}); clearing pending flag"
-        )
+        logger.error(f"Background tagging task failed ({exc}); clearing pending flag")
         db_set_tagging_completed(True, folder_ids)
 
 

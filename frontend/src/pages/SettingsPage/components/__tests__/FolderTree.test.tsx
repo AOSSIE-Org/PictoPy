@@ -246,7 +246,8 @@ describe('FolderTree', () => {
     });
 
     const row = rowFor('Photos');
-    const label = within(row).getByText('Processing 25%');
+    const label = within(row).getByText('Processing');
+    expect(within(row).getByText('25%')).toBeInTheDocument();
     const progress = within(row).getByRole('progressbar');
 
     expect(label).toBeInTheDocument();
@@ -308,7 +309,8 @@ describe('FolderTree', () => {
 
     const photosRow = rowFor('Photos');
     expect(within(photosRow).queryByText('Indexing')).not.toBeInTheDocument();
-    expect(within(photosRow).getByText('Processing 60%')).toBeInTheDocument();
+    expect(within(photosRow).getByText('Processing')).toBeInTheDocument();
+    expect(within(photosRow).getByText('60%')).toBeInTheDocument();
     expect(within(photosRow).getByRole('progressbar')).toBeInTheDocument();
 
     const childRow = rowFor('2024');
@@ -380,9 +382,8 @@ describe('FolderTree', () => {
 
     const row = rowFor('Photos');
     const toggle = within(row).getByRole('switch');
-    const loaderWrapper = within(row)
-      .getByText('Processing 0%')
-      .closest('span')?.parentElement;
+    const label = within(row).getByText('Processing');
+    const loaderWrapper = label.closest('span')?.parentElement;
 
     expect(toggle).toBeDisabled();
     expect(toggle).not.toHaveClass('opacity-0', 'pointer-events-none');
@@ -430,14 +431,10 @@ describe('FolderTree', () => {
       within(rowFor('Photos')).queryByText(/Processing/),
     ).not.toBeInTheDocument();
 
-    expect(
-      within(rowFor('2024')).getByText('Processing'),
-    ).toBeInTheDocument();
+    expect(within(rowFor('2024')).getByText('Processing')).toBeInTheDocument();
 
-    expect(
-      within(rowFor('2024')).getByText('40%'),
-    ).toBeInTheDocument();
-    
+    expect(within(rowFor('2024')).getByText('40%')).toBeInTheDocument();
+
     expect(
       within(rowFor('2024')).queryByText('Enabled'),
     ).not.toBeInTheDocument();

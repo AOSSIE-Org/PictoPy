@@ -383,8 +383,8 @@ const FolderTree: React.FC<FolderTreeProps> = ({
               }}
               onKeyDown={(event) => event.stopPropagation()}
               className="absolute top-1/2 right-4 h-7 w-7 -translate-y-1/2 cursor-pointer text-gray-500 hover:border-red-300 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
+            >
+              <Trash2 className="h-3.5 w-3.5" />
             </Button>
           </div>
           {hasChildren && (

@@ -34,7 +34,8 @@ def db_create_folders_table() -> None:
     try:
         conn = sqlite3.connect(DATABASE_PATH)
         cursor = conn.cursor()
-        cursor.execute("""
+        cursor.execute(
+            """
             CREATE TABLE IF NOT EXISTS folders (
                 folder_id TEXT PRIMARY KEY,
                 parent_folder_id TEXT,
@@ -45,7 +46,8 @@ def db_create_folders_table() -> None:
                 indexing_status TEXT DEFAULT 'not_started',
                 FOREIGN KEY (parent_folder_id) REFERENCES folders(folder_id) ON DELETE CASCADE
             )
-            """)
+            """
+        )
         conn.commit()
     finally:
         if conn is not None:
@@ -458,7 +460,8 @@ def db_get_all_folder_details() -> (
         # joining both onto folders at once. Joining both multiplies the rows
         # (a folder with 3 images and 4 videos yields 12 join rows), so the old
         # COUNT(DISTINCT ...) query scanned images x videos rows per folder.
-        cursor.execute("""
+        cursor.execute(
+            """
             SELECT
                 f.folder_id,
                 f.folder_path,
@@ -480,7 +483,8 @@ def db_get_all_folder_details() -> (
                 FROM videos GROUP BY folder_id
             ) v ON v.folder_id = f.folder_id
             ORDER BY f.folder_path
-            """)
+            """
+        )
         return cursor.fetchall()
     finally:
         conn.close()
