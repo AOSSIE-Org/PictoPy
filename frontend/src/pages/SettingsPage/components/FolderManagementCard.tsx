@@ -19,6 +19,7 @@ import {
   setSkipFolderAITaggingConfirmationPreference,
 } from '@/hooks/useAITagSubfoldersPreference';
 import { useFolderOperations } from '@/hooks/useFolderOperations';
+import { useLibraryProcessingStatus } from '@/hooks/useLibraryProcessingStatus';
 import {
   FolderDetails,
   collectSubfolderIds,
@@ -33,6 +34,7 @@ const FolderManagementCard: React.FC = () => {
   const queryClient = useQueryClient();
   const { folders, setAITagging, deleteFolder, deleteFolders, actionsPending } =
     useFolderOperations();
+  const { taggingStatus } = useLibraryProcessingStatus();
   const [folderToDelete, setFolderToDelete] = useState<FolderDetails | null>(
     null,
   );
@@ -179,6 +181,7 @@ const FolderManagementCard: React.FC = () => {
           onDelete={handleDeleteClick}
           onSetAITagging={handleSetAITagging}
           actionsPending={actionsPending}
+          taggingStatus={taggingStatus}
         />
       ) : (
         <div className="py-8 text-center">

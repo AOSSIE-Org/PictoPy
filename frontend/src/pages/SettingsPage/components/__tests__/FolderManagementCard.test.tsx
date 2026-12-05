@@ -37,7 +37,10 @@ jest.mock('@/hooks/useFolderOperations', () => ({
   }),
 }));
 jest.mock('@/hooks/useLibraryProcessingStatus', () => ({
-  useLibraryProcessingStatus: () => ({ semanticAvailable: false }),
+  useLibraryProcessingStatus: () => ({
+    semanticAvailable: false,
+    taggingStatus: {},
+  }),
 }));
 jest.mock('@/components/FolderPicker/FolderPicker', () => () => null);
 

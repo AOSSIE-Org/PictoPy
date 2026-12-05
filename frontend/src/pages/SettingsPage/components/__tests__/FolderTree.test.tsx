@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@/test-utils';
 
 import { FolderDetails } from '@/types/Folder';
+import { FolderTaggingInfo } from '@/types/FolderStatus';
 import FolderTree from '../FolderTree';
 
 const folder = (
@@ -14,6 +15,23 @@ const folder = (
   AI_Tagging: false,
   indexing_status: 'completed',
   ...overrides,
+});
+
+const taggingInfo = (
+  folder_id: string,
+  tagging_percentage: number,
+): FolderTaggingInfo => ({
+  folder_id,
+  folder_path: `/${folder_id}`,
+  tagging_percentage,
+  embedding_percentage: 0,
+  total_images: 10,
+  tagged_images: 0,
+  embedded_images: 0,
+  total_videos: 0,
+  tagged_videos: 0,
+  embedded_videos: 0,
+  ai_tagging: true,
 });
 
 const folders = [
@@ -214,7 +232,7 @@ describe('FolderTree', () => {
     expect(row).toHaveAttribute('aria-selected', 'false');
   });
 
-  it('shows the processing loader while AI tagging is running', () => {
+  it('shows the processing loader, percentage, and progress bar without an elapsed timer', () => {
     renderTree({
       folders: [
         folder('photos', 'C:\\Photos', {
@@ -222,18 +240,35 @@ describe('FolderTree', () => {
           taggingCompleted: false,
         }),
       ],
+      taggingStatus: {
+        photos: taggingInfo('photos', 24.6),
+      },
     });
 
-    expect(screen.getByText('Processing')).toBeInTheDocument();
-    expect(screen.queryByText('Enabled')).not.toBeInTheDocument();
+    const row = rowFor('Photos');
+    const label = within(row).getByText('Processing 25%');
+    const progress = within(row).getByRole('progressbar');
+
+    expect(label).toBeInTheDocument();
+    expect(progress).toBeInTheDocument();
+    expect(
+      progress.querySelector('[data-slot="progress-indicator"]'),
+    ).toHaveStyle({ transform: 'translateX(-75%)' });
+    expect(
+      label.compareDocumentPosition(progress) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(within(row).queryByText(/\d+\.\ds/)).not.toBeInTheDocument();
+    expect(within(row).queryByText('Enabled')).not.toBeInTheDocument();
   });
 
-  it('shows a spinner in the files column instead of the count while indexing', () => {
+  it('shows Indexing without a progress bar while indexing is pending', () => {
     renderTree({
       folders: [
         folder('photos', 'C:\\Photos', {
           indexing_status: 'not_started',
           AI_Tagging: true,
+          taggingCompleted: false,
         }),
       ],
     });
@@ -242,10 +277,44 @@ describe('FolderTree', () => {
     const spinner = within(row).getByRole('status');
     expect(spinner.textContent).not.toMatch(/Processing|\d+\.\d/);
     expect(within(row).queryByText('0')).not.toBeInTheDocument();
+    expect(within(row).getByText('Indexing')).toBeInTheDocument();
+    expect(within(row).queryByText(/Processing/)).not.toBeInTheDocument();
+    expect(within(row).queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(within(row).queryByText(/\d+\.\ds/)).not.toBeInTheDocument();
     // The toggle stays visible but disabled until indexing resolves, so it
     // cannot be switched on before any images exist.
     expect(within(row).getByRole('switch')).toBeDisabled();
     expect(within(row).queryByText('Enabled')).not.toBeInTheDocument();
+  });
+
+  it('treats interrupted indexing as not pending and follows tagging or enabled state', () => {
+    renderTree({
+      folders: [
+        folder('photos', 'C:\\Photos', {
+          indexing_status: 'interrupted',
+          AI_Tagging: true,
+          taggingCompleted: false,
+        }),
+        folder('2024', 'C:\\Photos\\2024', {
+          indexing_status: 'interrupted',
+          AI_Tagging: true,
+          taggingCompleted: true,
+        }),
+      ],
+      taggingStatus: {
+        photos: taggingInfo('photos', 60),
+      },
+    });
+
+    const photosRow = rowFor('Photos');
+    expect(within(photosRow).queryByText('Indexing')).not.toBeInTheDocument();
+    expect(within(photosRow).getByText('Processing 60%')).toBeInTheDocument();
+    expect(within(photosRow).getByRole('progressbar')).toBeInTheDocument();
+
+    const childRow = rowFor('2024');
+    expect(within(childRow).queryByText('Indexing')).not.toBeInTheDocument();
+    expect(within(childRow).getByText('Enabled')).toBeInTheDocument();
+    expect(within(childRow).getByRole('switch')).toBeEnabled();
   });
 
   it('disables the row switch while AI tagging is running', () => {
@@ -280,7 +349,7 @@ describe('FolderTree', () => {
     expect(
       toggle.compareDocumentPosition(pill) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(screen.queryByText('Processing')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Processing/)).not.toBeInTheDocument();
   });
 
   it('shows Enabled when the completion flag is missing', () => {
@@ -289,13 +358,13 @@ describe('FolderTree', () => {
     });
 
     expect(screen.getByText('Enabled')).toBeInTheDocument();
-    expect(screen.queryByText('Processing')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Processing/)).not.toBeInTheDocument();
   });
 
   it('shows neither status when AI tagging is off', () => {
     renderTree();
 
-    expect(screen.queryByText('Processing')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Processing/)).not.toBeInTheDocument();
     expect(screen.queryByText('Enabled')).not.toBeInTheDocument();
   });
 
@@ -312,7 +381,7 @@ describe('FolderTree', () => {
     const row = rowFor('Photos');
     const toggle = within(row).getByRole('switch');
     const loaderWrapper = within(row)
-      .getByText('Processing')
+      .getByText('Processing 0%')
       .closest('span')?.parentElement;
 
     expect(toggle).toBeDisabled();
@@ -351,20 +420,25 @@ describe('FolderTree', () => {
           AI_Tagging: false,
         }),
       ],
+      taggingStatus: {
+        '2024': taggingInfo('2024', 40),
+      },
     });
 
     expect(within(rowFor('Photos')).getByText('Enabled')).toBeInTheDocument();
     expect(
-      within(rowFor('Photos')).queryByText('Processing'),
+      within(rowFor('Photos')).queryByText(/Processing/),
     ).not.toBeInTheDocument();
 
-    expect(within(rowFor('2024')).getByText('Processing')).toBeInTheDocument();
+    expect(
+      within(rowFor('2024')).getByText('Processing 40%'),
+    ).toBeInTheDocument();
     expect(
       within(rowFor('2024')).queryByText('Enabled'),
     ).not.toBeInTheDocument();
 
     expect(
-      within(rowFor('Archive')).queryByText('Processing'),
+      within(rowFor('Archive')).queryByText(/Processing/),
     ).not.toBeInTheDocument();
     expect(
       within(rowFor('Archive')).queryByText('Enabled'),

@@ -3,9 +3,11 @@ import { ChevronRight } from 'lucide-react';
 
 import { ConfirmDialog } from '@/components/Dialog/ConfirmDialog';
 import { ProcessingLoader } from '@/components/Loader/ProcessingLoader';
+import { Progress } from '@/components/ui/progress';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { FolderDetails, isIndexingPending } from '@/types/Folder';
+import { FolderTaggingInfo } from '@/types/FolderStatus';
 import {
   buildFolderTree,
   flattenFolderTree,
@@ -17,6 +19,7 @@ interface FolderTreeProps {
   onDelete: (folderIds: string[]) => void;
   onSetAITagging: (folderIds: string[], enabled: boolean) => void;
   actionsPending: boolean;
+  taggingStatus?: Record<string, FolderTaggingInfo>;
 }
 
 interface RowClickEvent {
@@ -42,6 +45,7 @@ const FolderTree: React.FC<FolderTreeProps> = ({
   onDelete,
   onSetAITagging,
   actionsPending,
+  taggingStatus = {},
 }) => {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -210,8 +214,13 @@ const FolderTree: React.FC<FolderTreeProps> = ({
       const isCurrent = current === folder.folder_id;
       const isCollapsed = collapsed.has(folder.folder_id);
       const hasChildren = node.children.length > 0;
-      const isTagging = folder.AI_Tagging && folder.taggingCompleted === false;
       const isIndexing = isIndexingPending(folder.indexing_status);
+      const isProcessing =
+        folder.AI_Tagging && folder.taggingCompleted === false && !isIndexing;
+      const isEnabled = folder.AI_Tagging && !isIndexing && !isProcessing;
+      const taggingPercentage = Math.round(
+        taggingStatus[folder.folder_id]?.tagging_percentage ?? 0,
+      );
       const folderIcon =
         isCollapsed || !hasChildren ? '/folder.svg' : '/folder-open.svg';
       const folderIconClass = cn('shrink-0', isRoot ? 'h-6 w-6' : 'h-5 w-5');
@@ -333,7 +342,7 @@ const FolderTree: React.FC<FolderTreeProps> = ({
                   <>{node.totalFiles.toLocaleString()} </>
                 )}
               </span>
-              <span className="flex w-72 shrink-0 items-center gap-2">
+              <div className="flex w-72 shrink-0 items-center gap-2">
                 <Switch
                   aria-label={`AI tagging for ${folderName(folder.folder_path)}`}
                   className="data-[state=checked]:bg-primary/80 dark:data-[state=checked]:bg-primary h-[18px] w-[34px] shrink-0 data-[state=unchecked]:bg-gray-400 dark:data-[state=unchecked]:bg-gray-600 [&>span]:size-[15px] [&>span]:!bg-gray-700 [&>span]:data-[state=checked]:translate-x-[16px] dark:[&>span]:!bg-gray-700"
@@ -341,19 +350,24 @@ const FolderTree: React.FC<FolderTreeProps> = ({
                   onCheckedChange={(enabled) =>
                     onSetAITagging([folder.folder_id], enabled)
                   }
-                  disabled={actionsPending || isIndexing || isTagging}
+                  disabled={actionsPending || isIndexing || isProcessing}
                 />
-                {isTagging ? (
-                  <ProcessingLoader />
-                ) : (
-                  !isIndexing &&
-                  folder.AI_Tagging && (
-                    <span className="flex h-6 items-center justify-center rounded-sm bg-emerald-500/15 px-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                      Enabled
-                    </span>
-                  )
+                {isIndexing && <ProcessingLoader label="Indexing" />}
+                {isProcessing && (
+                  <ProcessingLoader label={`Processing ${taggingPercentage}%`}>
+                    <Progress
+                      value={taggingPercentage}
+                      className="bg-muted h-1.5"
+                      indicatorClassName="bg-blue-500"
+                    />
+                  </ProcessingLoader>
                 )}
-              </span>
+                {isEnabled && (
+                  <span className="flex h-6 items-center justify-center rounded-sm bg-emerald-500/15 px-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                    Enabled
+                  </span>
+                )}
+              </div>
             </div>
           </div>
           {hasChildren && (
