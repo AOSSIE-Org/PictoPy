@@ -242,9 +242,9 @@ describe('FolderTree', () => {
     const spinner = within(row).getByRole('status');
     expect(spinner.textContent).not.toMatch(/Processing|\d+\.\d/);
     expect(within(row).queryByText('0')).not.toBeInTheDocument();
-    // The AI tagging toggle stays hidden until indexing resolves, so it cannot
-    // be switched on before any images exist.
-    expect(within(row).queryByRole('switch')).not.toBeInTheDocument();
+    // The toggle stays visible but disabled until indexing resolves, so it
+    // cannot be switched on before any images exist.
+    expect(within(row).getByRole('switch')).toBeDisabled();
     expect(within(row).queryByText('Enabled')).not.toBeInTheDocument();
   });
 
@@ -261,7 +261,7 @@ describe('FolderTree', () => {
     expect(within(rowFor('Photos')).getByRole('switch')).toBeDisabled();
   });
 
-  it('shows Enabled once AI tagging completes', () => {
+  it('shows Enabled to the right of a visible switch once AI tagging completes', () => {
     renderTree({
       folders: [
         folder('photos', 'C:\\Photos', {
@@ -271,7 +271,15 @@ describe('FolderTree', () => {
       ],
     });
 
-    expect(screen.getByText('Enabled')).toBeInTheDocument();
+    const row = rowFor('Photos');
+    const toggle = within(row).getByRole('switch');
+    const pill = within(row).getByText('Enabled');
+
+    expect(toggle).toBeEnabled();
+    expect(toggle).not.toHaveClass('opacity-0', 'pointer-events-none');
+    expect(
+      toggle.compareDocumentPosition(pill) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(screen.queryByText('Processing')).not.toBeInTheDocument();
   });
 
@@ -291,7 +299,7 @@ describe('FolderTree', () => {
     expect(screen.queryByText('Enabled')).not.toBeInTheDocument();
   });
 
-  it('keeps the switch hidden and loader visible while AI tagging is running', () => {
+  it('keeps the switch visible and disabled while AI tagging is running', () => {
     renderTree({
       folders: [
         folder('photos', 'C:\\Photos', {
@@ -308,19 +316,11 @@ describe('FolderTree', () => {
       .closest('span')?.parentElement;
 
     expect(toggle).toBeDisabled();
-    expect(toggle).toHaveClass(
-      'opacity-0',
-      'disabled:opacity-0',
-      'pointer-events-none',
-    );
-    expect(toggle).not.toHaveClass(
-      'group-hover/row:opacity-100',
-      'focus-visible:opacity-100',
-    );
+    expect(toggle).not.toHaveClass('opacity-0', 'pointer-events-none');
     expect(loaderWrapper).not.toHaveClass('group-hover/row:opacity-0');
   });
 
-  it('keeps disabled switches hidden when not hovered during pending actions', () => {
+  it('keeps disabled switches visible during pending actions', () => {
     renderTree({
       actionsPending: true,
       folders: [
@@ -333,8 +333,7 @@ describe('FolderTree', () => {
 
     const toggle = within(rowFor('Photos')).getByRole('switch');
     expect(toggle).toBeDisabled();
-    expect(toggle).toHaveClass('opacity-0', 'disabled:opacity-0');
-    expect(toggle).toHaveClass('group-hover/row:disabled:opacity-50');
+    expect(toggle).not.toHaveClass('opacity-0', 'pointer-events-none');
   });
 
   it('shows processing only on the folder still tagging, not other enabled folders', () => {
