@@ -440,6 +440,83 @@ describe('OCRLensOverlay and Toolbar', () => {
       expect(textSpan?.style.letterSpacing).toBe('normal');
       expect(textSpan?.style.transform).toMatch(/^scaleX\(/);
     });
+
+    test('renders darkened overlay on non-textual areas with clear cutouts for detected text regions', () => {
+      render(
+        <OCRLensOverlay
+          lines={mockLines}
+          imageDimensions={{ width: 1000, height: 800 }}
+          isActive={true}
+        />,
+      );
+
+      const spotlight = screen.getByTestId('ocr-spotlight-overlay');
+      expect(spotlight).toBeInTheDocument();
+      expect(spotlight).toHaveClass('pointer-events-none');
+      expect(spotlight).toHaveAttribute('viewBox', '0 0 1000 800');
+
+      const backdrop = screen.getByTestId('ocr-spotlight-backdrop');
+      expect(backdrop).toHaveAttribute('fill', 'rgba(0, 0, 0, 0.4)');
+      expect(backdrop).toHaveAttribute('width', '1000');
+      expect(backdrop).toHaveAttribute('height', '800');
+
+      const maskAttr = backdrop.getAttribute('mask');
+      expect(maskAttr).toMatch(/^url\(#.+\)$/);
+      const maskId = maskAttr!.slice(5, -1);
+      const maskEl = spotlight.querySelector(`mask[id="${maskId}"]`);
+      expect(maskEl).toBeInTheDocument();
+
+      const cutout0 = screen.getByTestId('ocr-spotlight-cutout-0');
+      const cutout1 = screen.getByTestId('ocr-spotlight-cutout-1');
+      expect(cutout0).toHaveAttribute('fill', 'black');
+      expect(cutout1).toHaveAttribute('fill', 'black');
+
+      // Cutouts cover the detected text boxes (with subtle padding)
+      expect(Number(cutout0.getAttribute('x'))).toBeLessThanOrEqual(100);
+      expect(Number(cutout0.getAttribute('y'))).toBeLessThanOrEqual(200);
+      expect(Number(cutout0.getAttribute('width'))).toBeGreaterThanOrEqual(150);
+      expect(Number(cutout0.getAttribute('height'))).toBeGreaterThanOrEqual(40);
+    });
+
+    test('omits darkened spotlight overlay when lines lack valid bounding boxes', () => {
+      const boxlessLines = [
+        { text: 'No box', confidence: 0.9, box: null },
+        { text: 'Empty box', confidence: 0.9, box: [10, 10, 0, 20] },
+      ];
+
+      render(
+        <OCRLensOverlay
+          lines={boxlessLines}
+          imageDimensions={{ width: 1000, height: 800 }}
+          isActive={true}
+        />,
+      );
+
+      expect(screen.getByTestId('ocr-lens-overlay')).toBeInTheDocument();
+      expect(
+        screen.queryByTestId('ocr-spotlight-overlay'),
+      ).not.toBeInTheDocument();
+    });
+
+    test('clamps spotlight cutouts to image boundaries', () => {
+      const edgeLines = [
+        { text: 'Edge text', confidence: 0.95, box: [0, 0, 1000, 800] },
+      ];
+
+      render(
+        <OCRLensOverlay
+          lines={edgeLines}
+          imageDimensions={{ width: 1000, height: 800 }}
+          isActive={true}
+        />,
+      );
+
+      const cutout = screen.getByTestId('ocr-spotlight-cutout-0');
+      expect(Number(cutout.getAttribute('x'))).toBe(0);
+      expect(Number(cutout.getAttribute('y'))).toBe(0);
+      expect(Number(cutout.getAttribute('width'))).toBe(1000);
+      expect(Number(cutout.getAttribute('height'))).toBe(800);
+    });
   });
 
   describe('OCRLensToolbar', () => {

@@ -1,4 +1,11 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, {
+  useState,
+  useEffect,
+  useCallback,
+  useRef,
+  useId,
+  useMemo,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Copy, AlertCircle } from 'lucide-react';
 import { OCRTextLine } from '@/types/ocr';
@@ -129,12 +136,68 @@ function isSameSelectionSnapshot(
   );
 }
 
+interface SpotlightBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rx: number;
+}
+
+function computeSpotlightBoxes(
+  lines: OCRTextLine[],
+  imageDimensions: { width: number; height: number },
+): SpotlightBox[] {
+  if (imageDimensions.width <= 0 || imageDimensions.height <= 0) {
+    return [];
+  }
+
+  const boxes: SpotlightBox[] = [];
+  for (const line of lines) {
+    if (!line.box || line.box.length < 4) {
+      continue;
+    }
+    const [rawX, rawY, rawWidth, rawHeight] = line.box;
+    if (
+      !Number.isFinite(rawX) ||
+      !Number.isFinite(rawY) ||
+      !Number.isFinite(rawWidth) ||
+      !Number.isFinite(rawHeight) ||
+      rawWidth <= 0 ||
+      rawHeight <= 0
+    ) {
+      continue;
+    }
+
+    // Pad each cutout slightly so text glyphs remain clear of the dimmed edge
+    const padX = Math.min(8, Math.max(2, Math.round(rawHeight * 0.1)));
+    const padY = Math.min(6, Math.max(1, Math.round(rawHeight * 0.08)));
+
+    const x = Math.max(0, rawX - padX);
+    const y = Math.max(0, rawY - padY);
+    const right = Math.min(imageDimensions.width, rawX + rawWidth + padX);
+    const bottom = Math.min(imageDimensions.height, rawY + rawHeight + padY);
+    const width = right - x;
+    const height = bottom - y;
+
+    if (width <= 0 || height <= 0) {
+      continue;
+    }
+
+    const rx = Math.min(6, Math.max(2, Math.round(rawHeight * 0.15)));
+    boxes.push({ x, y, width, height, rx });
+  }
+  return boxes;
+}
+
 export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
   lines,
   imageDimensions,
   isActive,
   onCopyLine,
 }) => {
+  const rawMaskId = useId();
+  const maskId = `ocr-spotlight-mask-${rawMaskId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const overlayRef = useRef<HTMLDivElement>(null);
   const copyButtonRef = useRef<HTMLButtonElement>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -145,6 +208,11 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
     useState<FloatingButtonState | null>(null);
   const [isCopied, setIsCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
+
+  const spotlightBoxes = useMemo(
+    () => computeSpotlightBoxes(lines, imageDimensions),
+    [lines, imageDimensions],
+  );
 
   const clearCopyTimer = useCallback(() => {
     if (copyTimerRef.current) {
@@ -371,6 +439,50 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
         userSelect: 'text',
       }}
     >
+      {/* Darkened backdrop over non-textual areas with clear cutouts for detected text */}
+      {spotlightBoxes.length > 0 && (
+        <svg
+          data-testid="ocr-spotlight-overlay"
+          aria-hidden="true"
+          className="animate-in fade-in pointer-events-none absolute inset-0 h-full w-full duration-200"
+          viewBox={`0 0 ${imageDimensions.width} ${imageDimensions.height}`}
+          preserveAspectRatio="none"
+        >
+          <defs>
+            <mask id={maskId}>
+              <rect
+                x={0}
+                y={0}
+                width={imageDimensions.width}
+                height={imageDimensions.height}
+                fill="white"
+              />
+              {spotlightBoxes.map((box, idx) => (
+                <rect
+                  key={idx}
+                  data-testid={`ocr-spotlight-cutout-${idx}`}
+                  x={box.x}
+                  y={box.y}
+                  width={box.width}
+                  height={box.height}
+                  rx={box.rx}
+                  ry={box.rx}
+                  fill="black"
+                />
+              ))}
+            </mask>
+          </defs>
+          <rect
+            data-testid="ocr-spotlight-backdrop"
+            x={0}
+            y={0}
+            width={imageDimensions.width}
+            height={imageDimensions.height}
+            fill="rgba(0, 0, 0, 0.4)"
+            mask={`url(#${maskId})`}
+          />
+        </svg>
+      )}
       {lines.map((line, idx) => {
         if (!line.box || line.box.length < 4) {
           return null;
