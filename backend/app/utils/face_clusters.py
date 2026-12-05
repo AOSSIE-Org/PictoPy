@@ -358,12 +358,14 @@ def cluster_util_cluster_all_face_embeddings(
             f"Too few embeddings for eps estimation, using config default: {eps}"
         )
 
-    # Perform DBSCAN clustering with precomputed distances
+    # Perform DBSCAN clustering with precomputed distances.
+    # Stay single-process here: this already runs inside ProcessPoolExecutor,
+    # where nested joblib worker processes can hang on Windows.
     dbscan = DBSCAN(
         eps=eps,
         min_samples=min_samples,
         metric="precomputed",
-        n_jobs=-1,  # Use all available CPU cores
+        n_jobs=1,
     )
 
     cluster_labels = dbscan.fit_predict(distances)

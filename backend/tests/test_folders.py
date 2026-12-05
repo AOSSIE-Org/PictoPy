@@ -548,6 +548,60 @@ class TestFoldersAPI:
         assert states["folder-a"] == (True, True)
         assert states["folder-b"] == (True, False)
 
+    @patch("app.routes.folders.db_set_tagging_completed")
+    @patch("app.routes.folders.db_enable_ai_tagging_batch")
+    def test_enable_ai_tagging_clears_pending_flag_when_worker_future_fails(
+        self, mock_enable_batch, mock_set_tagging, client
+    ):
+        """Worker crashes must still clear taggingCompleted via the done callback."""
+        mock_enable_batch.return_value = 1
+        tagging_future: Future = Future()
+        client.app.state.executor.submit.return_value = tagging_future
+
+        response = client.post(
+            "/folders/enable-ai-tagging", json={"folder_ids": ["folder-1"]}
+        )
+
+        assert response.status_code == 200
+        mock_set_tagging.assert_called_once_with(False, ["folder-1"])
+
+        tagging_future.set_exception(RuntimeError("worker crashed"))
+        mock_set_tagging.assert_any_call(True, ["folder-1"])
+        assert mock_set_tagging.call_count == 2
+
+    @patch("app.routes.folders.db_set_tagging_completed")
+    @patch("app.routes.folders.folder_util_add_multiple_folder_trees")
+    @patch("app.routes.folders.folder_util_delete_obsolete_folders")
+    @patch("app.routes.folders.folder_util_get_filesystem_direct_child_folders")
+    @patch("app.routes.folders.db_get_direct_child_folders")
+    def test_sync_folder_clears_pending_flag_when_worker_future_fails(
+        self,
+        mock_db_children,
+        mock_fs_children,
+        mock_delete_obsolete,
+        mock_add_trees,
+        mock_set_tagging,
+        client,
+        tmp_path,
+    ):
+        """Sync worker crashes must clear taggingCompleted for synced folders."""
+        mock_db_children.return_value = []
+        mock_fs_children.return_value = []
+        mock_delete_obsolete.return_value = (0, [])
+        mock_add_trees.return_value = (1, [("child-1", str(tmp_path / "child"))])
+
+        sync_future: Future = Future()
+        client.app.state.executor.submit.return_value = sync_future
+
+        response = client.post(
+            "/folders/sync-folder",
+            json={"folder_id": "root-1", "folder_path": str(tmp_path)},
+        )
+
+        assert response.status_code == 200
+        sync_future.set_exception(RuntimeError("worker crashed"))
+        mock_set_tagging.assert_called_once_with(True, ["root-1", "child-1"])
+
     # ============================================================================
     # POST /folders/disable-ai-tagging - Disable AI Tagging Tests
     # ============================================================================
@@ -1422,6 +1476,14 @@ class TestFoldersUnit:
             "ai-on-other": False,
             "ai-off": False,
         }
+
+    def test_db_set_tagging_completed_uses_busy_timeout(self, test_db):
+        with patch(
+            "app.database.folders.sqlite3.connect", wraps=sqlite3.connect
+        ) as mock_connect:
+            db_set_tagging_completed(True, ["folder-1"])
+
+        mock_connect.assert_called_once_with(test_db, timeout=30.0)
 
     def test_db_get_folder_ids_by_path_prefix(self, test_db):
         conn = sqlite3.connect(test_db)

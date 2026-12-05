@@ -108,6 +108,22 @@ def _export_metadata(trigger: str) -> None:
         logger.error(f"Metadata export failed after {trigger}: {e}")
 
 
+def _finish_tagging_on_future_done(
+    future: Future, folder_ids: list[str] | None = None
+) -> None:
+    """Clear pending tagging flag if the worker crashed or was cancelled before finally."""
+    if future.cancelled():
+        logger.warning("Background tagging task was cancelled; clearing pending flag")
+        db_set_tagging_completed(True, folder_ids)
+        return
+    exc = future.exception()
+    if exc is not None:
+        logger.error(
+            f"Background tagging task failed ({exc}); clearing pending flag"
+        )
+        db_set_tagging_completed(True, folder_ids)
+
+
 def _queue_post_index_tagging_sweep(
     index_future: Future,
     app_state: State,
@@ -123,7 +139,12 @@ def _queue_post_index_tagging_sweep(
                 "Skipping post-index tagging sweep: indexing did not complete"
             )
             return
-        app_state.executor.submit(post_AI_tagging_enabled_sequence, folder_ids)
+        tagging_future = app_state.executor.submit(
+            post_AI_tagging_enabled_sequence, folder_ids
+        )
+        tagging_future.add_done_callback(
+            lambda future: _finish_tagging_on_future_done(future, folder_ids)
+        )
     except Exception as e:
         logger.error(f"Failed to queue post-index tagging sweep: {e}")
 
@@ -383,7 +404,14 @@ def enable_ai_tagging(
 
         executor: ProcessPoolExecutor = app_state.executor
         try:
-            executor.submit(post_AI_tagging_enabled_sequence, request.folder_ids)
+            tagging_future = executor.submit(
+                post_AI_tagging_enabled_sequence, request.folder_ids
+            )
+            tagging_future.add_done_callback(
+                lambda future: _finish_tagging_on_future_done(
+                    future, request.folder_ids
+                )
+            )
         except Exception:
             db_set_tagging_completed(True, request.folder_ids)
             raise
@@ -553,12 +581,19 @@ def sync_folder(request: SyncFolderRequest, app_state: State = Depends(get_state
             folder_path for folder_id, folder_path in added_folders_with_ids
         ]
 
+        synced_ids = [
+            request.folder_id,
+            *(added_id for added_id, _ in added_folders_with_ids),
+        ]
         executor: ProcessPoolExecutor = app_state.executor
-        executor.submit(
+        sync_future = executor.submit(
             post_sync_folder_sequence,
             request.folder_path,
             request.folder_id,
             added_folders_with_ids,
+        )
+        sync_future.add_done_callback(
+            lambda future: _finish_tagging_on_future_done(future, synced_ids)
         )
         # Step 4: Return comprehensive response
         return SyncFolderResponse(

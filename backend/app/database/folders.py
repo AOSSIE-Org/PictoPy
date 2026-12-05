@@ -522,7 +522,9 @@ def db_set_tagging_completed(
     if folder_ids is not None and not folder_ids:
         return 0
 
-    conn = sqlite3.connect(DATABASE_PATH)
+    # Higher timeout avoids dropping the completion update on transient write
+    # locks from concurrent indexing or API requests.
+    conn = sqlite3.connect(DATABASE_PATH, timeout=30.0)
     cursor = conn.cursor()
     try:
         if folder_ids is None:
