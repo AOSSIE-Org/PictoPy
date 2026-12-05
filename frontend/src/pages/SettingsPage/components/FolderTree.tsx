@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Trash2 } from 'lucide-react';
 
 import { ConfirmDialog } from '@/components/Dialog/ConfirmDialog';
 import { ProcessingLoader } from '@/components/Loader/ProcessingLoader';
 import { Progress } from '@/components/ui/progress';
 import { Switch } from '@/components/ui/switch';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { FolderDetails, isIndexingPending } from '@/types/Folder';
 import { FolderTaggingInfo } from '@/types/FolderStatus';
@@ -251,7 +252,7 @@ const FolderTree: React.FC<FolderTreeProps> = ({
             }}
             onContextMenu={(event) => handleContextMenu(event, folder)}
             className={cn(
-              'group/row focus-visible:border-ring relative z-10 flex w-full cursor-pointer items-center gap-2 overflow-hidden rounded-sm border border-transparent pr-16 transition-colors duration-150 select-none focus-visible:outline-none',
+              'group/row focus-visible:border-ring relative z-10 flex w-full cursor-pointer items-center gap-2 overflow-hidden rounded-sm border border-transparent pr-10 transition-colors duration-150 select-none focus-visible:outline-none',
               isRoot ? 'min-h-14 py-2' : 'min-h-11',
               isSelected && 'bg-ring/15',
               isCurrent && isSelected && 'border-ring',
@@ -369,6 +370,22 @@ const FolderTree: React.FC<FolderTreeProps> = ({
                 )}
               </div>
             </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label={`Delete folder ${folder.folder_path}`}
+              title="Delete"
+              disabled={actionsPending}
+              onClick={(event) => {
+                event.stopPropagation();
+                requestDelete([folder.folder_id]);
+              }}
+              onKeyDown={(event) => event.stopPropagation()}
+              className="absolute top-1/2 right-4 h-7 w-7 -translate-y-1/2 cursor-pointer text-gray-500 hover:border-red-300 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+            </Button>
           </div>
           {hasChildren && (
             <div
@@ -396,7 +413,7 @@ const FolderTree: React.FC<FolderTreeProps> = ({
   return (
     <>
       <div ref={containerRef} className="rounded-lg border">
-        <div className="text-muted-foreground bg-secondary dark:bg-background/30 flex items-center gap-2 rounded-t-lg border-b py-2.5 pr-20 pl-4 text-sm font-medium">
+        <div className="text-muted-foreground bg-secondary dark:bg-background/30 flex items-center gap-2 rounded-t-lg border-b py-2.5 pr-[54px] pl-4 text-sm font-medium">
           <span className="flex-1 pl-7">NAME</span>
           <div className="flex shrink-0 items-center gap-6 pl-4">
             <span className="w-28 shrink-0 text-left">FILES</span>
