@@ -43,7 +43,7 @@ describe('AITaggingFolderDialog', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Enable' }));
     });
 
-    expect(onConfirm).toHaveBeenCalledWith(true);
+    expect(onConfirm).toHaveBeenCalledWith(true, false);
   });
 
   test('can keep the change to the selected folder only', async () => {
@@ -55,7 +55,25 @@ describe('AITaggingFolderDialog', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Enable' }));
     });
 
-    expect(onConfirm).toHaveBeenCalledWith(false);
+    expect(onConfirm).toHaveBeenCalledWith(false, false);
+  });
+
+  test('starts from the saved default', () => {
+    renderDialog({ defaultIncludeSubfolders: false });
+
+    expect(screen.getByLabelText('Also enable 3 subfolders')).not.toBeChecked();
+  });
+
+  test('reports "Don\'t show again" when confirmed', async () => {
+    const onConfirm = jest.fn();
+    renderDialog({ onConfirm });
+
+    fireEvent.click(screen.getByLabelText("Don't show again"));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Enable' }));
+    });
+
+    expect(onConfirm).toHaveBeenCalledWith(true, true);
   });
 
   test('asks the same question when disabling', async () => {
@@ -70,7 +88,7 @@ describe('AITaggingFolderDialog', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Disable' }));
     });
 
-    expect(onConfirm).toHaveBeenCalledWith(true);
+    expect(onConfirm).toHaveBeenCalledWith(true, false);
   });
 
   test('cancel does not confirm', () => {

@@ -8,8 +8,13 @@ export interface AITaggingFolderDialogProps {
   subfolderCount: number;
   /** true enables AI tagging, false disables it. */
   enabled: boolean;
+  /** Starting state of the "Also … subfolders" checkbox. */
+  defaultIncludeSubfolders?: boolean;
   /** includeSubfolders=false leaves the subfolders' AI tagging unchanged. */
-  onConfirm: (includeSubfolders: boolean) => void | Promise<void>;
+  onConfirm: (
+    includeSubfolders: boolean,
+    dontShowAgain: boolean,
+  ) => void | Promise<void>;
 }
 
 const folderName = (path: string) =>
@@ -22,16 +27,21 @@ export const AITaggingFolderDialog: React.FC<AITaggingFolderDialogProps> = ({
   folderPath,
   subfolderCount,
   enabled,
+  defaultIncludeSubfolders = true,
   onConfirm,
 }) => {
-  const [includeSubfolders, setIncludeSubfolders] = useState(true);
+  const [includeSubfolders, setIncludeSubfolders] = useState(
+    defaultIncludeSubfolders,
+  );
+  const [dontShowAgain, setDontShowAgain] = useState(false);
   const name = folderName(folderPath);
   const plural = subfolderCount === 1 ? 'subfolder' : 'subfolders';
   const action = enabled ? 'enable' : 'disable';
 
   const handleOpenChange = (next: boolean) => {
     if (!next) {
-      setIncludeSubfolders(true);
+      setIncludeSubfolders(defaultIncludeSubfolders);
+      setDontShowAgain(false);
     }
     onOpenChange(next);
   };
@@ -48,7 +58,7 @@ export const AITaggingFolderDialog: React.FC<AITaggingFolderDialogProps> = ({
       }
       confirmLabel={enabled ? 'Enable' : 'Disable'}
       destructive={false}
-      onConfirm={() => onConfirm(includeSubfolders)}
+      onConfirm={() => onConfirm(includeSubfolders, dontShowAgain)}
       checkboxLabel={`Also ${action} ${subfolderCount} ${plural}`}
       checkboxChecked={includeSubfolders}
       onCheckboxChange={setIncludeSubfolders}
@@ -61,6 +71,8 @@ export const AITaggingFolderDialog: React.FC<AITaggingFolderDialogProps> = ({
             ? `AI tagging will be turned off for the ${subfolderCount} ${plural} too.`
             : `The ${plural} keep their current AI tagging setting.`
       }
+      dontShowAgainChecked={dontShowAgain}
+      onDontShowAgainChange={setDontShowAgain}
     />
   );
 };

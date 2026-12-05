@@ -428,6 +428,56 @@ describe('UserPreferencesCard video face detection', () => {
   });
 });
 
+describe('UserPreferencesCard AI tag subfolders', () => {
+  beforeEach(() => localStorage.clear());
+
+  // The card fetches model status on mount; settle it inside act.
+  const renderCard = () =>
+    act(async () => {
+      render(<UserPreferencesCard />);
+    });
+
+  it('is on by default and sits below Delete Subfolders', async () => {
+    await renderCard();
+
+    const toggle = screen.getByRole('switch', { name: 'AI Tag Subfolders' });
+    expect(toggle).toBeChecked();
+
+    const labels = screen.getAllByText(
+      /^(Delete From Computer|Delete Subfolders|AI Tag Subfolders)$/,
+    );
+    expect(labels.map((l) => l.textContent)).toEqual([
+      'Delete From Computer',
+      'Delete Subfolders',
+      'AI Tag Subfolders',
+    ]);
+  });
+
+  it('reflects and saves the setting', async () => {
+    const user = userEvent.setup();
+    await renderCard();
+
+    await user.click(screen.getByRole('switch', { name: 'AI Tag Subfolders' }));
+
+    expect(
+      screen.getByRole('switch', { name: 'AI Tag Subfolders' }),
+    ).not.toBeChecked();
+    expect(localStorage.getItem('pictopy:aiTagSubfolders')).toBe('false');
+  });
+
+  it('restores the AI-tagging dialog after "Don\'t show again"', async () => {
+    localStorage.setItem('pictopy:skipFolderAITaggingConfirmation', 'true');
+    const user = userEvent.setup();
+    await renderCard();
+
+    await user.click(screen.getByRole('switch', { name: 'AI Tag Subfolders' }));
+
+    expect(
+      localStorage.getItem('pictopy:skipFolderAITaggingConfirmation'),
+    ).toBeNull();
+  });
+});
+
 describe('UserPreferencesCard delete subfolders', () => {
   beforeEach(() => localStorage.clear());
 

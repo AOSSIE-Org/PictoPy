@@ -338,4 +338,71 @@ describe('FolderManagementCard AI tagging', () => {
     );
     expect(mockSetAITagging).toHaveBeenCalledWith(expect.any(Array), false);
   });
+
+  it('starts the dialog from the AI Tag Subfolders setting', async () => {
+    localStorage.setItem('pictopy:aiTagSubfolders', 'false');
+    const user = userEvent.setup();
+    render(<FolderManagementCard />);
+
+    await clickAITagging(user, 'parent');
+
+    expect(screen.getByLabelText('Also enable 2 subfolders')).not.toBeChecked();
+  });
+
+  it('skips the dialog after "Don\'t show again" and uses the saved default', async () => {
+    const user = userEvent.setup();
+    render(<FolderManagementCard />);
+
+    await clickAITagging(user, 'parent');
+    await user.click(screen.getByLabelText('Also enable 2 subfolders'));
+    await user.click(screen.getByLabelText("Don't show again"));
+    await user.click(screen.getByRole('button', { name: 'Enable' }));
+
+    expect(mockSetAITagging).toHaveBeenCalledWith(['parent'], true);
+    expect(localStorage.getItem('pictopy:aiTagSubfolders')).toBe('false');
+    mockSetAITagging.mockClear();
+
+    await clickAITagging(user, 'parent');
+
+    // No dialog; the saved default (only the selected folder) is applied.
+    expect(screen.queryByText('Enable AI tagging')).not.toBeInTheDocument();
+    expect(mockSetAITagging).toHaveBeenCalledWith(['parent'], true);
+  });
+
+  it('does not grant "Don\'t show again" when the new default fails to save', async () => {
+    localStorage.setItem('pictopy:aiTagSubfolders', 'true');
+    const realSetItem = Storage.prototype.setItem;
+    const setItemSpy = jest
+      .spyOn(Storage.prototype, 'setItem')
+      .mockImplementation(function (this: Storage, key: string, value: string) {
+        if (key === 'pictopy:aiTagSubfolders') throw new Error('quota');
+        return realSetItem.call(this, key, value);
+      });
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const user = userEvent.setup();
+    render(<FolderManagementCard />);
+
+    await clickAITagging(user, 'parent');
+    await user.click(screen.getByLabelText('Also enable 2 subfolders')); // parent only
+    await user.click(screen.getByLabelText("Don't show again"));
+    await user.click(screen.getByRole('button', { name: 'Enable' }));
+
+    // This action still follows what was chosen in the dialog.
+    expect(mockSetAITagging).toHaveBeenCalledWith(['parent'], true);
+    mockSetAITagging.mockClear();
+
+    await clickAITagging(user, 'parent');
+
+    // The old default must not apply without asking.
+    expect(
+      screen.getByLabelText('Also enable 2 subfolders'),
+    ).toBeInTheDocument();
+    expect(mockSetAITagging).not.toHaveBeenCalled();
+    expect(
+      localStorage.getItem('pictopy:skipFolderAITaggingConfirmation'),
+    ).toBeNull();
+
+    setItemSpy.mockRestore();
+    errorSpy.mockRestore();
+  });
 });

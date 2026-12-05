@@ -12,6 +12,12 @@ import {
   setSkipFolderDeleteConfirmationPreference,
 } from '@/hooks/useDeleteSubfoldersPreference';
 
+import {
+  getAITagSubfoldersPreference,
+  getSkipFolderAITaggingConfirmationPreference,
+  setAITagSubfoldersPreference,
+  setSkipFolderAITaggingConfirmationPreference,
+} from '@/hooks/useAITagSubfoldersPreference';
 import { useFolderOperations } from '@/hooks/useFolderOperations';
 import {
   FolderDetails,
@@ -95,19 +101,44 @@ const FolderManagementCard: React.FC = () => {
     }
 
     const folder = folders.find((f) => f.folder_id === folderIds[0]);
-    if (!folder || countSubfolders(folders, folder.folder_id) === 0) {
+    const subfolderIds = folder
+      ? collectSubfolderIds(folders, folder.folder_id)
+      : [];
+    if (!folder || subfolderIds.length === 0) {
       setAITagging(folderIds, enabled);
+      return;
+    }
+
+    // "Don't show again" applies the saved default without asking.
+    if (getSkipFolderAITaggingConfirmationPreference()) {
+      const includeSubfolders = getAITagSubfoldersPreference();
+      setAITagging(
+        includeSubfolders
+          ? [folder.folder_id, ...subfolderIds]
+          : [folder.folder_id],
+        enabled,
+      );
       return;
     }
 
     setFolderAITagging({ folder, enabled });
   };
 
-  const handleConfirmAITagging = (includeSubfolders: boolean) => {
+  const handleConfirmAITagging = (
+    includeSubfolders: boolean,
+    dontShowAgain: boolean,
+  ) => {
     if (!folderAITagging) {
       return;
     }
     const { folder, enabled } = folderAITagging;
+    // What was chosen in the dialog becomes the default for next time.
+    const defaultSaved = setAITagSubfoldersPreference(includeSubfolders);
+    // Grant the skip only if that default was saved; otherwise the old default
+    // would silently apply next time.
+    if (dontShowAgain && defaultSaved) {
+      setSkipFolderAITaggingConfirmationPreference(true);
+    }
     const folderIds = includeSubfolders
       ? [folder.folder_id, ...collectSubfolderIds(folders, folder.folder_id)]
       : [folder.folder_id];
@@ -171,6 +202,7 @@ const FolderManagementCard: React.FC = () => {
             folderAITagging.folder.folder_id,
           )}
           enabled={folderAITagging.enabled}
+          defaultIncludeSubfolders={getAITagSubfoldersPreference()}
           onConfirm={handleConfirmAITagging}
         />
       )}
