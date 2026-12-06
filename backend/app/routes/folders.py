@@ -612,11 +612,17 @@ def sync_folder(request: SyncFolderRequest, app_state: State = Depends(get_state
             request.folder_path
         )
 
-        # Step 2: Compare and identify differences
+        # Step 2: Compare and identify differences.
+        # A stored child linked via nearest-ancestor lookup is not an immediate
+        # filesystem child; only delete entries whose path no longer exists.
         filesystem_folder_set = set(filesystem_folders)
         db_folder_paths = {folder_path for folder_id, folder_path in db_child_folders}
 
-        folders_to_delete = db_folder_paths - filesystem_folder_set
+        folders_to_delete = {
+            folder_path
+            for folder_path in (db_folder_paths - filesystem_folder_set)
+            if not os.path.isdir(folder_path)
+        }
         folders_to_add = filesystem_folder_set - db_folder_paths
 
         # Step 3: Perform synchronization operations

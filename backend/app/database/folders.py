@@ -307,6 +307,35 @@ def db_update_parent_ids_for_subtree(
         conn.close()
 
 
+def db_update_folder_parent_ids(
+    parent_updates: List[Tuple[FolderId, Optional[FolderId]]],
+) -> int:
+    """
+    Update parent_folder_id for existing folders when nearest-ancestor links
+    are reconciled with newly added intermediate folders.
+    """
+    if not parent_updates:
+        return 0
+
+    conn = sqlite3.connect(DATABASE_PATH)
+    cursor = conn.cursor()
+    try:
+        cursor.execute("PRAGMA foreign_keys = ON;")
+        cursor.executemany(
+            "UPDATE folders SET parent_folder_id = ? WHERE folder_id = ?",
+            [(parent_id, folder_id) for folder_id, parent_id in parent_updates],
+        )
+        updated_count = cursor.rowcount
+        conn.commit()
+        return updated_count
+    except sqlite3.Error as e:
+        logger.error(f"Error updating folder parent IDs: {e}")
+        conn.rollback()
+        raise e
+    finally:
+        conn.close()
+
+
 def db_folder_exists(folder_path: FolderPath) -> bool:
     """
     Check if a folder exists in the database.

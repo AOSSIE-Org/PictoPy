@@ -14,6 +14,9 @@ from concurrent.futures import Future, ProcessPoolExecutor
 
 from app.routes.folders import router as folders_router
 from app.routes.folders import _curate_memories, post_AI_tagging_enabled_sequence
+from app.utils.folders import (
+    folder_util_delete_obsolete_folders,
+)
 
 from app.database.folders import (
     db_create_folders_table,
@@ -1838,3 +1841,132 @@ class TestFoldersIntegration:
 
         mock_enable_batch.assert_called_once_with(folder_ids)
         mock_delete_batch.assert_called_once_with(folder_ids, keep_subfolders=False)
+
+    def test_folder_util_delete_obsolete_folders_skips_existing_paths(
+        self, test_db, tmp_path
+    ):
+        """Registered folders whose paths still exist on disk must not be deleted."""
+        existing_dir = tmp_path / "photos" / "2024" / "trip"
+        existing_dir.mkdir(parents=True)
+        missing_dir = tmp_path / "photos" / "deleted"
+
+        db_insert_folders_batch(
+            [
+                ("id-trip", str(existing_dir), None, 1, True, True),
+                ("id-missing", str(missing_dir), None, 1, False, False),
+            ]
+        )
+
+        deleted_count, deleted_paths = folder_util_delete_obsolete_folders(
+            [
+                ("id-trip", str(existing_dir)),
+                ("id-missing", str(missing_dir)),
+            ],
+            {str(existing_dir), str(missing_dir)},
+        )
+
+        assert deleted_count == 1
+        assert deleted_paths == [str(missing_dir)]
+        assert db_get_folder_id_from_path(str(existing_dir)) == "id-trip"
+        assert db_get_folder_id_from_path(str(missing_dir)) is None
+
+    def test_sync_folder_preserves_nearest_ancestor_descendant_and_settings(
+        self, client, test_db, tmp_path
+    ):
+        """Syncing /photos must not delete or reset /photos/2024/trip when /photos/2024 is unregistered."""
+        photos = tmp_path / "photos"
+        year_2024 = photos / "2024"
+        trip = year_2024 / "trip"
+        day1 = trip / "day1"
+        new_day = trip / "new_day"
+        for d in (day1, new_day):
+            d.mkdir(parents=True)
+
+        db_insert_folders_batch(
+            [
+                ("id-photos", str(photos), None, 1, False, False),
+                ("id-trip", str(trip), "id-photos", 1, True, True),
+                ("id-day1", str(day1), "id-trip", 1, True, True),
+            ]
+        )
+
+        sync_future: Future = Future()
+        sync_future.set_result(True)
+        client.app.state.executor.submit.return_value = sync_future
+
+        response = client.post(
+            "/folders/sync-folder",
+            json={"folder_id": "id-photos", "folder_path": str(photos)},
+        )
+
+        assert response.status_code == 200
+        data = response.json()["data"]
+        assert data["deleted_count"] == 0
+        assert data["deleted_folders"] == []
+        assert data["added_count"] == 2
+        assert set(data["added_folders"]) == {str(year_2024), str(new_day)}
+
+        conn = sqlite3.connect(test_db)
+        try:
+            rows = {
+                row[1]: {
+                    "folder_id": row[0],
+                    "parent_folder_id": row[2],
+                    "AI_Tagging": bool(row[3]),
+                    "taggingCompleted": bool(row[4]),
+                }
+                for row in conn.execute(
+                    "SELECT folder_id, folder_path, parent_folder_id, AI_Tagging, taggingCompleted FROM folders"
+                )
+            }
+        finally:
+            conn.close()
+
+        year_2024_id = rows[str(year_2024)]["folder_id"]
+        assert rows[str(year_2024)]["parent_folder_id"] == "id-photos"
+        assert rows[str(year_2024)]["AI_Tagging"] is False
+        assert rows[str(year_2024)]["taggingCompleted"] is False
+
+        # Existing trip and its subtree survived with original IDs and settings
+        assert rows[str(trip)]["folder_id"] == "id-trip"
+        assert rows[str(trip)]["parent_folder_id"] == year_2024_id
+        assert rows[str(trip)]["AI_Tagging"] is True
+        assert rows[str(trip)]["taggingCompleted"] is True
+
+        assert rows[str(day1)]["folder_id"] == "id-day1"
+        assert rows[str(day1)]["parent_folder_id"] == "id-trip"
+        assert rows[str(day1)]["AI_Tagging"] is True
+        assert rows[str(day1)]["taggingCompleted"] is True
+
+        # Newly discovered child under existing trip links to id-trip
+        assert rows[str(new_day)]["parent_folder_id"] == "id-trip"
+
+    def test_sync_folder_deletes_nearest_ancestor_descendant_when_missing_on_disk(
+        self, client, test_db, tmp_path
+    ):
+        """A nearest-ancestor child whose path was actually deleted from disk is removed."""
+        photos = tmp_path / "photos"
+        photos.mkdir()
+        missing_trip = photos / "2024" / "trip"
+
+        db_insert_folders_batch(
+            [
+                ("id-photos", str(photos), None, 1, False, False),
+                ("id-trip", str(missing_trip), "id-photos", 1, True, True),
+            ]
+        )
+
+        sync_future: Future = Future()
+        sync_future.set_result(True)
+        client.app.state.executor.submit.return_value = sync_future
+
+        response = client.post(
+            "/folders/sync-folder",
+            json={"folder_id": "id-photos", "folder_path": str(photos)},
+        )
+
+        assert response.status_code == 200
+        data = response.json()["data"]
+        assert data["deleted_count"] == 1
+        assert data["deleted_folders"] == [str(missing_trip)]
+        assert db_get_folder_id_from_path(str(missing_trip)) is None
