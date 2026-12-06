@@ -406,3 +406,21 @@ class TestExclusionOutlivesItsFile:
 
         assert image_util_clear_gone_exclusions([FOLDER_ID]) == 0
         assert os.path.normcase(os.path.abspath(path)) in db_get_excluded_image_paths()
+
+    def test_a_folder_that_vanishes_after_the_access_check_keeps_the_exclusion(
+        self, library, test_db, monkeypatch
+    ):
+        """getsize says "not found" for an intact file when its folder drops out."""
+        path = self._remove_from_gallery(test_db)
+
+        def missing(_path):
+            raise FileNotFoundError(_path)
+
+        def unlistable(_path):
+            raise OSError("folder unavailable")
+
+        monkeypatch.setattr("app.utils.images.os.path.getsize", missing)
+        monkeypatch.setattr("app.utils.images.os.listdir", unlistable)
+
+        assert image_util_clear_gone_exclusions([FOLDER_ID]) == 0
+        assert os.path.normcase(os.path.abspath(path)) in db_get_excluded_image_paths()

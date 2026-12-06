@@ -129,6 +129,17 @@ def image_util_process_folder_images(
         return False
 
 
+def image_util_is_absent_from_listing(path: str) -> bool:
+    """True only if the file's folder can be listed and the file is not in it."""
+    try:
+        names = os.listdir(os.path.dirname(path))
+    except OSError:
+        return False
+    return os.path.normcase(os.path.basename(path)) not in {
+        os.path.normcase(name) for name in names
+    }
+
+
 def image_util_clear_gone_exclusions(folder_ids: List[FolderId]) -> int:
     """
     Forget gallery-only exclusions that no longer describe the file on disk.
@@ -153,7 +164,12 @@ def image_util_clear_gone_exclusions(folder_ids: List[FolderId]) -> int:
             try:
                 size_now: Optional[int] = os.path.getsize(path)
             except FileNotFoundError:
-                size_now = None  # gone: the directory above is readable
+                # The folder can vanish between the access check and here, which
+                # also reads as "not found". Only a listing that works and omits
+                # the file proves it is gone.
+                if not image_util_is_absent_from_listing(path):
+                    continue
+                size_now = None
             except OSError:
                 # Not proof the file is gone; keep the exclusion, retry next scan.
                 continue
