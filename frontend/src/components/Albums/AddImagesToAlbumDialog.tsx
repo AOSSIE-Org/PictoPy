@@ -49,7 +49,13 @@ export const AddImagesToAlbumDialog: React.FC<AddImagesToAlbumDialogProps> = ({
     mutationFn: (data: { image_ids: string[] }) =>
       addImagesToAlbum(albumId, data),
     // The list page shows a photo count per album, so it is stale after adding.
+    // The detail keys are invalidated in onSuccess, which runs even if this
+    // dialog unmounts before the request settles.
     autoInvalidateTags: ['albums'],
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['album', albumId] });
+      queryClient.invalidateQueries({ queryKey: ['album-images', albumId] });
+    },
   });
 
   useMutationFeedback(addImagesMutation, {
@@ -59,7 +65,6 @@ export const AddImagesToAlbumDialog: React.FC<AddImagesToAlbumDialogProps> = ({
     errorTitle: 'Error',
     errorMessage: 'Failed to add images. Please try again.',
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['album', albumId] });
       handleClose();
     },
   });

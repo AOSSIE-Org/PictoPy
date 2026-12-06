@@ -99,9 +99,18 @@ export const AlbumDetail = () => {
       albumId: string;
       imageIds: string[];
     }) => removeMultipleImagesFromAlbum(albumId, { image_ids: imageIds }),
-    // Both the list page and the detail header show a photo count, so both are stale now.
-    // 'albums' is invalidated here; ['album', albumId] is invalidated in onSuccess below.
+    // Both the list page and the detail header show a photo count. 'albums' is
+    // covered by autoInvalidateTags; the detail keys are invalidated in onSuccess,
+    // which runs even if this page unmounts before the removal settles.
     autoInvalidateTags: ['albums'],
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({
+        queryKey: ['album', variables.albumId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ['album-images', variables.albumId],
+      });
+    },
   });
 
   useMutationFeedback(removeImagesMutation, {
@@ -111,7 +120,6 @@ export const AlbumDetail = () => {
     errorTitle: 'Error',
     errorMessage: 'Failed to remove images. Please try again.',
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['album', albumId] });
       setSelectedImages(new Set());
       setIsSelectionMode(false);
       refetchImages();
