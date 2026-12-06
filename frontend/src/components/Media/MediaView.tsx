@@ -56,7 +56,6 @@ export function MediaView({
   const [showInfo, setShowInfo] = useState(false);
   const [showThumbnails, setShowThumbnails] = useState(false);
   const [resetSignal, setResetSignal] = useState(0);
-  // Holds the photo the dialog was opened for, so confirming cannot hit another.
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const isDeleteDialogOpen = pendingDeleteId !== null;
   const [deleteFromDevice, setDeleteFromDevice] = useState(false);
