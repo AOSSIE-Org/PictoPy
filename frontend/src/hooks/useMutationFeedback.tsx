@@ -77,6 +77,8 @@ export const useMutationFeedback = (
     onError,
   } = options;
 
+  // Held in refs so an inline callback, which is a new function every render,
+  // stays out of the effect deps below and cannot re-fire the dialog.
   const onSuccessRef = useRef(onSuccess);
   const onErrorRef = useRef(onError);
   onSuccessRef.current = onSuccess;
@@ -84,11 +86,8 @@ export const useMutationFeedback = (
 
   const { isPending, isSuccess, isError, error } = mutationState;
 
-  // Handle loading state. Gated on showLoading entirely -- not just for
-  // showLoader -- so a call with showLoading: false never touches the
-  // (global, single-owner) loader, even once its own isPending goes false.
-  // Otherwise a second feedback call for the same surface would hide a
-  // loader that a sibling call is still legitimately showing.
+  // The loader is global, so a call with showLoading: false must never touch it,
+  // or it would hide a loader a sibling call is still showing.
   useEffect(() => {
     if (!showLoading) return;
     if (isPending) {

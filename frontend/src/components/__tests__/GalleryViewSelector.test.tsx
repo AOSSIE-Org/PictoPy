@@ -14,14 +14,14 @@ describe('GalleryViewSelector', () => {
     expect(trigger).toHaveFocus();
     await user.keyboard('{ArrowDown}');
 
-    expect(screen.queryByRole('menuitemradio', { name: /River/ })).toBeNull();
-    expect(screen.queryByRole('menuitemradio', { name: /Square/ })).toBeNull();
-    expect(screen.getAllByRole('menuitemradio')).toHaveLength(3);
-    expect(screen.getByRole('menuitemradio', { name: /Small/ })).toBeTruthy();
-    expect(
-      screen.getByRole('menuitemradio', { name: /Medium/ }),
-    ).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByRole('menuitemradio', { name: /Large/ })).toBeTruthy();
+    expect(screen.queryByRole('menuitemradio')).toBeNull();
+    expect(screen.getAllByRole('menuitem')).toHaveLength(3);
+    expect(screen.getByRole('menuitem', { name: /Small/ })).toBeTruthy();
+    const mediumOption = screen.getByRole('menuitem', { name: /Medium/ });
+    expect(mediumOption.querySelector('.lucide-check')).toHaveClass(
+      'opacity-100',
+    );
+    expect(screen.getByRole('menuitem', { name: /Large/ })).toBeTruthy();
 
     await user.keyboard('{Enter}');
     expect(

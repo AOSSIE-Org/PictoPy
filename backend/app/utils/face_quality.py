@@ -24,7 +24,7 @@ def face_passes_quality_gate(
     if area < min_face_size:
         return False
 
-    # 3. Blur check
+    # 3. Blur check: a soft crop has low Laplacian variance.
     if face_crop.size == 0:
         return False
 

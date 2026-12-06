@@ -100,7 +100,7 @@ export const EditAlbumDialog: React.FC<EditAlbumDialogProps> = ({
       is_locked: formData.is_locked,
     };
 
-    // Add current password if album was originally locked (required by backend)
+    // The backend requires the current password to change a locked album.
     if (album.is_locked) {
       requestData.current_password = formData.current_password;
     }
