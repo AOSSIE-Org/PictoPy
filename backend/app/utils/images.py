@@ -27,6 +27,8 @@ from app.database.images import (
     db_delete_images_by_ids,
     db_exclude_and_delete_images,
     db_get_excluded_image_paths,
+    db_get_excluded_image_paths_by_folder_ids,
+    db_delete_excluded_image_paths,
 )
 from app.database.faces import db_insert_face_embeddings_by_image_id
 from app.models.FaceDetector import FaceDetector
@@ -75,6 +77,10 @@ def image_util_process_folder_images(
             [folder_id for _, folder_id, _ in folder_data]
         )
 
+        # An exclusion only means something while its file exists. Once the file
+        # is gone, a new photo saved under the same name is a different photo.
+        image_util_clear_gone_exclusions([folder_id for _, folder_id, _ in folder_data])
+
         # Photos the user removed from the gallery but kept on disk. Without this
         # the next sync-folder would import them straight back.
         excluded_paths = db_get_excluded_image_paths()
@@ -121,6 +127,46 @@ def image_util_process_folder_images(
     except Exception as e:
         logger.error(f"Error processing folders: {e}")
         return False
+
+
+def image_util_clear_gone_exclusions(folder_ids: List[FolderId]) -> int:
+    """
+    Forget gallery-only exclusions that no longer describe the file on disk.
+
+    The exclusion stops the scan re-importing a photo the user removed but kept.
+    It has to end when that photo does: if the file is deleted, or replaced by a
+    different one of another size, whatever is saved at the path next is a new
+    photo. A path only counts as gone when its folder can be listed, so an
+    unplugged drive or a temporarily unreadable folder clears nothing. Only the
+    size is compared, so a sync client touching the modified time doesn't bring
+    a removed photo back.
+
+    Returns:
+        The number of exclusions removed.
+    """
+    try:
+        stale = []
+        for path, size_when_excluded in db_get_excluded_image_paths_by_folder_ids(
+            folder_ids
+        ):
+            if not os.access(os.path.dirname(path), os.R_OK | os.X_OK):
+                continue
+            try:
+                size_now: Optional[int] = os.path.getsize(path)
+            except OSError:
+                size_now = None  # gone: the directory above is readable
+            if size_now is None or (
+                size_when_excluded is not None and size_now != size_when_excluded
+            ):
+                stale.append(path)
+        removed = db_delete_excluded_image_paths(stale)
+        if removed:
+            logger.info(f"Cleared {removed} exclusion(s) for deleted or replaced files")
+        return removed
+    except Exception as e:
+        # Worst case a new photo stays hidden until the next sync.
+        logger.error(f"Error clearing image exclusions: {e}")
+        return 0
 
 
 def image_util_process_untagged_images() -> bool:
