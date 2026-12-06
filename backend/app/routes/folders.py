@@ -1,4 +1,5 @@
 import os
+import uuid
 from concurrent.futures import Future, ProcessPoolExecutor
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -8,6 +9,7 @@ from app.database.folders import (
     INDEXING_COMPLETED,
     INDEXING_IN_PROGRESS,
     INDEXING_INTERRUPTED,
+    db_acquire_tagging_run,
     db_delete_folders_batch,
     db_disable_ai_tagging_batch,
     db_enable_ai_tagging_batch,
@@ -16,6 +18,7 @@ from app.database.folders import (
     db_get_all_folder_details,
     db_get_direct_child_folders,
     db_get_folder_ids_by_path_prefix,
+    db_release_tagging_run,
     db_set_tagging_completed,
     db_update_folder_indexing_status,
     db_update_parent_ids_for_subtree,
@@ -109,17 +112,35 @@ def _export_metadata(trigger: str) -> None:
 
 
 def _finish_tagging_on_future_done(
-    future: Future, folder_ids: list[str] | None = None
+    future: Future,
+    folder_ids: list[str] | None = None,
+    run_id: str | None = None,
 ) -> None:
-    """Clear pending tagging flag if the worker crashed or was cancelled before finally."""
+    """Release the run's claim once its future settles, however it settled."""
     if future.cancelled():
-        logger.warning("Background tagging task was cancelled; clearing pending flag")
-        db_set_tagging_completed(True, folder_ids)
-        return
-    exc = future.exception()
-    if exc is not None:
-        logger.error(f"Background tagging task failed ({exc}); clearing pending flag")
-        db_set_tagging_completed(True, folder_ids)
+        logger.warning("Background tagging task was cancelled; releasing its claim")
+    else:
+        exc = future.exception()
+        if exc is not None:
+            logger.error(f"Background tagging task failed ({exc}); releasing its claim")
+    # The worker releases in its own finally; releasing again is idempotent and
+    # covers a process that died before reaching it.
+    _release_tagging_run(run_id, folder_ids)
+
+
+def _release_tagging_run(run_id: str | None, folder_ids: list[str] | None) -> None:
+    """Drop this run's ownership, then complete only folders no run still owns."""
+    if run_id is not None:
+        db_release_tagging_run(run_id, folder_ids)
+    db_set_tagging_completed(True, folder_ids)
+
+
+def _start_tagging_run(folder_ids: list[str] | None) -> str:
+    """Accept a run and mark its folders pending before the worker starts."""
+    run_id = uuid.uuid4().hex
+    db_acquire_tagging_run(run_id, folder_ids)
+    db_set_tagging_completed(False, folder_ids)
+    return run_id
 
 
 def _queue_post_index_tagging_sweep(
@@ -137,11 +158,16 @@ def _queue_post_index_tagging_sweep(
                 "Skipping post-index tagging sweep: indexing did not complete"
             )
             return
-        tagging_future = app_state.executor.submit(
-            post_AI_tagging_enabled_sequence, folder_ids
-        )
+        run_id = _start_tagging_run(folder_ids)
+        try:
+            tagging_future = app_state.executor.submit(
+                post_AI_tagging_enabled_sequence, folder_ids, run_id
+            )
+        except Exception:
+            _release_tagging_run(run_id, folder_ids)
+            raise
         tagging_future.add_done_callback(
-            lambda future: _finish_tagging_on_future_done(future, folder_ids)
+            lambda future: _finish_tagging_on_future_done(future, folder_ids, run_id)
         )
     except Exception as e:
         logger.error(f"Failed to queue post-index tagging sweep: {e}")
@@ -193,12 +219,19 @@ def post_folder_add_sequence(folder_path: str, folder_id: str):
     return True
 
 
-def post_AI_tagging_enabled_sequence(folder_ids: list[str] | None = None):
+def post_AI_tagging_enabled_sequence(
+    folder_ids: list[str] | None = None, run_id: str | None = None
+):
     """
     Post-enabling AI tagging sequence.
     This function is called after AI tagging is enabled for a folder.
     It processes untagged images in the database.
     """
+    run_id = run_id or uuid.uuid4().hex
+    # Restore ownership at worker entry: another run may have finished between
+    # accepting this one and the worker actually starting.
+    db_acquire_tagging_run(run_id, folder_ids)
+    db_set_tagging_completed(False, folder_ids)
     try:
         ensure_ai_tagging_models()
         image_util_process_untagged_images()
@@ -222,22 +255,30 @@ def post_AI_tagging_enabled_sequence(folder_ids: list[str] | None = None):
         logger.error(f"Error in post processing after AI tagging was enabled: {e}")
         return False
     finally:
-        # Set even on failure. A folder that failed to tag is not still
-        # tagging, and leaving the flag clear would block memories forever.
-        # Scoped to this run so a concurrent enable keeps its own loader.
-        db_set_tagging_completed(True, folder_ids)
+        # A folder that failed to tag is not still tagging, but it stays
+        # pending while another accepted run still owns it.
+        _release_tagging_run(run_id, folder_ids)
     return True
 
 
 def post_sync_folder_sequence(
-    folder_path: str, folder_id: str, added_folders: list[tuple[str, str]]
+    folder_path: str,
+    folder_id: str,
+    added_folders: list[tuple[str, str]],
+    run_id: str | None = None,
 ):
     """
     Post-sync sequence for a folder.
     This function is called after a folder is synced.
     It processes images in the folder and updates the database.
     """
-    synced_ids: list[str] = []
+    synced_ids: list[str] = [
+        folder_id,
+        *(added_id for added_id, _ in added_folders),
+    ]
+    run_id = run_id or uuid.uuid4().hex
+    db_acquire_tagging_run(run_id, synced_ids)
+    db_set_tagging_completed(False, synced_ids)
     try:
         # Create folder data array
         folder_data = []
@@ -248,8 +289,6 @@ def post_sync_folder_sequence(
             folder_data.append((added_folder_path, added_folder_id, False))
 
         logger.info(f"Sync folder: {folder_data}")
-        synced_ids = [entry[1] for entry in folder_data]
-        db_set_tagging_completed(False, synced_ids)
         # Process images and videos in all folders
         image_util_process_folder_images(folder_data)
         video_util_process_folder_videos(folder_data)
@@ -273,7 +312,7 @@ def post_sync_folder_sequence(
         )
         return False
     finally:
-        db_set_tagging_completed(True, synced_ids)
+        _release_tagging_run(run_id, synced_ids)
     return True
 
 
@@ -394,24 +433,22 @@ def enable_ai_tagging(
 
         updated_count = db_enable_ai_tagging_batch(request.folder_ids)
 
-        # Set synchronously: the refetch after this response must already see
-        # tagging as running, or the pool task's boot time races it and the UI
-        # never shows progress. Scoped to request.folder_ids so already-tagged
-        # folders do not show a processing loader.
-        db_set_tagging_completed(False, request.folder_ids)
+        # Claim before submit: a second request for a shared folder must see an
+        # owner even while this one is still queued behind another run.
+        run_id = _start_tagging_run(request.folder_ids)
 
         executor: ProcessPoolExecutor = app_state.executor
         try:
             tagging_future = executor.submit(
-                post_AI_tagging_enabled_sequence, request.folder_ids
+                post_AI_tagging_enabled_sequence, request.folder_ids, run_id
             )
             tagging_future.add_done_callback(
                 lambda future: _finish_tagging_on_future_done(
-                    future, request.folder_ids
+                    future, request.folder_ids, run_id
                 )
             )
         except Exception:
-            db_set_tagging_completed(True, request.folder_ids)
+            _release_tagging_run(run_id, request.folder_ids)
             raise
 
         return UpdateAITaggingResponse(
@@ -583,15 +620,22 @@ def sync_folder(request: SyncFolderRequest, app_state: State = Depends(get_state
             request.folder_id,
             *(added_id for added_id, _ in added_folders_with_ids),
         ]
+        run_id = uuid.uuid4().hex
+        db_acquire_tagging_run(run_id, synced_ids)
         executor: ProcessPoolExecutor = app_state.executor
-        sync_future = executor.submit(
-            post_sync_folder_sequence,
-            request.folder_path,
-            request.folder_id,
-            added_folders_with_ids,
-        )
+        try:
+            sync_future = executor.submit(
+                post_sync_folder_sequence,
+                request.folder_path,
+                request.folder_id,
+                added_folders_with_ids,
+                run_id,
+            )
+        except Exception:
+            _release_tagging_run(run_id, synced_ids)
+            raise
         sync_future.add_done_callback(
-            lambda future: _finish_tagging_on_future_done(future, synced_ids)
+            lambda future: _finish_tagging_on_future_done(future, synced_ids, run_id)
         )
         # Step 4: Return comprehensive response
         return SyncFolderResponse(

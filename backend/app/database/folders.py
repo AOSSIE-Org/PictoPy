@@ -48,6 +48,22 @@ def db_create_folders_table() -> None:
             )
             """
         )
+        # One row per (run, folder) the run still owns. A folder stays pending
+        # until every run that claimed it has released it.
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS folder_tagging_runs (
+                run_id TEXT NOT NULL,
+                folder_id TEXT NOT NULL,
+                PRIMARY KEY (run_id, folder_id),
+                FOREIGN KEY (folder_id) REFERENCES folders(folder_id) ON DELETE CASCADE
+            )
+            """
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS ix_folder_tagging_runs_folder "
+            "ON folder_tagging_runs(folder_id)"
+        )
         conn.commit()
     finally:
         if conn is not None:
@@ -512,6 +528,79 @@ def db_get_direct_child_folders(parent_folder_id: str) -> List[Tuple[str, str]]:
         conn.close()
 
 
+def db_acquire_tagging_run(run_id: str, folder_ids: Optional[List[str]] = None) -> int:
+    """
+    Record that a tagging run owns these folders and mark them pending.
+
+    Omitting folder_ids claims every AI-tagged folder. A folder can be held by
+    several runs at once; it only reads as complete once all of them release it.
+    """
+    if folder_ids is not None and not folder_ids:
+        return 0
+
+    conn = sqlite3.connect(DATABASE_PATH, timeout=30.0)
+    cursor = conn.cursor()
+    try:
+        if folder_ids is None:
+            cursor.execute(
+                "INSERT OR IGNORE INTO folder_tagging_runs (run_id, folder_id) "
+                "SELECT ?, folder_id FROM folders WHERE AI_Tagging = 1",
+                (run_id,),
+            )
+            cursor.execute(
+                "UPDATE folders SET taggingCompleted = 0 WHERE AI_Tagging = 1"
+            )
+        else:
+            placeholders = ",".join("?" for _ in folder_ids)
+            cursor.execute(
+                f"INSERT OR IGNORE INTO folder_tagging_runs (run_id, folder_id) "
+                f"SELECT ?, folder_id FROM folders WHERE AI_Tagging = 1 "
+                f"AND folder_id IN ({placeholders})",
+                (run_id, *folder_ids),
+            )
+            cursor.execute(
+                f"UPDATE folders SET taggingCompleted = 0 WHERE AI_Tagging = 1 AND folder_id IN ({placeholders})",
+                folder_ids,
+            )
+        conn.commit()
+        return cursor.rowcount
+    except sqlite3.Error as e:
+        logger.error(f"Error claiming tagging run: {e}")
+        conn.rollback()
+        return 0
+    finally:
+        conn.close()
+
+
+def db_release_tagging_run(run_id: str, folder_ids: Optional[List[str]] = None) -> int:
+    """Drop one run's ownership; other runs holding the folder keep it pending."""
+    if folder_ids is not None and not folder_ids:
+        return 0
+
+    conn = sqlite3.connect(DATABASE_PATH, timeout=30.0)
+    cursor = conn.cursor()
+    try:
+        if folder_ids is None:
+            cursor.execute(
+                "DELETE FROM folder_tagging_runs WHERE run_id = ?", (run_id,)
+            )
+        else:
+            placeholders = ",".join("?" for _ in folder_ids)
+            cursor.execute(
+                f"DELETE FROM folder_tagging_runs WHERE run_id = ? "
+                f"AND folder_id IN ({placeholders})",
+                (run_id, *folder_ids),
+            )
+        conn.commit()
+        return cursor.rowcount
+    except sqlite3.Error as e:
+        logger.error(f"Error releasing tagging run: {e}")
+        conn.rollback()
+        return 0
+    finally:
+        conn.close()
+
+
 def db_set_tagging_completed(
     completed: bool, folder_ids: Optional[List[str]] = None
 ) -> int:
@@ -521,6 +610,7 @@ def db_set_tagging_completed(
     Pass folder_ids to flag only the folders a run actually covers; omitting it
     touches every AI-tagged folder. Scoping matters: the UI shows a loader for
     each pending folder, so a global pending flag makes unrelated folders spin.
+    Completion leaves a folder pending while any run still owns it.
     Returns the number of folders updated.
     """
     if folder_ids is not None and not folder_ids:
@@ -531,16 +621,33 @@ def db_set_tagging_completed(
     conn = sqlite3.connect(DATABASE_PATH, timeout=30.0)
     cursor = conn.cursor()
     try:
-        if folder_ids is None:
+        if completed:
+            unowned = (
+                "NOT EXISTS (SELECT 1 FROM folder_tagging_runs r "
+                "WHERE r.folder_id = folders.folder_id)"
+            )
+            if folder_ids is None:
+                cursor.execute(
+                    f"UPDATE folders SET taggingCompleted = 1 "
+                    f"WHERE AI_Tagging = 1 AND {unowned}"
+                )
+            else:
+                placeholders = ",".join("?" for _ in folder_ids)
+                cursor.execute(
+                    f"UPDATE folders SET taggingCompleted = 1 "
+                    f"WHERE AI_Tagging = 1 AND folder_id IN ({placeholders}) "
+                    f"AND {unowned}",
+                    folder_ids,
+                )
+        elif folder_ids is None:
             cursor.execute(
-                "UPDATE folders SET taggingCompleted = ? WHERE AI_Tagging = 1",
-                (1 if completed else 0,),
+                "UPDATE folders SET taggingCompleted = 0 WHERE AI_Tagging = 1"
             )
         else:
             placeholders = ",".join("?" for _ in folder_ids)
             cursor.execute(
-                f"UPDATE folders SET taggingCompleted = ? WHERE AI_Tagging = 1 AND folder_id IN ({placeholders})",
-                (1 if completed else 0, *folder_ids),
+                f"UPDATE folders SET taggingCompleted = 0 WHERE AI_Tagging = 1 AND folder_id IN ({placeholders})",
+                folder_ids,
             )
         conn.commit()
         return cursor.rowcount
@@ -571,6 +678,8 @@ def db_clear_stale_processing_flags() -> int:
     conn = sqlite3.connect(DATABASE_PATH)
     cursor = conn.cursor()
     try:
+        # No run from a previous session can still own a folder.
+        cursor.execute("DELETE FROM folder_tagging_runs")
         # One statement, not two: a folder that is both mid-tagging and
         # mid-index is one folder, and counting each flag would report two.
         cursor.execute(

@@ -36,6 +36,8 @@ from app.database.folders import (
     db_get_all_folders,
     db_find_parent_folder_id,
     db_set_tagging_completed,
+    db_acquire_tagging_run,
+    db_release_tagging_run,
 )
 from app.database.images import db_create_images_table
 from app.database.videos import db_create_videos_table
@@ -413,9 +415,11 @@ class TestFoldersAPI:
 
         # Indexing finishes -> catch-up sweep must be queued now, scoped to the added tree
         index_future.set_result(True)
-        app_state.executor.submit.assert_called_once_with(
-            post_AI_tagging_enabled_sequence, []
-        )
+        app_state.executor.submit.assert_called_once()
+        args = app_state.executor.submit.call_args.args
+        assert args[0] is post_AI_tagging_enabled_sequence
+        assert args[1] == []
+        assert isinstance(args[2], str)
 
     # ============================================================================
     # POST /folders/enable-ai-tagging - Enable AI Tagging Tests
@@ -514,9 +518,11 @@ class TestFoldersAPI:
 
         # Verify background processing was triggered with the same folder IDs
         app_state = client.app.state
-        app_state.executor.submit.assert_called_once_with(
-            post_AI_tagging_enabled_sequence, ["folder-1", "folder-2"]
-        )
+        app_state.executor.submit.assert_called_once()
+        args = app_state.executor.submit.call_args.args
+        assert args[0] is post_AI_tagging_enabled_sequence
+        assert args[1] == ["folder-1", "folder-2"]
+        assert isinstance(args[2], str)
 
     def test_enable_ai_tagging_scopes_pending_flag_to_requested_folders(
         self, client, test_db
@@ -1445,6 +1451,41 @@ class TestFoldersUnit:
         result = db_disable_ai_tagging_batch(["tmp"])
         assert result == 1
         mock_update_batch.assert_called_once_with(["tmp"], False)
+
+    def test_db_folder_stays_pending_while_another_run_owns_it(self, test_db):
+        db_insert_folders_batch([("shared", "/tmp/shared", None, 1, True, True)])
+
+        db_acquire_tagging_run("run-a", ["shared"])
+        db_acquire_tagging_run("run-b", ["shared"])
+
+        db_release_tagging_run("run-a", ["shared"])
+        assert db_set_tagging_completed(True, ["shared"]) == 0
+        conn = sqlite3.connect(test_db)
+        try:
+            pending = conn.execute(
+                "SELECT taggingCompleted FROM folders WHERE folder_id = 'shared'"
+            ).fetchone()[0]
+        finally:
+            conn.close()
+        assert pending == 0
+
+        db_release_tagging_run("run-b", ["shared"])
+        assert db_set_tagging_completed(True, ["shared"]) == 1
+
+    def test_db_releasing_a_run_twice_keeps_shared_folder_pending(self, test_db):
+        db_insert_folders_batch([("shared", "/tmp/shared", None, 1, True, True)])
+
+        db_acquire_tagging_run("run-a", ["shared"])
+        db_acquire_tagging_run("run-b", ["shared"])
+
+        # A worker failure releases in finally and again from the done callback.
+        db_release_tagging_run("run-a", ["shared"])
+        db_release_tagging_run("run-a", ["shared"])
+
+        assert db_set_tagging_completed(True, ["shared"]) == 0
+
+        db_release_tagging_run("run-b", ["shared"])
+        assert db_set_tagging_completed(True, ["shared"]) == 1
 
     def test_db_set_tagging_completed_scoped_only_updates_ai_tagged_folders(
         self, test_db
