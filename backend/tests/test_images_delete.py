@@ -17,6 +17,7 @@ from app.database.folders import db_create_folders_table
 from app.database.images import (
     db_create_images_table,
     db_delete_excluded_image_paths,
+    db_get_excluded_image_paths_by_folder_ids,
     db_get_excluded_image_paths,
 )
 from app.database.semantic_labels import db_create_semantic_labels_table
@@ -370,14 +371,22 @@ class TestExclusionOutlivesItsFile:
     def test_a_newer_exclusion_is_not_deleted_by_a_stale_cleanup(
         self, library, test_db
     ):
-        """Cleanup read the old exclusion, then the user removed the replacement."""
+        """Cleanup inspected the old exclusion, then the file was replaced by one
+        of the same size and the user removed that replacement from the gallery."""
         path = self._remove_from_gallery(test_db)
         key = os.path.normcase(os.path.abspath(path))
-        old_size = os.path.getsize(path)
-        inspected = [(key, old_size)]
+        inspected = [
+            (p, token)
+            for p, _, token in db_get_excluded_image_paths_by_folder_ids([FOLDER_ID])
+        ]
+        assert [p for p, _ in inspected] == [key]
 
+        with open(path, "rb") as photo:
+            original = photo.read()
         os.remove(path)
-        self._save_new_photo(path)
+        image_util_process_folder_images([(library, FOLDER_ID, False)])
+        with open(path, "wb") as photo:
+            photo.write(original)
         image_util_process_folder_images([(library, FOLDER_ID, False)])
         replacement_id = [row[0] for row in _rows(test_db) if row[1] == path][0]
         image_util_delete_images([replacement_id])

@@ -1,6 +1,7 @@
 # Standard library imports
 import os
 import sqlite3
+import uuid
 from typing import Any, Dict, List, Mapping, Set, Tuple, TypedDict, Union, Optional
 import json
 
@@ -173,15 +174,21 @@ def db_create_images_table() -> None:
             path TEXT PRIMARY KEY,
             folder_id TEXT,
             file_size INTEGER,
+            token TEXT,
             FOREIGN KEY (folder_id) REFERENCES folders(folder_id) ON DELETE CASCADE
         )
     """
     )
     # file_size lets a scan tell the removed photo from a different one saved
     # under the same name. NULL on rows from before it existed.
+    # token is unique to each exclusion, so a cleanup can delete the exact entry
+    # it inspected and not a newer one written for the same path.
     cursor.execute("PRAGMA table_info(excluded_image_paths)")
-    if "file_size" not in {row[1] for row in cursor.fetchall()}:
+    columns = {row[1] for row in cursor.fetchall()}
+    if "file_size" not in columns:
         cursor.execute("ALTER TABLE excluded_image_paths ADD COLUMN file_size INTEGER")
+    if "token" not in columns:
+        cursor.execute("ALTER TABLE excluded_image_paths ADD COLUMN token TEXT")
 
     conn.commit()
     conn.close()
@@ -670,11 +677,12 @@ def db_exclude_image_paths(entries: List[Tuple[ImagePath, Optional[FolderId]]]) 
     try:
         cursor.executemany(
             """
-            INSERT OR IGNORE INTO excluded_image_paths (path, folder_id, file_size)
-            VALUES (?, ?, ?)
+            INSERT OR IGNORE INTO excluded_image_paths
+                (path, folder_id, file_size, token)
+            VALUES (?, ?, ?, ?)
             """,
             [
-                (_normalise_path(path), folder_id, _file_size(path))
+                (_normalise_path(path), folder_id, _file_size(path), uuid.uuid4().hex)
                 for path, folder_id in entries
             ],
         )
@@ -724,11 +732,17 @@ def db_exclude_and_delete_images(
         if entries:
             cursor.executemany(
                 """
-                INSERT OR IGNORE INTO excluded_image_paths (path, folder_id, file_size)
-                VALUES (?, ?, ?)
+                INSERT OR IGNORE INTO excluded_image_paths
+                    (path, folder_id, file_size, token)
+                VALUES (?, ?, ?, ?)
                 """,
                 [
-                    (_normalise_path(path), folder_id, _file_size(path))
+                    (
+                        _normalise_path(path),
+                        folder_id,
+                        _file_size(path),
+                        uuid.uuid4().hex,
+                    )
                     for path, folder_id in entries
                 ],
             )
@@ -771,8 +785,8 @@ def db_get_excluded_image_paths() -> Set[ImagePath]:
 
 def db_get_excluded_image_paths_by_folder_ids(
     folder_ids: List[FolderId],
-) -> List[Tuple[str, Optional[int]]]:
-    """(path, size when excluded) for these folders; paths keyed like the scan."""
+) -> List[Tuple[str, Optional[int], Optional[str]]]:
+    """(path, size when excluded, token) for these folders; paths keyed like the scan."""
     if not folder_ids:
         return []
 
@@ -782,11 +796,11 @@ def db_get_excluded_image_paths_by_folder_ids(
     try:
         placeholders = ",".join("?" for _ in folder_ids)
         cursor.execute(
-            "SELECT path, file_size FROM excluded_image_paths "
+            "SELECT path, file_size, token FROM excluded_image_paths "
             f"WHERE folder_id IN ({placeholders})",
             folder_ids,
         )
-        return [(row[0], row[1]) for row in cursor.fetchall() if row[0]]
+        return [(row[0], row[1], row[2]) for row in cursor.fetchall() if row[0]]
     except sqlite3.Error as e:
         logger.error(f"Error getting excluded image paths by folder: {e}")
         return []
@@ -794,14 +808,15 @@ def db_get_excluded_image_paths_by_folder_ids(
         conn.close()
 
 
-def db_delete_excluded_image_paths(entries: List[Tuple[str, Optional[int]]]) -> int:
+def db_delete_excluded_image_paths(entries: List[Tuple[str, Optional[str]]]) -> int:
     """
     Drop exclusions so a file saved at one of these paths is scanned again.
 
-    Each entry is the (path, size) pair the caller inspected, as returned by
-    db_get_excluded_image_paths_by_folder_ids(). The delete only matches that
-    exact record, so an exclusion written after the inspection (the user removed
-    the replacement photo from the gallery) is left in place.
+    Each entry is the (path, token) of an exclusion the caller inspected, as
+    returned by db_get_excluded_image_paths_by_folder_ids(). The delete only
+    matches that exact exclusion, so one written after the inspection (the user
+    removed the replacement photo from the gallery) is left in place even if it
+    has the same path and size.
 
     Returns:
         The number of exclusions removed.
@@ -814,10 +829,10 @@ def db_delete_excluded_image_paths(entries: List[Tuple[str, Optional[int]]]) -> 
 
     try:
         removed = 0
-        for path, size in entries:
+        for path, token in entries:
             cursor.execute(
-                "DELETE FROM excluded_image_paths WHERE path = ? AND file_size IS ?",
-                (path, size),
+                "DELETE FROM excluded_image_paths WHERE path = ? AND token IS ?",
+                (path, token),
             )
             removed += cursor.rowcount
         conn.commit()

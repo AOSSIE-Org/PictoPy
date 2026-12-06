@@ -146,9 +146,8 @@ def image_util_clear_gone_exclusions(folder_ids: List[FolderId]) -> int:
     """
     try:
         stale = []
-        for path, size_when_excluded in db_get_excluded_image_paths_by_folder_ids(
-            folder_ids
-        ):
+        excluded = db_get_excluded_image_paths_by_folder_ids(folder_ids)
+        for path, size_when_excluded, token in excluded:
             if not os.access(os.path.dirname(path), os.R_OK | os.X_OK):
                 continue
             try:
@@ -161,7 +160,7 @@ def image_util_clear_gone_exclusions(folder_ids: List[FolderId]) -> int:
             if size_now is None or (
                 size_when_excluded is not None and size_now != size_when_excluded
             ):
-                stale.append((path, size_when_excluded))
+                stale.append((path, token))
         removed = db_delete_excluded_image_paths(stale)
         if removed:
             logger.info(f"Cleared {removed} exclusion(s) for deleted or replaced files")
