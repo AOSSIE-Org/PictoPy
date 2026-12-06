@@ -739,11 +739,16 @@ class TestMemoriesPreferences:
         assert response.status_code == 200
         assert response.json()["user_preferences"]["YOLO_model_size"] == "small"
 
-    def test_unrelated_update_repairs_corrupt_stored_preferences(self):
+    @pytest.mark.parametrize(
+        "min_images, expected_max", [(10, 30), (40, 40), ("40.0", 40)]
+    )
+    def test_unrelated_update_repairs_corrupt_stored_preferences(
+        self, min_images, expected_max
+    ):
         stored = {
             "user_preferences": {
                 "YOLO_model_size": "nano",
-                "memories": {"enabled": False, "min_images": 10, "max_images": 5},
+                "memories": {"enabled": False, "min_images": min_images, "max_images": 5},
             },
             "other_metadata": "preserved",
         }
@@ -767,11 +772,14 @@ class TestMemoriesPreferences:
         assert saved["user_preferences"]["GPU_Acceleration"] is False
         assert saved["user_preferences"]["memories"] == {
             "enabled": False,
-            "min_images": 10,
-            "max_images": 30,
+            "min_images": min_images,
+            "max_images": expected_max,
         }
         assert response.json()["user_preferences"]["YOLO_model_size"] == "nano"
-        assert response.json()["user_preferences"]["memories"]["max_images"] == 30
+        assert response.json()["user_preferences"]["memories"]["min_images"] == int(
+            float(min_images)
+        )
+        assert response.json()["user_preferences"]["memories"]["max_images"] == expected_max
 
     def test_patch_repairs_stored_memory_bounds_without_resetting_them(self):
         stored = {

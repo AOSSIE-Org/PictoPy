@@ -2,7 +2,7 @@ from copy import deepcopy
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from starlette.datastructures import State
 from app.database.metadata import db_get_metadata, db_update_metadata
 from app.logging.setup_logging import get_logger
@@ -63,7 +63,7 @@ def _repair_preferences(stored: Any) -> Dict[str, Any]:
                     memories = repaired.get("memories")
                     if isinstance(memories, dict):
                         defaults = UserPreferencesData().memories
-                        min_images = int(
+                        min_images = TypeAdapter(int).validate_python(
                             memories.get("min_images", defaults.min_images)
                         )
                         memories["max_images"] = max(defaults.max_images, min_images)
