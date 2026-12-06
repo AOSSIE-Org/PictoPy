@@ -1,8 +1,7 @@
-from copy import deepcopy
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import TypeAdapter, ValidationError
+from pydantic import ValidationError
 from starlette.datastructures import State
 from app.database.metadata import db_get_metadata, db_update_metadata
 from app.logging.setup_logging import get_logger
@@ -46,37 +45,19 @@ def _load_preferences(metadata: Optional[Dict[str, Any]]) -> UserPreferencesData
 
 
 def _repair_preferences(stored: Any) -> Dict[str, Any]:
-    """Discard invalid stored fields while keeping valid sibling values."""
+    """Drop invalid stored sections so they fall back to defaults."""
     if not isinstance(stored, dict):
         return {}
 
-    repaired = deepcopy(stored)
-    while True:
+    repaired: Dict[str, Any] = {}
+    for key, value in stored.items():
         try:
-            UserPreferencesData.model_validate(repaired)
-            return repaired
-        except ValidationError as error:
-            previous = deepcopy(repaired)
-            for issue in error.errors():
-                path = issue["loc"]
-                if path == ("memories",):
-                    memories = repaired.get("memories")
-                    if isinstance(memories, dict):
-                        defaults = UserPreferencesData().memories
-                        min_images = TypeAdapter(int).validate_python(
-                            memories.get("min_images", defaults.min_images)
-                        )
-                        memories["max_images"] = max(defaults.max_images, min_images)
-                    else:
-                        repaired.pop("memories", None)
-                    continue
-
-                parent = repaired
-                for key in path[:-1]:
-                    parent = parent[key]
-                parent.pop(path[-1], None)
-            if repaired == previous:
-                return repaired
+            UserPreferencesData.model_validate({key: value})
+        except ValidationError:
+            logger.warning("Resetting invalid stored preference %r to defaults", key)
+            continue
+        repaired[key] = value
+    return repaired
 
 
 @router.get(
@@ -122,18 +103,10 @@ def update_user_preferences(
 
         metadata = db_get_metadata() or {}
         current = metadata.get("user_preferences") or {}
-        if not isinstance(current, dict):
-            current = {}
-        merged = _deep_merge(current, updates)
-        # A patch can repair invalid stored values without resetting them.
-        try:
-            user_preferences = UserPreferencesData.model_validate(merged)
-        except ValueError:
-            repaired = _repair_preferences(current)
-            if repaired == current:
-                raise
-            merged = _deep_merge(repaired, updates)
-            user_preferences = UserPreferencesData.model_validate(merged)
+        # Repair storage before merging so a patch cannot revive hidden values.
+        repaired = _repair_preferences(current)
+        merged = _deep_merge(repaired, updates)
+        user_preferences = UserPreferencesData.model_validate(merged)
 
         metadata["user_preferences"] = merged
         if not db_update_metadata(metadata):
