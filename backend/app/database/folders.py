@@ -660,6 +660,27 @@ def db_set_tagging_completed(
         conn.close()
 
 
+def db_get_untagged_folder_ids() -> List[str]:
+    """AI-tagged folders with at least one image the untagged pass will visit."""
+    conn = sqlite3.connect(DATABASE_PATH)
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            """
+            SELECT DISTINCT i.folder_id
+            FROM images i
+            JOIN folders f ON i.folder_id = f.folder_id
+            WHERE f.AI_Tagging = 1 AND i.isTagged = 0
+            """
+        )
+        return [str(row[0]) for row in cursor.fetchall()]
+    except sqlite3.Error as e:
+        logger.error(f"Error getting folders with untagged images: {e}")
+        return []
+    finally:
+        conn.close()
+
+
 def db_clear_stale_processing_flags() -> int:
     """
     Clear processing flags left behind by a previous session.
