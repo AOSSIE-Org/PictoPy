@@ -124,4 +124,27 @@ describe('AlbumDetail', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     expect(screen.queryByText(/set as cover/i)).not.toBeInTheDocument();
   }, 30000);
+
+  test('resizes album photos with the shared thumbnail preference', async () => {
+    const user = userEvent.setup();
+    renderDetail();
+
+    await screen.findByAltText('i1.jpg');
+    const photoGrid = document.querySelector('[data-gallery-size]');
+    if (!(photoGrid instanceof HTMLElement)) {
+      throw new Error('Album photo grid missing');
+    }
+
+    for (const [size, minWidth, gap] of [
+      ['Small', '160px', '8px'],
+      ['Large', '288px', '24px'],
+      ['Medium', '224px', '16px'],
+    ]) {
+      await user.click(screen.getByRole('button', { name: 'Thumbnail size' }));
+      await user.click(screen.getByRole('menuitem', { name: size }));
+
+      expect(photoGrid.style.gridTemplateColumns).toContain(minWidth);
+      expect(photoGrid).toHaveStyle({ gap });
+    }
+  }, 30000);
 });

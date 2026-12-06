@@ -288,7 +288,7 @@ function Albums() {
       </div>
       <div className="flex-1 overflow-y-auto">
         {isLoading ? (
-          <GalleryGrid className="pb-6">
+          <GalleryGrid className="pb-6" size="medium">
             {Array.from({ length: 10 }).map((_, index) => (
               <AlbumCardSkeleton key={index} />
             ))}
@@ -296,7 +296,7 @@ function Albums() {
         ) : albums.length === 0 ? (
           <EmptyAlbumsState />
         ) : (
-          <GalleryGrid className="pb-6">
+          <GalleryGrid className="pb-6" size="medium">
             {sortedAlbums.map((album) => (
               <AlbumCard
                 key={album.id}
