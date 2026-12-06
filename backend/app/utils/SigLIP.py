@@ -14,13 +14,8 @@ def siglip_util_preprocess_image(img_path: str, resolution: int) -> np.ndarray |
     Returns a [3, R, R] float32 array or None if the image is corrupt/unreadable.
     """
     try:
-        # PIL bicubic (antialiased, Pillow>=9.1). Measured vs HF
-        # SiglipImageProcessor on real 4032x3024 photos: embedding cosine
-        # ~0.984 (HF uses an internal resampler that plain PIL resize does
-        # not reproduce; exact parity would require shipping transformers).
-        # Production is self-consistent: SIGLIP2_MATCH_THRESHOLD was tuned
-        # against THIS pipeline. Any future threshold/calibration work must
-        # use this function, not AutoImageProcessor.
+        # PIL bicubic is ~0.984 cosine to HF's SiglipImageProcessor (parity needs transformers).
+        # SIGLIP2_MATCH_THRESHOLD was tuned on this, so recalibrate with it, not HF's.
         with Image.open(img_path) as source:
             img = (
                 image_util_normalize_16bit_grayscale(source)
