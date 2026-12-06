@@ -368,7 +368,7 @@ describe('VideoPlayerOverlay', () => {
     },
   );
 
-  test('keeps the new video open when an earlier delete finishes', async () => {
+  test.each(['all', 'filtered'])('keeps new video open (%s)', async (view) => {
     let finishDelete = () => {};
     mockDeleteRequest.mockImplementationOnce(
       () =>
@@ -386,23 +386,25 @@ describe('VideoPlayerOverlay', () => {
     fireEvent.click(openDeleteDialog().getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(mockDeleteRequest).toHaveBeenCalledTimes(1));
 
+    const visibleIds = view === 'filtered' ? ['b', 'c'] : undefined;
+    const title = view === 'filtered' ? 'c.mp4' : 'b.mp4';
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     rerender(
       <QueryClientProvider client={queryClient}>
         <Provider store={store}>
-          <ConnectedOverlay />
+          <ConnectedOverlay visibleIds={visibleIds} />
         </Provider>
       </QueryClientProvider>,
     );
     act(() => {
       store.dispatch(setCurrentViewIndex(1));
     });
-    expect(screen.getByTestId('player-title')).toHaveTextContent('b.mp4');
+    expect(screen.getByTestId('player-title')).toHaveTextContent(title);
 
     await act(async () => finishDelete());
     await waitFor(() => {
       expect(store.getState().videos.videos).toEqual(videos.slice(1));
-      expect(screen.getByTestId('player-title')).toHaveTextContent('b.mp4');
+      expect(screen.getByTestId('player-title')).toHaveTextContent(title);
     });
   });
 

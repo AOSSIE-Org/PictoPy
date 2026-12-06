@@ -104,8 +104,17 @@ def db_bulk_insert_videos(
     video_records: List[VideoRecord], *, verify_sources: bool = False
 ) -> bool:
     """Insert multiple video records in a single transaction."""
+    return (
+        db_bulk_upsert_videos(video_records, verify_sources=verify_sources) is not None
+    )
+
+
+def db_bulk_upsert_videos(
+    video_records: List[VideoRecord], *, verify_sources: bool = False
+) -> Optional[List[VideoRecord]]:
+    """Return the records written by the transaction, or None on failure."""
     if not video_records:
-        return True
+        return []
 
     conn = _connect()
     cursor = conn.cursor()
@@ -118,8 +127,7 @@ def db_bulk_insert_videos(
             video_records = [
                 record for record in video_records if os.path.isfile(record["path"])
             ]
-        cursor.executemany(
-            """
+        upsert_sql = """
             INSERT INTO videos (id, path, folder_id, thumbnailPath, metadata, isTagged, captured_at)
             SELECT :id, :path, :folder_id, :thumbnailPath, :metadata, :isTagged, :captured_at
             WHERE NOT EXISTS (
@@ -138,21 +146,24 @@ def db_bulk_insert_videos(
                 -- the file, so NULL means "no capture date exists" and has to
                 -- overwrite a bad one a previous extractor guessed.
                 captured_at=excluded.captured_at
-            """,
-            [
+            """
+        written_records = []
+        for record in video_records:
+            cursor.execute(
+                upsert_sql,
                 {
                     **record,
                     "path_norm": os.path.normcase(os.path.abspath(record["path"])),
-                }
-                for record in video_records
-            ],
-        )
+                },
+            )
+            if cursor.rowcount:
+                written_records.append(record)
         conn.commit()
-        return True
+        return written_records
     except sqlite3.Error as e:
         logger.error(f"Error inserting video records: {e}")
         conn.rollback()
-        return False
+        return None
     finally:
         conn.close()
 

@@ -3,6 +3,7 @@ import videoReducer, {
   setCurrentViewIndex,
   closeVideoView,
   updateVideoFavoriteStatus,
+  removeVideos,
   clearVideos,
 } from '../videoSlice';
 import { Video } from '@/types/Media';
@@ -48,6 +49,30 @@ describe('videoSlice', () => {
     state = videoReducer(state, updateVideoFavoriteStatus('a'));
     expect(state.videos[0].isFavourite).toBe(false);
   });
+
+  test.each([
+    ['a', 'd'],
+    ['a', 'b'],
+  ])(
+    'keeps the same video selected when a stale deletion removes %s and %s',
+    (firstId, secondId) => {
+      const withVideos = videoReducer(
+        initialState,
+        setVideos(['a', 'b', 'c', 'd'].map(makeVideo)),
+      );
+      const opened = videoReducer(withVideos, setCurrentViewIndex(2));
+      const state = videoReducer(
+        opened,
+        removeVideos({
+          ids: [firstId, secondId],
+          remainingVisibleCount: 0,
+          viewRevision: withVideos.viewRevision,
+        }),
+      );
+
+      expect(state.videos[state.currentViewIndex]?.id).toBe('c');
+    },
+  );
 
   test('clearVideos empties the list and resets the index', () => {
     const withVideos = videoReducer(initialState, setVideos([makeVideo('a')]));

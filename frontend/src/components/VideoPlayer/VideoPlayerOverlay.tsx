@@ -62,16 +62,14 @@ export function VideoPlayerOverlay({ videos }: VideoPlayerOverlayProps) {
     latestView.current = { videos, currentIndex, viewRevision };
     if (
       currentIndex < 0 ||
-      previous.videos === videos ||
       previous.viewRevision !== viewRevision ||
-      previous.currentIndex !== currentIndex
+      (previous.videos === videos && previous.currentIndex === currentIndex)
     ) {
       return;
     }
 
-    // A delete from an older viewer can shift this list while it is open.
-    // Keep the same video selected if it is still present.
-    const previousId = previous.videos[currentIndex]?.id;
+    // The viewer can show a different order or subset than the library.
+    const previousId = previous.videos[previous.currentIndex]?.id;
     const index = videos.findIndex((video) => video.id === previousId);
     const nextIndex =
       index >= 0 ? index : Math.min(currentIndex, videos.length - 1);

@@ -58,7 +58,13 @@ const videoSlice = createSlice({
     ) {
       const { ids, remainingVisibleCount, viewRevision } = action.payload;
       const removed = new Set(ids);
-      state.videos = state.videos.filter((video) => !removed.has(video.id));
+      const { currentViewIndex } = state;
+      let removedBeforeSelection = 0;
+      state.videos = state.videos.filter((video, index) => {
+        const isRemoved = removed.has(video.id);
+        if (isRemoved && index < currentViewIndex) removedBeforeSelection += 1;
+        return !isRemoved;
+      });
       if (!state.videos.length) {
         state.currentViewIndex = -1;
       } else if (viewRevision === state.viewRevision) {
@@ -66,6 +72,11 @@ const videoSlice = createSlice({
         state.currentViewIndex = Math.min(
           state.currentViewIndex,
           remainingVisibleCount - 1,
+          state.videos.length - 1,
+        );
+      } else {
+        state.currentViewIndex = Math.min(
+          Math.max(-1, currentViewIndex - removedBeforeSelection),
           state.videos.length - 1,
         );
       }
