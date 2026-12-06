@@ -741,7 +741,10 @@ class TestMemoriesPreferences:
 
     def test_unrelated_update_repairs_corrupt_stored_preferences(self):
         stored = {
-            "user_preferences": {"memories": {"min_images": 10, "max_images": 5}},
+            "user_preferences": {
+                "YOLO_model_size": "nano",
+                "memories": {"enabled": False, "min_images": 10, "max_images": 5},
+            },
             "other_metadata": "preserved",
         }
         with (
@@ -760,6 +763,36 @@ class TestMemoriesPreferences:
         assert response.status_code == 200
         saved = update.call_args[0][0]
         assert saved["other_metadata"] == "preserved"
+        assert saved["user_preferences"]["YOLO_model_size"] == "nano"
         assert saved["user_preferences"]["GPU_Acceleration"] is False
-        assert "memories" not in saved["user_preferences"]
+        assert saved["user_preferences"]["memories"] == {
+            "enabled": False,
+            "min_images": 10,
+            "max_images": 30,
+        }
+        assert response.json()["user_preferences"]["YOLO_model_size"] == "nano"
         assert response.json()["user_preferences"]["memories"]["max_images"] == 30
+
+    def test_patch_repairs_stored_memory_bounds_without_resetting_them(self):
+        stored = {
+            "user_preferences": {
+                "YOLO_model_size": "nano",
+                "memories": {"min_images": 40, "max_images": 10},
+            }
+        }
+        with (
+            patch("app.routes.user_preferences.db_get_metadata", return_value=stored),
+            patch(
+                "app.routes.user_preferences.db_update_metadata", return_value=True
+            ) as update,
+        ):
+            response = client.put(
+                "/user_preferences/", json={"memories": {"max_images": 50}}
+            )
+
+        assert response.status_code == 200
+        saved = update.call_args[0][0]["user_preferences"]
+        assert saved["YOLO_model_size"] == "nano"
+        assert saved["memories"] == {"min_images": 40, "max_images": 50}
+        assert response.json()["user_preferences"]["memories"]["min_images"] == 40
+        assert response.json()["user_preferences"]["memories"]["max_images"] == 50
