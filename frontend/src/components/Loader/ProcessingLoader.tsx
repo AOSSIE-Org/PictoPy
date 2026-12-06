@@ -37,7 +37,12 @@ export const ProcessingLoader: React.FC<{
     </span>
     {showDetails && (
       <span className={cn('flex min-w-0 flex-col gap-1', children && 'w-36')}>
-        <span className="flex items-baseline justify-between gap-2">
+        <span
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          className="flex items-baseline justify-between gap-2"
+        >
           <span
             className="w-fit bg-clip-text text-[13px] font-medium text-transparent"
             style={{
