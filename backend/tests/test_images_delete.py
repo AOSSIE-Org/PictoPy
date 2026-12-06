@@ -16,6 +16,7 @@ from PIL import Image
 from app.database.folders import db_create_folders_table
 from app.database.images import (
     db_create_images_table,
+    db_delete_excluded_image_paths,
     db_get_excluded_image_paths,
 )
 from app.database.semantic_labels import db_create_semantic_labels_table
@@ -365,3 +366,34 @@ class TestExclusionOutlivesItsFile:
 
     def test_no_folders_is_a_no_op(self, library, test_db):
         assert image_util_clear_gone_exclusions([]) == 0
+
+    def test_a_newer_exclusion_is_not_deleted_by_a_stale_cleanup(
+        self, library, test_db
+    ):
+        """Cleanup read the old exclusion, then the user removed the replacement."""
+        path = self._remove_from_gallery(test_db)
+        key = os.path.normcase(os.path.abspath(path))
+        old_size = os.path.getsize(path)
+        inspected = [(key, old_size)]
+
+        os.remove(path)
+        self._save_new_photo(path)
+        image_util_process_folder_images([(library, FOLDER_ID, False)])
+        replacement_id = [row[0] for row in _rows(test_db) if row[1] == path][0]
+        image_util_delete_images([replacement_id])
+
+        assert db_delete_excluded_image_paths(inspected) == 0
+        assert key in db_get_excluded_image_paths()
+
+    def test_a_lookup_failure_other_than_missing_keeps_the_exclusion(
+        self, library, test_db, monkeypatch
+    ):
+        path = self._remove_from_gallery(test_db)
+
+        def failing_getsize(_path):
+            raise OSError("input/output error")
+
+        monkeypatch.setattr("app.utils.images.os.path.getsize", failing_getsize)
+
+        assert image_util_clear_gone_exclusions([FOLDER_ID]) == 0
+        assert os.path.normcase(os.path.abspath(path)) in db_get_excluded_image_paths()

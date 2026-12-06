@@ -153,12 +153,15 @@ def image_util_clear_gone_exclusions(folder_ids: List[FolderId]) -> int:
                 continue
             try:
                 size_now: Optional[int] = os.path.getsize(path)
-            except OSError:
+            except FileNotFoundError:
                 size_now = None  # gone: the directory above is readable
+            except OSError:
+                # Not proof the file is gone; keep the exclusion, retry next scan.
+                continue
             if size_now is None or (
                 size_when_excluded is not None and size_now != size_when_excluded
             ):
-                stale.append(path)
+                stale.append((path, size_when_excluded))
         removed = db_delete_excluded_image_paths(stale)
         if removed:
             logger.info(f"Cleared {removed} exclusion(s) for deleted or replaced files")

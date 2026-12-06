@@ -794,28 +794,32 @@ def db_get_excluded_image_paths_by_folder_ids(
         conn.close()
 
 
-def db_delete_excluded_image_paths(paths: List[str]) -> int:
+def db_delete_excluded_image_paths(entries: List[Tuple[str, Optional[int]]]) -> int:
     """
     Drop exclusions so a file saved at one of these paths is scanned again.
 
-    Args:
-        paths: Paths as returned by db_get_excluded_image_paths_by_folder_ids().
+    Each entry is the (path, size) pair the caller inspected, as returned by
+    db_get_excluded_image_paths_by_folder_ids(). The delete only matches that
+    exact record, so an exclusion written after the inspection (the user removed
+    the replacement photo from the gallery) is left in place.
 
     Returns:
         The number of exclusions removed.
     """
-    if not paths:
+    if not entries:
         return 0
 
     conn = _connect()
     cursor = conn.cursor()
 
     try:
-        cursor.executemany(
-            "DELETE FROM excluded_image_paths WHERE path = ?",
-            [(path,) for path in paths],
-        )
-        removed = cursor.rowcount
+        removed = 0
+        for path, size in entries:
+            cursor.execute(
+                "DELETE FROM excluded_image_paths WHERE path = ? AND file_size IS ?",
+                (path, size),
+            )
+            removed += cursor.rowcount
         conn.commit()
         return removed
     except sqlite3.Error as e:
