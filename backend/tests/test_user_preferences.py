@@ -738,3 +738,28 @@ class TestMemoriesPreferences:
 
         assert response.status_code == 200
         assert response.json()["user_preferences"]["YOLO_model_size"] == "small"
+
+    def test_unrelated_update_repairs_corrupt_stored_preferences(self):
+        stored = {
+            "user_preferences": {"memories": {"min_images": 10, "max_images": 5}},
+            "other_metadata": "preserved",
+        }
+        with (
+            patch("app.routes.user_preferences.db_get_metadata", return_value=stored),
+            patch(
+                "app.routes.user_preferences.db_update_metadata", return_value=True
+            ) as update,
+        ):
+            before = client.get("/user_preferences/")
+            response = client.put(
+                "/user_preferences/", json={"GPU_Acceleration": False}
+            )
+
+        assert before.status_code == 200
+        assert before.json()["user_preferences"]["memories"]["min_images"] == 5
+        assert response.status_code == 200
+        saved = update.call_args[0][0]
+        assert saved["other_metadata"] == "preserved"
+        assert saved["user_preferences"]["GPU_Acceleration"] is False
+        assert "memories" not in saved["user_preferences"]
+        assert response.json()["user_preferences"]["memories"]["max_images"] == 30
