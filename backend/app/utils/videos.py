@@ -1072,7 +1072,9 @@ def video_util_process_untagged_videos() -> bool:
                         continue
 
                     db_delete_frames_for_videos([video_id])
-                    db_bulk_insert_video_frames(frames)
+                    if not db_bulk_insert_video_frames(frames):
+                        video_util_remove_frame_directory(video_id)
+                        continue
                     total_frames += len(frames)
 
                     frame_class_ids = [
