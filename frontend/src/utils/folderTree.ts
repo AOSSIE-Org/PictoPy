@@ -38,13 +38,20 @@ export const buildFolderTree = (folders: FolderDetails[]): FolderTreeNode[] => {
 
   const roots: FolderTreeNode[] = [];
   for (const node of nodesByPath.values()) {
-    const segments = pathSegments(node.folder.folder_path);
+    const nodePath = node.folder.folder_path;
+    const segments = pathSegments(nodePath);
+    // A rebuilt ancestor has lost the drive or UNC prefix marker
+    // `isWindowsPath` searches for, so take the case rule from the full path.
+    const windows = isWindowsPath(nodePath);
     let parent: FolderTreeNode | undefined;
 
     // Only registered folders are shown, so nest under the nearest registered
     // ancestor and skip unregistered levels in between.
     for (let length = segments.length - 1; length > 0; length -= 1) {
-      parent = nodesByPath.get(pathKey(segments.slice(0, length).join('/')));
+      const ancestorKey = segments.slice(0, length).join('/');
+      parent = nodesByPath.get(
+        windows ? ancestorKey.toLowerCase() : ancestorKey,
+      );
       if (parent) {
         break;
       }

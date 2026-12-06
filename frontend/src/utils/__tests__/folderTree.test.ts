@@ -86,6 +86,33 @@ describe('buildFolderTree', () => {
     expect(pathsInTree(tree)).toEqual(['c:/photos', 'C:\\Photos\\2024']);
   });
 
+  it('nests POSIX folders under their registered parent', () => {
+    const tree = buildFolderTree([
+      folder('photos', '/tmp/Photos'),
+      folder('trip', '/tmp/Photos/Trip'),
+      folder('deep', '/tmp/Photos/2024/Trip'),
+    ]);
+
+    expect(tree).toHaveLength(1);
+    expect(tree[0].folder.folder_id).toBe('photos');
+    expect(
+      tree[0].children.map((node) => node.folder.folder_id).sort(),
+    ).toEqual(['deep', 'trip']);
+  });
+
+  it('nests UNC folders under their registered parent regardless of case', () => {
+    const tree = buildFolderTree([
+      folder('photos', '\\\\Server\\Share\\Photos'),
+      folder('trip', '\\\\server\\share\\photos\\Trip'),
+    ]);
+
+    expect(tree).toHaveLength(1);
+    expect(tree[0].folder.folder_id).toBe('photos');
+    expect(tree[0].children.map((node) => node.folder.folder_id)).toEqual([
+      'trip',
+    ]);
+  });
+
   it('keeps case-distinct POSIX paths as separate nodes', () => {
     const tree = buildFolderTree([
       folder('upper', '/Photos'),
@@ -135,5 +162,27 @@ describe('flattenFolderTree', () => {
       'photos',
       '2024',
     ]);
+  });
+
+  it('hides the children of a collapsed POSIX or UNC folder', () => {
+    const posixTree = buildFolderTree([
+      folder('photos', '/tmp/Photos'),
+      folder('trip', '/tmp/Photos/Trip'),
+    ]);
+    const uncTree = buildFolderTree([
+      folder('share', '\\\\Server\\Share'),
+      folder('photos', '\\\\Server\\Share\\Photos'),
+    ]);
+
+    expect(
+      flattenFolderTree(posixTree, new Set(['photos'])).map(
+        (row) => row.node.folder.folder_id,
+      ),
+    ).toEqual(['photos']);
+    expect(
+      flattenFolderTree(uncTree, new Set(['share'])).map(
+        (row) => row.node.folder.folder_id,
+      ),
+    ).toEqual(['share']);
   });
 });
