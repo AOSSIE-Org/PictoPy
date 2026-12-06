@@ -317,36 +317,42 @@ def add_folder(request: AddFolderRequest, app_state: State = Depends(get_state))
         if parent_folder_id is None:
             parent_folder_id = db_find_parent_folder_id(request.folder_path)
 
-        # Step 3b: A reused tree must not be parented under itself. Reject
-        # before any write, so the hierarchy is never changed.
+        # Step 3b: Reject a parent link that would create a cycle. Only a NULL
+        # parent is rewritten by db_update_parent_ids_for_subtree, so a reused
+        # root that already has a parent keeps it and nothing is validated.
         if folder_already_exists and parent_folder_id is not None:
-            root_prefix = request.folder_path.rstrip(os.sep) + os.sep
-            subtree_ids = {
-                sub_id
-                for sub_id, sub_path in db_get_folder_ids_by_path_prefix(
-                    request.folder_path
-                )
-                if sub_path == request.folder_path or sub_path.startswith(root_prefix)
-            }
-            if parent_folder_id in subtree_ids:
-                raise ValueError(
-                    "parent_folder_id cannot be the folder being added "
-                    "or one of its subfolders."
-                )
-
-            # Also check the stored parent links]
             root_id = existing_paths_before.get(request.folder_path)
             stored_parents = {row[0]: row[2] for row in db_get_all_folder_details()}
-            seen: set[str] = set()
-            ancestor: str | None = parent_folder_id
-            while ancestor is not None and ancestor not in seen:
-                if ancestor == root_id:
+
+            if root_id is not None and stored_parents.get(root_id) is None:
+                # Filesystem containment: the parent is the root or inside it
+                root_prefix = request.folder_path.rstrip(os.sep) + os.sep
+                subtree_ids = {
+                    sub_id
+                    for sub_id, sub_path in db_get_folder_ids_by_path_prefix(
+                        request.folder_path
+                    )
+                    if sub_path == request.folder_path
+                    or sub_path.startswith(root_prefix)
+                }
+                if parent_folder_id in subtree_ids:
                     raise ValueError(
                         "parent_folder_id cannot be the folder being added "
-                        "or one of its descendants."
+                        "or one of its subfolders."
                     )
-                seen.add(ancestor)
-                ancestor = stored_parents.get(ancestor)
+
+                # Stored links: walk up from the proposed parent, and reject
+                # if the chain reaches the root (A -> B -> A)
+                seen: set[str] = set()
+                ancestor: str | None = parent_folder_id
+                while ancestor is not None and ancestor not in seen:
+                    if ancestor == root_id:
+                        raise ValueError(
+                            "parent_folder_id cannot be the folder being added "
+                            "or one of its descendants."
+                        )
+                    seen.add(ancestor)
+                    ancestor = stored_parents.get(ancestor)
 
         # Step 4: Add folder tree (or missing subfolders) to database
         root_folder_id, folder_map = folder_util_add_folder_tree(
