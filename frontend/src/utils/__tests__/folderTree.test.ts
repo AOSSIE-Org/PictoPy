@@ -76,14 +76,22 @@ describe('buildFolderTree', () => {
     expect(pathsInTree(tree)).toEqual(['C:\\Photos', 'D:\\Media']);
   });
 
-  it('treats Windows folders that differ only by separator or case as one node', () => {
+  it('keeps every Windows folder ID when paths differ only by separator or case', () => {
     const tree = buildFolderTree([
       folder('first', 'C:\\Photos'),
       folder('second', 'c:/photos'),
       folder('child', 'C:\\Photos\\2024'),
     ]);
 
-    expect(pathsInTree(tree)).toEqual(['c:/photos', 'C:\\Photos\\2024']);
+    // Both registrations survive; the child nests under only one of them.
+    expect(pathsInTree(tree).sort()).toEqual([
+      'C:\\Photos',
+      'C:\\Photos\\2024',
+      'c:/photos',
+    ]);
+    const parents = tree.filter((node) => node.children.length > 0);
+    expect(parents).toHaveLength(1);
+    expect(parents[0].children[0].folder.folder_id).toBe('child');
   });
 
   it('nests POSIX folders under their registered parent', () => {

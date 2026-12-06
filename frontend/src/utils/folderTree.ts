@@ -38,7 +38,9 @@ export const buildFolderParentMap = (
   }
 
   const parentIds = new Map<string, string>();
-  for (const folder of foldersByPath.values()) {
+  // Iterate the folders, not the path map: equivalent paths still represent
+  // separate registered IDs that each need a parent.
+  for (const folder of folders) {
     const segments = pathSegments(folder.folder_path);
     // A rebuilt ancestor has lost the drive or UNC prefix marker
     // `isWindowsPath` searches for, so take the case rule from the full path.
@@ -59,23 +61,20 @@ export const buildFolderParentMap = (
 };
 
 export const buildFolderTree = (folders: FolderDetails[]): FolderTreeNode[] => {
-  const nodesByPath = new Map<string, FolderTreeNode>();
+  // One node per registered folder ID. Path keys only decide nesting; keying
+  // nodes by path would drop a folder whose path normalizes like another's.
+  const nodesById = new Map<string, FolderTreeNode>();
   for (const folder of folders) {
-    nodesByPath.set(pathKey(folder.folder_path), {
+    nodesById.set(folder.folder_id, {
       folder,
       totalFiles: (folder.image_count ?? 0) + (folder.video_count ?? 0),
       children: [],
     });
   }
 
-  const nodesById = new Map<string, FolderTreeNode>();
-  for (const node of nodesByPath.values()) {
-    nodesById.set(node.folder.folder_id, node);
-  }
-
   const parentIds = buildFolderParentMap(folders);
   const roots: FolderTreeNode[] = [];
-  for (const node of nodesByPath.values()) {
+  for (const node of nodesById.values()) {
     const parent = nodesById.get(parentIds.get(node.folder.folder_id) ?? '');
     if (parent) {
       parent.children.push(node);
