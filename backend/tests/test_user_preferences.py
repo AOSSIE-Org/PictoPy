@@ -730,14 +730,32 @@ class TestMemoriesPreferences:
         assert response.status_code == 400
 
     def test_corrupt_stored_preferences_fall_back_to_defaults(self):
-        with patch(
-            "app.routes.user_preferences.db_get_metadata",
-            return_value={"user_preferences": {"YOLO_model_size": "gigantic"}},
+        stored = {
+            "user_preferences": {
+                "YOLO_model_size": "gigantic",
+                "memories": {"enabled": False, "min_images": 8},
+            }
+        }
+        with (
+            patch("app.routes.user_preferences.db_get_metadata", return_value=stored),
+            patch(
+                "app.routes.user_preferences.db_update_metadata", return_value=True
+            ) as update,
         ):
             response = client.get("/user_preferences/")
+            update.assert_not_called()
+            saved = client.put(
+                "/user_preferences/", json={"GPU_Acceleration": False}
+            )
 
         assert response.status_code == 200
-        assert response.json()["user_preferences"]["YOLO_model_size"] == "small"
+        assert saved.status_code == 200
+        before = response.json()["user_preferences"]
+        after = saved.json()["user_preferences"]
+        assert before["YOLO_model_size"] == after["YOLO_model_size"] == "small"
+        assert before["memories"]["enabled"] is False
+        assert before["memories"]["min_images"] == 8
+        assert before["memories"] == after["memories"]
 
     @pytest.mark.parametrize("min_images", [10, 40, "40.0", 999])
     def test_unrelated_update_repairs_corrupt_stored_preferences(self, min_images):
@@ -764,6 +782,7 @@ class TestMemoriesPreferences:
             )
 
         assert before.status_code == 200
+        assert before.json()["user_preferences"]["YOLO_model_size"] == "nano"
         before_memories = before.json()["user_preferences"]["memories"]
         assert before_memories["min_images"] == 5
         assert before_memories["max_images"] == 30

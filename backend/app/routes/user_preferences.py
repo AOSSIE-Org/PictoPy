@@ -30,18 +30,9 @@ def _deep_merge(base: Dict[str, Any], updates: Dict[str, Any]) -> Dict[str, Any]
 
 
 def _load_preferences(metadata: Optional[Dict[str, Any]]) -> UserPreferencesData:
-    """
-    Build preferences from the stored blob, falling back to defaults.
-
-    Stored values predate newer fields and may be stale or hand-edited, so a
-    validation failure yields defaults rather than a 500.
-    """
+    """Build preferences using defaults only for invalid stored sections."""
     stored = (metadata or {}).get("user_preferences") or {}
-    try:
-        return UserPreferencesData.model_validate(stored)
-    except ValueError as e:
-        logger.warning(f"Stored user preferences are invalid, using defaults: {e}")
-        return UserPreferencesData()
+    return UserPreferencesData.model_validate(_repair_preferences(stored))
 
 
 def _repair_preferences(stored: Any) -> Dict[str, Any]:
