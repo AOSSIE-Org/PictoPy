@@ -1,3 +1,5 @@
+import { buildFolderParentMap } from '@/utils/folderTree';
+
 export interface FolderDetails {
   folder_id: string;
   folder_path: string;
@@ -35,15 +37,14 @@ export const collectSubfolderIds = (
   folderId: string,
 ): string[] => {
   const children = new Map<string, string[]>();
-  for (const f of folders) {
-    if (!f.parent_folder_id) continue;
-    const siblings = children.get(f.parent_folder_id);
-    if (siblings) siblings.push(f.folder_id);
-    else children.set(f.parent_folder_id, [f.folder_id]);
+  for (const [childId, parentId] of buildFolderParentMap(folders)) {
+    const siblings = children.get(parentId);
+    if (siblings) siblings.push(childId);
+    else children.set(parentId, [childId]);
   }
 
-  // Seeded with the selected folder so a parent cycle (A -> B -> A) ends
-  // instead of looping, and the folder never counts as its own subfolder.
+  // Path ancestry cannot cycle, but seeded with the selected folder so it
+  // never counts as its own subfolder.
   const visited = new Set<string>([folderId]);
   const stack = [...(children.get(folderId) ?? [])];
   const ids: string[] = [];

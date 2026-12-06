@@ -1393,6 +1393,18 @@ class TestFoldersUnit:
         result = db_find_parent_folder_id("/tmp/photos/2024")
         assert result == "parent-id"
 
+    def test_db_find_parent_folder_id_skips_unregistered_levels(self, test_db):
+        conn = sqlite3.connect(test_db)
+        conn.execute(
+            "INSERT INTO folders (folder_id, folder_path) VALUES (?, ?)",
+            ("parent-id", "/tmp/photos"),
+        )
+        conn.commit()
+        conn.close()
+
+        result = db_find_parent_folder_id("/tmp/photos/2024/Trip")
+        assert result == "parent-id"
+
     def test_db_find_parent_folder_id_not_found(self, test_db):
         # The fixture already yields an empty schema; nothing to seed here
         result = db_find_parent_folder_id("/tmp/photos/2024")

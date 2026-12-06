@@ -10,9 +10,9 @@ const mockDeleteFolder = jest.fn();
 const mockDeleteFolders = jest.fn();
 const mockSetAITagging = jest.fn();
 
-const folder = (id: string, parent?: string): FolderDetails => ({
+const folder = (id: string, path: string, parent?: string): FolderDetails => ({
   folder_id: id,
-  folder_path: `/${id}`,
+  folder_path: path,
   parent_folder_id: parent,
   last_modified_time: 0,
   AI_Tagging: false,
@@ -21,10 +21,10 @@ const folder = (id: string, parent?: string): FolderDetails => ({
 
 // /parent has two subfolders (a child and a grandchild), /solo has none.
 const defaultFolders = (): FolderDetails[] => [
-  folder('parent'),
-  folder('child', 'parent'),
-  folder('grandchild', 'child'),
-  folder('solo'),
+  folder('parent', '/parent'),
+  folder('child', '/parent/child', 'parent'),
+  folder('grandchild', '/parent/child/grandchild', 'child'),
+  folder('solo', '/solo'),
 ];
 
 let mockFolders = defaultFolders();
@@ -142,8 +142,8 @@ describe('FolderManagementCard folder deletion', () => {
     const user = userEvent.setup();
     render(<FolderManagementCard />);
 
-    // /child has a single subfolder (the grandchild); /parent has two levels.
-    await clickDelete(user, '/child');
+    // /parent/child has a single subfolder (the grandchild); /parent has two levels.
+    await clickDelete(user, '/parent/child');
     expect(screen.getByText('Also delete 1 subfolder')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
 

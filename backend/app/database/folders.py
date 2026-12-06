@@ -327,21 +327,22 @@ def db_folder_exists(folder_path: FolderPath) -> bool:
 
 def db_find_parent_folder_id(folder_path: FolderPath) -> Optional[FolderId]:
     """
-    Find the folder_id of the parent folder by checking if the parent path exists in the DB.
-    Returns the parent folder_id if found, None otherwise.
+    Find the nearest registered ancestor's folder_id, skipping unregistered
+    levels between it and folder_path. Returns None when no ancestor is stored.
     """
     parent_path = os.path.dirname(folder_path)
-    if not parent_path or parent_path == folder_path:  # Root directory
-        return None
-
     conn = sqlite3.connect(DATABASE_PATH)
     cursor = conn.cursor()
     try:
-        cursor.execute(
-            "SELECT folder_id FROM folders WHERE folder_path = ?", (parent_path,)
-        )
-        result = cursor.fetchone()
-        return result[0] if result else None
+        while parent_path and parent_path != folder_path:
+            cursor.execute(
+                "SELECT folder_id FROM folders WHERE folder_path = ?", (parent_path,)
+            )
+            result = cursor.fetchone()
+            if result:
+                return result[0]
+            folder_path, parent_path = parent_path, os.path.dirname(parent_path)
+        return None
     finally:
         conn.close()
 

@@ -1,4 +1,4 @@
-import { FolderDetails } from '@/types/Folder';
+import type { FolderDetails } from '@/types/Folder';
 
 export interface FolderTreeNode {
   folder: FolderDetails;
@@ -26,6 +26,38 @@ const pathKey = (path: string) =>
 // POSIX path ('/Photos') instead of a relative one ('Photos').
 const pathSegments = (path: string) => normalizePath(path).split('/');
 
+// Maps each registered folder to the nearest registered ancestor folder id,
+// skipping unregistered levels in between. Both the tree and the subfolder
+// actions use this so they never disagree about what is nested where.
+export const buildFolderParentMap = (
+  folders: FolderDetails[],
+): Map<string, string> => {
+  const foldersByPath = new Map<string, FolderDetails>();
+  for (const folder of folders) {
+    foldersByPath.set(pathKey(folder.folder_path), folder);
+  }
+
+  const parentIds = new Map<string, string>();
+  for (const folder of foldersByPath.values()) {
+    const segments = pathSegments(folder.folder_path);
+    // A rebuilt ancestor has lost the drive or UNC prefix marker
+    // `isWindowsPath` searches for, so take the case rule from the full path.
+    const windows = isWindowsPath(folder.folder_path);
+
+    for (let length = segments.length - 1; length > 0; length -= 1) {
+      const ancestorKey = segments.slice(0, length).join('/');
+      const ancestor = foldersByPath.get(
+        windows ? ancestorKey.toLowerCase() : ancestorKey,
+      );
+      if (ancestor) {
+        parentIds.set(folder.folder_id, ancestor.folder_id);
+        break;
+      }
+    }
+  }
+  return parentIds;
+};
+
 export const buildFolderTree = (folders: FolderDetails[]): FolderTreeNode[] => {
   const nodesByPath = new Map<string, FolderTreeNode>();
   for (const folder of folders) {
@@ -36,27 +68,15 @@ export const buildFolderTree = (folders: FolderDetails[]): FolderTreeNode[] => {
     });
   }
 
+  const nodesById = new Map<string, FolderTreeNode>();
+  for (const node of nodesByPath.values()) {
+    nodesById.set(node.folder.folder_id, node);
+  }
+
+  const parentIds = buildFolderParentMap(folders);
   const roots: FolderTreeNode[] = [];
   for (const node of nodesByPath.values()) {
-    const nodePath = node.folder.folder_path;
-    const segments = pathSegments(nodePath);
-    // A rebuilt ancestor has lost the drive or UNC prefix marker
-    // `isWindowsPath` searches for, so take the case rule from the full path.
-    const windows = isWindowsPath(nodePath);
-    let parent: FolderTreeNode | undefined;
-
-    // Only registered folders are shown, so nest under the nearest registered
-    // ancestor and skip unregistered levels in between.
-    for (let length = segments.length - 1; length > 0; length -= 1) {
-      const ancestorKey = segments.slice(0, length).join('/');
-      parent = nodesByPath.get(
-        windows ? ancestorKey.toLowerCase() : ancestorKey,
-      );
-      if (parent) {
-        break;
-      }
-    }
-
+    const parent = nodesById.get(parentIds.get(node.folder.folder_id) ?? '');
     if (parent) {
       parent.children.push(node);
     } else {

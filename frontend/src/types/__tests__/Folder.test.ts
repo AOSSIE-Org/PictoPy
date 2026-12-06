@@ -1,20 +1,19 @@
 import { FolderDetails, collectSubfolderIds, countSubfolders } from '../Folder';
 
-const folder = (id: string, parent?: string): FolderDetails => ({
+const folder = (id: string, path = `/${id}`): FolderDetails => ({
   folder_id: id,
-  folder_path: `/${id}`,
-  parent_folder_id: parent,
+  folder_path: path,
   last_modified_time: 0,
   AI_Tagging: false,
 });
 
 describe('countSubfolders', () => {
   const folders = [
-    folder('root'),
-    folder('a', 'root'),
-    folder('b', 'a'),
-    folder('c', 'a'),
-    folder('other'),
+    folder('root', '/root'),
+    folder('a', '/root/a'),
+    folder('b', '/root/a/b'),
+    folder('c', '/root/a/c'),
+    folder('other', '/other'),
   ];
 
   test('counts every level below the folder', () => {
@@ -31,11 +30,11 @@ describe('countSubfolders', () => {
 
 describe('collectSubfolderIds', () => {
   const folders = [
-    folder('root'),
-    folder('a', 'root'),
-    folder('b', 'a'),
-    folder('c', 'a'),
-    folder('other'),
+    folder('root', '/root'),
+    folder('a', '/root/a'),
+    folder('b', '/root/a/b'),
+    folder('c', '/root/a/c'),
+    folder('other', '/other'),
   ];
 
   test('returns every nested folder id', () => {
@@ -54,9 +53,13 @@ describe('collectSubfolderIds', () => {
     expect(collectSubfolderIds(folders, 'missing')).toEqual([]);
   });
 
-  test('stops at a parent cycle', () => {
-    const cycle = [folder('a', 'b'), folder('b', 'a')];
+  test('includes folders under unregistered intermediate levels', () => {
+    const sparse = [
+      folder('photos', '/photos'),
+      folder('trip', '/photos/2024/trip'),
+    ];
 
-    expect(collectSubfolderIds(cycle, 'a')).toEqual(['b']);
+    expect(collectSubfolderIds(sparse, 'photos')).toEqual(['trip']);
+    expect(countSubfolders(sparse, 'photos')).toBe(1);
   });
 });
