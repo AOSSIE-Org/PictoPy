@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Trash2 } from 'lucide-react';
 
-import { ConfirmDialog } from '@/components/Dialog/ConfirmDialog';
 import { ProcessingLoader } from '@/components/Loader/ProcessingLoader';
 import { Progress } from '@/components/ui/progress';
 import { Switch } from '@/components/ui/switch';
@@ -53,7 +52,6 @@ const FolderTree: React.FC<FolderTreeProps> = ({
   const [anchor, setAnchor] = useState<string | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<string[] | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const tree = useMemo(() => buildFolderTree(folders), [folders]);
@@ -191,10 +189,6 @@ const FolderTree: React.FC<FolderTreeProps> = ({
 
   const requestDelete = (folderIds: string[]) => {
     setMenu(null);
-    if (folderIds.length > 1) {
-      setPendingDelete(folderIds);
-      return;
-    }
     setSelected(new Set());
     setCurrent(null);
     onDelete(folderIds);
@@ -461,25 +455,6 @@ const FolderTree: React.FC<FolderTreeProps> = ({
           </button>
         </div>
       )}
-
-      <ConfirmDialog
-        open={pendingDelete !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setPendingDelete(null);
-          }
-        }}
-        title="Delete folders?"
-        description={`${pendingDelete?.length ?? 0} folders will be removed from your library.`}
-        confirmLabel="Delete"
-        onConfirm={() => {
-          if (pendingDelete) {
-            setSelected(new Set());
-            setCurrent(null);
-            onDelete(pendingDelete);
-          }
-        }}
-      />
     </>
   );
 };

@@ -7,6 +7,7 @@ import { useDeleteSubfoldersPreference } from '@/hooks/useDeleteSubfoldersPrefer
 import type { FolderDetails } from '@/types/Folder';
 
 const mockDeleteFolder = jest.fn();
+const mockDeleteFolders = jest.fn();
 const mockSetAITagging = jest.fn();
 
 const folder = (id: string, parent?: string): FolderDetails => ({
@@ -33,6 +34,7 @@ jest.mock('@/hooks/useFolderOperations', () => ({
     folders: mockFolders,
     setAITagging: mockSetAITagging,
     deleteFolder: mockDeleteFolder,
+    deleteFolders: mockDeleteFolders,
     actionsPending: false,
   }),
 }));
@@ -80,10 +82,26 @@ const clickDelete = (
 const confirmDelete = (user: ReturnType<typeof userEvent.setup>) =>
   user.click(screen.getByRole('button', { name: 'Delete' }));
 
+const deleteSelection = (
+  user: ReturnType<typeof userEvent.setup>,
+  paths: string[],
+) => {
+  fireEvent.click(screen.getByTitle(paths[0]));
+  paths.slice(1).forEach((path) => {
+    fireEvent.click(screen.getByTitle(path), { ctrlKey: true });
+  });
+  fireEvent.contextMenu(screen.getByTitle(paths[0]), {
+    clientX: 10,
+    clientY: 10,
+  });
+  return user.click(screen.getByRole('menuitem', { name: 'Delete' }));
+};
+
 beforeEach(() => {
   localStorage.clear();
   mockFolders = defaultFolders();
   mockDeleteFolder.mockClear();
+  mockDeleteFolders.mockClear();
   mockSetAITagging.mockClear();
 });
 
@@ -153,6 +171,55 @@ describe('FolderManagementCard folder deletion', () => {
     await confirmDelete(user);
 
     expect(mockDeleteFolder).toHaveBeenCalledWith('parent', false);
+  });
+
+  it('asks for the subfolder choice before deleting several folders', async () => {
+    const user = userEvent.setup();
+    render(<FolderManagementCard />);
+
+    await deleteSelection(user, ['/solo', '/parent']);
+
+    expect(screen.getByText('Delete folders')).toBeInTheDocument();
+    expect(screen.getByLabelText('Also delete 2 subfolders')).not.toBeChecked();
+    expect(mockDeleteFolders).not.toHaveBeenCalled();
+
+    await confirmDelete(user);
+
+    expect(mockDeleteFolders).toHaveBeenCalledWith(
+      expect.arrayContaining(['solo', 'parent']),
+      true,
+    );
+  });
+
+  it('deletes the subfolders of a bulk selection when asked', async () => {
+    localStorage.setItem('pictopy:deleteSubfolders', 'true');
+    const user = userEvent.setup();
+    render(<FolderManagementCard />);
+
+    await deleteSelection(user, ['/solo', '/parent']);
+
+    expect(screen.getByLabelText('Also delete 2 subfolders')).toBeChecked();
+    await confirmDelete(user);
+
+    expect(mockDeleteFolders).toHaveBeenCalledWith(
+      expect.arrayContaining(['solo', 'parent']),
+      false,
+    );
+  });
+
+  it('applies the saved setting to a bulk selection after "Don\'t show again"', async () => {
+    localStorage.setItem('pictopy:deleteSubfolders', 'true');
+    localStorage.setItem('pictopy:skipFolderDeleteConfirmation', 'true');
+    const user = userEvent.setup();
+    render(<FolderManagementCard />);
+
+    await deleteSelection(user, ['/solo', '/parent']);
+
+    expect(screen.queryByText('Delete folders')).not.toBeInTheDocument();
+    expect(mockDeleteFolders).toHaveBeenCalledWith(
+      expect.arrayContaining(['solo', 'parent']),
+      false,
+    );
   });
 
   it('remembers the choice made in the dialog as the new default', async () => {

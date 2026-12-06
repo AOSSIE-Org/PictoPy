@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@/test-utils';
+import { fireEvent, render, screen, within } from '@/test-utils';
 
 import { FolderDetails } from '@/types/Folder';
 import { FolderTaggingInfo } from '@/types/FolderStatus';
@@ -197,7 +197,7 @@ describe('FolderTree', () => {
     expect(screen.queryByText('Delete folders?')).not.toBeInTheDocument();
   });
 
-  it('confirms before deleting a multi-folder selection', async () => {
+  it('passes a multi-folder selection to the delete handler', () => {
     const { onDelete } = renderTree();
 
     fireEvent.click(rowFor('2024'));
@@ -208,18 +208,11 @@ describe('FolderTree', () => {
     });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
 
-    expect(screen.getByText('Delete folders?')).toBeInTheDocument();
-    expect(onDelete).not.toHaveBeenCalled();
-
-    const dialog = screen.getByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
-
-    await waitFor(() =>
-      expect(onDelete).toHaveBeenCalledWith(
-        expect.arrayContaining(['2024', 'archive']),
-      ),
+    expect(onDelete).toHaveBeenCalledWith(
+      expect.arrayContaining(['2024', 'archive']),
     );
     expect(onDelete.mock.calls[0][0]).toHaveLength(2);
+    expect(screen.queryByText('Delete folders?')).not.toBeInTheDocument();
   });
 
   it('toggles AI tagging from the row switch without selecting the row', () => {

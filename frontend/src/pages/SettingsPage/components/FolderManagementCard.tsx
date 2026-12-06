@@ -35,7 +35,7 @@ const FolderManagementCard: React.FC = () => {
   const { folders, setAITagging, deleteFolder, deleteFolders, actionsPending } =
     useFolderOperations();
   const { taggingStatus } = useLibraryProcessingStatus();
-  const [folderToDelete, setFolderToDelete] = useState<FolderDetails | null>(
+  const [folderIdsToDelete, setFolderIdsToDelete] = useState<string[] | null>(
     null,
   );
   const [folderAITagging, setFolderAITagging] = useState<{
@@ -64,34 +64,36 @@ const FolderManagementCard: React.FC = () => {
     };
   }, [queryClient]);
 
-  // Ask only when the list shows subfolders and the user hasn't opted out of
-  // the dialog. Otherwise the saved "Delete Subfolders" setting decides, also
-  // for a folder the cached list shows as a leaf: a subfolder may have been
-  // added since the list loaded, and it must not be cascaded away against the
-  // setting.
-  const handleDeleteClick = (folderIds: string[]) => {
-    // Several folders: FolderTree already asked for confirmation, so delete
-    // them under the saved "Delete Subfolders" setting.
-    if (folderIds.length !== 1) {
-      deleteFolders(folderIds, !getDeleteSubfoldersPreference());
-      return;
-    }
+  const selectedSubfolderIds = (folderIds: string[]): string[] => {
+    const ids = new Set(
+      folderIds.flatMap((id) => collectSubfolderIds(folders, id)),
+    );
+    folderIds.forEach((id) => ids.delete(id));
+    return [...ids];
+  };
 
-    // One folder: show the subfolder dialog only if it has subfolders and the
-    // user hasn't opted out.
-    const folder = folders.find((f) => f.folder_id === folderIds[0]);
-    const hasSubfolders = folder
-      ? countSubfolders(folders, folder.folder_id) > 0
-      : false;
-
-    if (
-      folder &&
-      hasSubfolders &&
-      !getSkipFolderDeleteConfirmationPreference()
-    ) {
-      setFolderToDelete(folder);
+  const removeFolders = (folderIds: string[], keepSubfolders: boolean) => {
+    if (folderIds.length === 1) {
+      deleteFolder(folderIds[0], keepSubfolders);
     } else {
-      deleteFolder(folderIds[0], !getDeleteSubfoldersPreference());
+      deleteFolders(folderIds, keepSubfolders);
+    }
+  };
+
+  // Ask about subfolders when a single folder has some, or for any bulk delete,
+  // unless the user opted out. Otherwise the saved "Delete Subfolders" setting
+  // decides, also for a folder the cached list shows as a leaf: a subfolder may
+  // have been added since the list loaded, and it must not be cascaded away
+  // against the setting.
+  const handleDeleteClick = (folderIds: string[]) => {
+    const shouldAsk =
+      !getSkipFolderDeleteConfirmationPreference() &&
+      (folderIds.length > 1 || selectedSubfolderIds(folderIds).length > 0);
+
+    if (shouldAsk) {
+      setFolderIdsToDelete(folderIds);
+    } else {
+      removeFolders(folderIds, !getDeleteSubfoldersPreference());
     }
   };
 
@@ -148,23 +150,27 @@ const FolderManagementCard: React.FC = () => {
   };
 
   const handleConfirmDelete = (
-    folder: FolderDetails,
+    folderIds: string[],
     deleteSubfolders: boolean,
     dontShowAgain: boolean,
   ) => {
-    // What was chosen in the dialog becomes the default for next time.
-    const defaultSaved = setDeleteSubfoldersPreference(deleteSubfolders);
-    // "Don't show again" lets later deletions run under the saved default, so
-    // grant it only if that default is the one chosen here. If the write failed
-    // the old default would silently apply to folders with subfolders.
-    if (dontShowAgain && defaultSaved) {
-      setSkipFolderDeleteConfirmationPreference(true);
+    // A dialog with no subfolder choice (bulk delete of leaves) must not
+    // overwrite the saved default.
+    if (selectedSubfolderIds(folderIds).length > 0) {
+      // What was chosen in the dialog becomes the default for next time.
+      const defaultSaved = setDeleteSubfoldersPreference(deleteSubfolders);
+      // "Don't show again" lets later deletions run under the saved default, so
+      // grant it only if that default is the one chosen here. If the write
+      // failed the old default would silently apply to folders with subfolders.
+      if (dontShowAgain && defaultSaved) {
+        setSkipFolderDeleteConfirmationPreference(true);
+      }
     }
     // Fire-and-forget on purpose, like the photo-delete dialog: the hook owns
     // the loading and error UI (useMutationFeedback), so the dialog doesn't
     // need the promise and closes right away. This deletion uses the choice
     // made in the dialog, whether or not it could be saved as the default.
-    deleteFolder(folder.folder_id, !deleteSubfolders);
+    removeFolders(folderIds, !deleteSubfolders);
   };
 
   return (
@@ -210,15 +216,23 @@ const FolderManagementCard: React.FC = () => {
         />
       )}
 
-      {folderToDelete && (
+      {folderIdsToDelete && (
         <DeleteFolderDialog
           open
-          onOpenChange={(open) => !open && setFolderToDelete(null)}
-          folderPath={folderToDelete.folder_path}
-          subfolderCount={countSubfolders(folders, folderToDelete.folder_id)}
+          onOpenChange={(open) => !open && setFolderIdsToDelete(null)}
+          folderPaths={folderIdsToDelete.map(
+            (id) =>
+              folders.find((folder) => folder.folder_id === id)?.folder_path ??
+              id,
+          )}
+          subfolderCount={selectedSubfolderIds(folderIdsToDelete).length}
           defaultDeleteSubfolders={getDeleteSubfoldersPreference()}
           onConfirm={(deleteSubfolders, dontShowAgain) =>
-            handleConfirmDelete(folderToDelete, deleteSubfolders, dontShowAgain)
+            handleConfirmDelete(
+              folderIdsToDelete,
+              deleteSubfolders,
+              dontShowAgain,
+            )
           }
         />
       )}
