@@ -86,6 +86,11 @@ def update_user_preferences(
 
         metadata = db_get_metadata() or {}
         current = metadata.get("user_preferences") or {}
+        try:
+            UserPreferencesData.model_validate(current)
+        except ValueError:
+            # Match GET's fallback before applying a patch to corrupt storage.
+            current = _load_preferences(metadata).model_dump(exclude_unset=True)
         merged = _deep_merge(current, updates)
 
         # Validate the merged result, not the patch: bounds like
