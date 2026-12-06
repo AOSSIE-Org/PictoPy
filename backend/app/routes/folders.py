@@ -135,7 +135,7 @@ def post_folder_add_sequence(
     This function is called after a folder is successfully added.
     It processes images in the folder and updates the database.
     """
-    folder_ids_and_paths = []
+    folder_ids_and_paths: list[tuple[str, str]] = []
     try:
         # Get all folder IDs and paths that match the root path prefix, or only
         # the newly added subfolders when an existing folder is re-added.
@@ -317,6 +317,23 @@ def add_folder(request: AddFolderRequest, app_state: State = Depends(get_state))
         if parent_folder_id is None:
             parent_folder_id = db_find_parent_folder_id(request.folder_path)
 
+        # Step 3b: A reused tree must not be parented under itself. Reject
+        # before any write, so the hierarchy is never changed.
+        if folder_already_exists and parent_folder_id is not None:
+            root_prefix = request.folder_path.rstrip(os.sep) + os.sep
+            subtree_ids = {
+                sub_id
+                for sub_id, sub_path in db_get_folder_ids_by_path_prefix(
+                    request.folder_path
+                )
+                if sub_path == request.folder_path or sub_path.startswith(root_prefix)
+            }
+            if parent_folder_id in subtree_ids:
+                raise ValueError(
+                    "parent_folder_id cannot be the folder being added "
+                    "or one of its subfolders."
+                )
+
         # Step 4: Add folder tree (or missing subfolders) to database
         root_folder_id, folder_map = folder_util_add_folder_tree(
             root_path=request.folder_path,
@@ -334,7 +351,7 @@ def add_folder(request: AddFolderRequest, app_state: State = Depends(get_state))
             [
                 (fid, fpath)
                 for fpath, (fid, _) in folder_map.items()
-                if fpath not in existing_paths_before
+                if existing_paths_before.get(fpath) != fid
             ]
             if folder_already_exists
             else None
