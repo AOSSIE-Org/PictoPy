@@ -334,6 +334,20 @@ def add_folder(request: AddFolderRequest, app_state: State = Depends(get_state))
                     "or one of its subfolders."
                 )
 
+            # Also check the stored parent links]
+            root_id = existing_paths_before.get(request.folder_path)
+            stored_parents = {row[0]: row[2] for row in db_get_all_folder_details()}
+            seen: set[str] = set()
+            ancestor: str | None = parent_folder_id
+            while ancestor is not None and ancestor not in seen:
+                if ancestor == root_id:
+                    raise ValueError(
+                        "parent_folder_id cannot be the folder being added "
+                        "or one of its descendants."
+                    )
+                seen.add(ancestor)
+                ancestor = stored_parents.get(ancestor)
+
         # Step 4: Add folder tree (or missing subfolders) to database
         root_folder_id, folder_map = folder_util_add_folder_tree(
             root_path=request.folder_path,
