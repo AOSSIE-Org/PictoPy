@@ -268,7 +268,7 @@ describe('FolderTree', () => {
     });
 
     const row = rowFor('Photos');
-    const spinner = within(row).getByRole('status');
+    const spinner = within(row).getAllByRole('status')[0];
     expect(spinner.textContent).not.toMatch(/Processing|\d+\.\d/);
     expect(within(row).queryByText('0')).not.toBeInTheDocument();
     expect(within(row).getByText('Indexing')).toBeInTheDocument();
@@ -281,7 +281,7 @@ describe('FolderTree', () => {
     expect(within(row).queryByText('Enabled')).not.toBeInTheDocument();
   });
 
-  it('treats interrupted indexing as not pending and follows tagging or enabled state', () => {
+  it('shows interrupted indexing separately from tagging state', () => {
     renderTree({
       folders: [
         folder('photos', 'C:\\Photos', {
@@ -302,14 +302,16 @@ describe('FolderTree', () => {
 
     const photosRow = rowFor('Photos');
     expect(within(photosRow).queryByText('Indexing')).not.toBeInTheDocument();
-    expect(within(photosRow).getByText('Processing')).toBeInTheDocument();
-    expect(within(photosRow).getByText('60%')).toBeInTheDocument();
-    expect(within(photosRow).getByRole('progressbar')).toBeInTheDocument();
+    expect(within(photosRow).queryByText('Processing')).not.toBeInTheDocument();
+    expect(
+      within(photosRow).getByText('Indexing was interrupted - sync to finish.'),
+    ).toBeInTheDocument();
 
     const childRow = rowFor('2024');
-    expect(within(childRow).queryByText('Indexing')).not.toBeInTheDocument();
-    expect(within(childRow).getByText('Enabled')).toBeInTheDocument();
-    expect(within(childRow).getByRole('switch')).toBeEnabled();
+    expect(
+      within(childRow).getByText('Indexing was interrupted - sync to finish.'),
+    ).toBeInTheDocument();
+    expect(within(childRow).queryByText('Enabled')).not.toBeInTheDocument();
   });
 
   it('disables the row switch while AI tagging is running', () => {

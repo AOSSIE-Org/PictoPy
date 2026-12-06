@@ -210,9 +210,14 @@ const FolderTree: React.FC<FolderTreeProps> = ({
       const isCollapsed = collapsed.has(folder.folder_id);
       const hasChildren = node.children.length > 0;
       const isIndexing = isIndexingPending(folder.indexing_status);
+      const isInterrupted = folder.indexing_status === 'interrupted';
       const isProcessing =
-        folder.AI_Tagging && folder.taggingCompleted === false && !isIndexing;
-      const isEnabled = folder.AI_Tagging && !isIndexing && !isProcessing;
+        folder.AI_Tagging &&
+        folder.taggingCompleted === false &&
+        !isIndexing &&
+        !isInterrupted;
+      const isEnabled =
+        folder.AI_Tagging && !isIndexing && !isProcessing && !isInterrupted;
       const taggingPercentage = Math.round(
         taggingStatus[folder.folder_id]?.tagging_percentage ?? 0,
       );
@@ -348,6 +353,11 @@ const FolderTree: React.FC<FolderTreeProps> = ({
                   disabled={actionsPending || isIndexing || isProcessing}
                 />
                 {isIndexing && <ProcessingLoader label="Indexing" />}
+                {isInterrupted && (
+                  <span className="text-xs font-medium text-amber-600 dark:text-amber-400">
+                    Indexing was interrupted - sync to finish.
+                  </span>
+                )}
                 {isProcessing && (
                   <ProcessingLoader percentage={taggingPercentage}>
                     <Progress
