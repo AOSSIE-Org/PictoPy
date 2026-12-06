@@ -21,7 +21,7 @@ import {
 } from '@/features/videoSelectors';
 import { setCurrentViewIndex, closeVideoView } from '@/features/videoSlice';
 import { useToggleVideoFav } from '@/hooks/useToggleVideoFav';
-import { useDeleteVideos } from '@/hooks/useDeleteVideos';
+import { useDeleteVideos } from '@/hooks/usedeleteimg&video';
 import {
   getDeleteFromComputerPreference,
   getSkipDeleteConfirmationPreference,
