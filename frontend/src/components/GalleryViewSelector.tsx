@@ -19,10 +19,8 @@ export function GalleryViewSelector() {
           variant="outline"
           size="sm"
           aria-label="Thumbnail size"
-          title="Thumbnail size"
         >
           <Grid2X2 className="mr-2 h-4 w-4" />
-          Thumbnail size:
           <ChevronDown className="ml-2 h-4 w-4" />
         </Button>
       </DropdownMenuTrigger>

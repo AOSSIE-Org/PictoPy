@@ -119,9 +119,11 @@ export const ChronologicalVideoGallery = ({
       {showTitle && (
         <div className="mt-6 mb-6 flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl font-bold">{title}</h1>
-          <div className="flex flex-wrap items-center gap-3">
+          <div
+            className={`flex flex-wrap items-center gap-3 ${titleRight ? '' : 'pr-4'}`}
+          >
             <GalleryViewSelector />
-            {titleRight && <div>{titleRight}</div>}
+            {titleRight && <div className="mr-4">{titleRight}</div>}
           </div>
         </div>
       )}
@@ -162,7 +164,7 @@ export const ChronologicalVideoGallery = ({
                 </div>
 
                 {/* Videos Grid */}
-                <GalleryGrid className="p-2">
+                <GalleryGrid className="justify-center p-2">
                   {vids.map((video) => {
                     const chronologicalIndex =
                       videoIndexMap.get(video.id) ?? -1;

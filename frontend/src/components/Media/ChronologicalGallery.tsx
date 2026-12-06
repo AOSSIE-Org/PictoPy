@@ -124,9 +124,11 @@ export const ChronologicalGallery = ({
         {showTitle && (
           <div className="mt-6 mb-6 flex flex-wrap items-center justify-between gap-3">
             <h1 className="text-2xl font-bold">{title}</h1>
-            <div className="flex flex-wrap items-center gap-3">
+            <div
+              className={`flex flex-wrap items-center gap-3 ${titleRight ? '' : 'pr-4'}`}
+            >
               <GalleryViewSelector />
-              {titleRight && <div>{titleRight}</div>}
+              {titleRight && <div className="mr-4">{titleRight}</div>}
             </div>
           </div>
         )}
@@ -167,7 +169,7 @@ export const ChronologicalGallery = ({
                   </div>
 
                   {/* Images Grid */}
-                  <GalleryGrid className="p-2">
+                  <GalleryGrid className="justify-center p-2">
                     {imgs.map((img) => {
                       const chronologicalIndex =
                         imageIndexMap.get(img.id) ?? -1;

@@ -135,15 +135,15 @@ describe('AlbumDetail', () => {
       throw new Error('Album photo grid missing');
     }
 
-    for (const [size, minWidth, gap] of [
+    for (const [size, tileSize, gap] of [
       ['Small', '160px', '8px'],
-      ['Large', '288px', '24px'],
+      ['Large', '288px', '8px'],
       ['Medium', '224px', '16px'],
     ]) {
       await user.click(screen.getByRole('button', { name: 'Thumbnail size' }));
       await user.click(screen.getByRole('menuitem', { name: size }));
 
-      expect(photoGrid.style.gridTemplateColumns).toContain(minWidth);
+      expect(photoGrid.style.gridTemplateColumns).toContain(tileSize);
       expect(photoGrid).toHaveStyle({ gap });
     }
   }, 30000);

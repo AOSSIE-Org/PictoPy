@@ -264,6 +264,11 @@ function Albums() {
         <h1 className="text-2xl font-bold">Albums</h1>
         <div className="flex flex-wrap items-center gap-3">
           <GalleryViewSelector />
+          <GallerySortDropdown
+            value={sortBy}
+            onValueChange={setSortBy}
+            options={ALBUM_SORT_OPTIONS}
+          />
           <Button
             variant="outline"
             size="sm"
@@ -275,11 +280,6 @@ function Albums() {
             />
             {isFetching ? 'Refreshing…' : 'Refresh'}
           </Button>
-          <GallerySortDropdown
-            value={sortBy}
-            onValueChange={setSortBy}
-            options={ALBUM_SORT_OPTIONS}
-          />
           <Button size="sm" onClick={() => setIsCreateDialogOpen(true)}>
             <Plus className="mr-2 h-4 w-4" />
             Create Album

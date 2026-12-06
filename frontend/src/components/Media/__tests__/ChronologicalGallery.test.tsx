@@ -114,6 +114,9 @@ describe.each([
       </div>,
       { preloadedState: { galleryView: { size: 'small' } } },
     );
+    const grids = document.querySelectorAll('[data-gallery-size]');
+    expect(grids.length).toBeGreaterThan(0);
+    grids.forEach((grid) => expect(grid).toHaveClass('justify-center'));
 
     await waitFor(() =>
       expect(onMonthOffsetsChange).toHaveBeenLastCalledWith(

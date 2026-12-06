@@ -11,9 +11,9 @@ interface GalleryGridProps extends PropsWithChildren {
 export function GalleryGrid({ children, className, size }: GalleryGridProps) {
   const [selectedSize] = useGalleryView();
   const gridSize = size ?? selectedSize;
-  const { minWidth, gap } = GALLERY_GRID_SIZES[gridSize];
+  const { tileSize, gap } = GALLERY_GRID_SIZES[gridSize];
   const style: CSSProperties = {
-    gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${minWidth}px), 1fr))`,
+    gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${tileSize}px), min(100%, ${tileSize}px)))`,
     gap: `${gap}px`,
   };
 

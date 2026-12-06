@@ -20,25 +20,30 @@ describe('GalleryGrid', () => {
     expect(grid).toHaveAttribute('data-gallery-size', 'medium');
     expect(grid).toHaveStyle({ gap: '16px' });
 
-    await user.click(screen.getByRole('button', { name: 'Thumbnail size' }));
+    const sizeSelector = screen.getByRole('button', {
+      name: 'Thumbnail size',
+    });
+    expect(sizeSelector).not.toHaveTextContent(/thumbnail size/i);
+
+    await user.click(sizeSelector);
     await user.click(screen.getByRole('menuitem', { name: /Small/ }));
 
     expect(grid).toHaveAttribute('data-gallery-size', 'small');
     expect(grid).toHaveStyle({ gap: '8px' });
-    expect(grid.style.gridTemplateColumns).toContain('160px');
+    expect(grid.style.gridTemplateColumns).toContain('min(100%, 160px)');
 
-    await user.click(screen.getByRole('button', { name: 'Thumbnail size' }));
+    await user.click(sizeSelector);
     await user.click(screen.getByRole('menuitem', { name: /Large/ }));
 
     expect(grid).toHaveAttribute('data-gallery-size', 'large');
-    expect(grid).toHaveStyle({ gap: '24px' });
-    expect(grid.style.gridTemplateColumns).toContain('288px');
+    expect(grid).toHaveStyle({ gap: '8px' });
+    expect(grid.style.gridTemplateColumns).toContain('min(100%, 288px)');
 
-    await user.click(screen.getByRole('button', { name: 'Thumbnail size' }));
+    await user.click(sizeSelector);
     await user.click(screen.getByRole('menuitem', { name: /Medium/ }));
 
     expect(grid).toHaveAttribute('data-gallery-size', 'medium');
     expect(grid).toHaveStyle({ gap: '16px' });
-    expect(grid.style.gridTemplateColumns).toContain('224px');
+    expect(grid.style.gridTemplateColumns).toContain('min(100%, 224px)');
   });
 });

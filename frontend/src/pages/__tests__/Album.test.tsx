@@ -139,13 +139,22 @@ describe('Albums page', () => {
     render(<AlbumsWithGlobalOverlays />);
 
     await screen.findByText('Trip');
+    const thumbnailButton = screen.getByRole('button', {
+      name: 'Thumbnail size',
+    });
+    const sortButton = screen.getByRole('button', { name: /sort by/i });
+    expect(
+      thumbnailButton.compareDocumentPosition(sortButton) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
     const albumGrid = document.querySelector('[data-gallery-size]');
     if (!(albumGrid instanceof HTMLElement)) {
       throw new Error('Album grid missing');
     }
 
     for (const size of ['Small', 'Large', 'Medium']) {
-      await user.click(screen.getByRole('button', { name: 'Thumbnail size' }));
+      await user.click(thumbnailButton);
       await user.click(
         screen.getByRole('menuitem', { name: new RegExp(size) }),
       );

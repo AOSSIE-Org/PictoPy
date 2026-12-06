@@ -30,9 +30,9 @@ export function useGalleryView(): [GallerySize, (size: GallerySize) => void] {
 
 export const GALLERY_GRID_SIZES: Record<
   GallerySize,
-  { minWidth: number; gap: number }
+  { tileSize: number; gap: number }
 > = {
-  small: { minWidth: 160, gap: 8 },
-  medium: { minWidth: 224, gap: 16 },
-  large: { minWidth: 288, gap: 24 },
+  small: { tileSize: 160, gap: 8 },
+  medium: { tileSize: 224, gap: 16 },
+  large: { tileSize: 288, gap: 8 },
 };

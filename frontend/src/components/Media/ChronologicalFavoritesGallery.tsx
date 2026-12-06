@@ -261,7 +261,7 @@ export const ChronologicalFavoritesGallery = ({
             <h1 className="text-2xl font-bold">{title}</h1>
             <div className="flex flex-wrap items-center gap-3">
               <GalleryViewSelector />
-              {titleRight && <div>{titleRight}</div>}
+              {titleRight && <div className="mr-4">{titleRight}</div>}
             </div>
           </div>
         )}
@@ -269,7 +269,7 @@ export const ChronologicalFavoritesGallery = ({
         {sortBy === 'custom' ? (
           // Flat grid in favourited order -- there's no natural month
           // grouping for "the order the user favourited things".
-          <GalleryGrid className="p-2">
+          <GalleryGrid className="justify-center p-2">
             {orderedItems.map(renderCard)}
           </GalleryGrid>
         ) : (
@@ -309,7 +309,7 @@ export const ChronologicalFavoritesGallery = ({
                     </div>
 
                     {/* Media Grid */}
-                    <GalleryGrid className="p-2">
+                    <GalleryGrid className="justify-center p-2">
                       {items.map(renderCard)}
                     </GalleryGrid>
                   </div>
