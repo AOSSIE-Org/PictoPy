@@ -76,7 +76,7 @@ describe('buildFolderTree', () => {
     expect(pathsInTree(tree)).toEqual(['C:\\Photos', 'D:\\Media']);
   });
 
-  it('treats folders that differ only by separator or case as one node', () => {
+  it('treats Windows folders that differ only by separator or case as one node', () => {
     const tree = buildFolderTree([
       folder('first', 'C:\\Photos'),
       folder('second', 'c:/photos'),
@@ -84,6 +84,30 @@ describe('buildFolderTree', () => {
     ]);
 
     expect(pathsInTree(tree)).toEqual(['c:/photos', 'C:\\Photos\\2024']);
+  });
+
+  it('keeps case-distinct POSIX paths as separate nodes', () => {
+    const tree = buildFolderTree([
+      folder('upper', '/Photos'),
+      folder('lower', '/photos'),
+      folder('child', '/Photos/2024'),
+    ]);
+
+    expect(tree.map((node) => node.folder.folder_id).sort()).toEqual([
+      'lower',
+      'upper',
+    ]);
+    const upper = tree.find((node) => node.folder.folder_id === 'upper');
+    const lower = tree.find((node) => node.folder.folder_id === 'lower');
+    expect(upper?.children.map((node) => node.folder.folder_id)).toEqual([
+      'child',
+    ]);
+    expect(lower?.children).toHaveLength(0);
+    expect(pathsInTree(tree).sort()).toEqual([
+      '/Photos',
+      '/Photos/2024',
+      '/photos',
+    ]);
   });
 });
 

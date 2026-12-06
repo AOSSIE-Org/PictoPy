@@ -14,12 +14,17 @@ export interface FolderTreeRow {
 const normalizePath = (path: string) =>
   path.replace(/\\/g, '/').replace(/\/+$/, '');
 
-const pathKey = (path: string) => normalizePath(path).toLowerCase();
+const isWindowsPath = (path: string) =>
+  /^[a-zA-Z]:[\\/]/.test(path) || path.startsWith('\\\\');
 
-const pathSegments = (path: string) =>
-  normalizePath(path)
-    .split('/')
-    .filter((segment) => segment.length > 0);
+// Windows paths are case-insensitive; POSIX paths may be case-sensitive, so
+// collapsing their case would merge distinct folders and drop one of them.
+const pathKey = (path: string) =>
+  isWindowsPath(path) ? normalizePath(path).toLowerCase() : normalizePath(path);
+
+// Keep the leading empty segment so joining an ancestor rebuilds an absolute
+// POSIX path ('/Photos') instead of a relative one ('Photos').
+const pathSegments = (path: string) => normalizePath(path).split('/');
 
 export const buildFolderTree = (folders: FolderDetails[]): FolderTreeNode[] => {
   const nodesByPath = new Map<string, FolderTreeNode>();
