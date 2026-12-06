@@ -8,6 +8,7 @@ import { DetailPageHeader } from '@/components/DetailPage/DetailPageHeader';
 import { MediaView } from '@/components/Media/MediaView';
 import { AddImagesToAlbumDialog } from '@/components/Albums/AddImagesToAlbumDialog';
 import { usePictoQuery, usePictoMutation } from '@/hooks/useQueryExtension';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   getAlbumById,
   getAlbumImages,
@@ -43,6 +44,7 @@ const ImageCardSkeleton: React.FC = () => (
 );
 
 export const AlbumDetail = () => {
+  const queryClient = useQueryClient();
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const location = useLocation();
@@ -97,7 +99,8 @@ export const AlbumDetail = () => {
       albumId: string;
       imageIds: string[];
     }) => removeMultipleImagesFromAlbum(albumId, { image_ids: imageIds }),
-    // The list page shows a photo count per album, so it is stale now too.
+    // Both the list page and the detail header show a photo count, so both are stale now.
+    // 'albums' is invalidated here; ['album', albumId] is invalidated in onSuccess below.
     autoInvalidateTags: ['albums'],
   });
 
@@ -108,6 +111,7 @@ export const AlbumDetail = () => {
     errorTitle: 'Error',
     errorMessage: 'Failed to remove images. Please try again.',
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['album', albumId] });
       setSelectedImages(new Set());
       setIsSelectionMode(false);
       refetchImages();

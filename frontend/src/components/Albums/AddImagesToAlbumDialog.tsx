@@ -20,7 +20,7 @@ import { AspectRatio } from '@/components/ui/aspect-ratio';
 import { Image } from '@/types/Media';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { Search, Check } from 'lucide-react';
-
+import { useQueryClient } from '@tanstack/react-query';
 export const AddImagesToAlbumDialog: React.FC<AddImagesToAlbumDialogProps> = ({
   isOpen,
   onClose,
@@ -31,6 +31,7 @@ export const AddImagesToAlbumDialog: React.FC<AddImagesToAlbumDialogProps> = ({
   const [selectedImages, setSelectedImages] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
   const [allImages, setAllImages] = useState<Image[]>([]);
+  const queryClient = useQueryClient();
 
   const { data: imagesData, isLoading } = usePictoQuery({
     queryKey: ['images'],
@@ -47,6 +48,8 @@ export const AddImagesToAlbumDialog: React.FC<AddImagesToAlbumDialogProps> = ({
   const addImagesMutation = usePictoMutation({
     mutationFn: (data: { image_ids: string[] }) =>
       addImagesToAlbum(albumId, data),
+    // The list page shows a photo count per album, so it is stale after adding.
+    autoInvalidateTags: ['albums'],
   });
 
   useMutationFeedback(addImagesMutation, {
@@ -56,6 +59,7 @@ export const AddImagesToAlbumDialog: React.FC<AddImagesToAlbumDialogProps> = ({
     errorTitle: 'Error',
     errorMessage: 'Failed to add images. Please try again.',
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['album', albumId] });
       handleClose();
     },
   });
