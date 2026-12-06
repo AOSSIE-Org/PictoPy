@@ -215,6 +215,24 @@ describe('FolderTree', () => {
     expect(screen.queryByText('Delete folders?')).not.toBeInTheDocument();
   });
 
+  it('focuses the context menu, navigates it, and restores focus to the row', () => {
+    renderTree();
+
+    const row = rowFor('2024');
+    row.focus();
+    fireEvent.contextMenu(row, { clientX: 10, clientY: 10 });
+
+    const deleteItem = screen.getByRole('menuitem', { name: 'Delete' });
+    expect(deleteItem).toHaveFocus();
+
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    expect(deleteItem).toHaveFocus();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(row).toHaveFocus();
+  });
+
   it('toggles AI tagging from the row switch without selecting the row', () => {
     const { onSetAITagging } = renderTree();
 

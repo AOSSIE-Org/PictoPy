@@ -53,6 +53,8 @@ const FolderTree: React.FC<FolderTreeProps> = ({
   const [current, setCurrent] = useState<string | null>(null);
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuTriggerRef = useRef<HTMLElement | null>(null);
 
   const tree = useMemo(() => buildFolderTree(folders), [folders]);
   const rows = useMemo(
@@ -89,11 +91,46 @@ const FolderTree: React.FC<FolderTreeProps> = ({
     if (!menu) {
       return;
     }
+    const menuItems = () =>
+      Array.from(
+        menuRef.current?.querySelectorAll<HTMLElement>(
+          '[role="menuitem"]:not([disabled])',
+        ) ?? [],
+      );
+    (menuItems()[0] ?? menuRef.current)?.focus();
+
     const close = () => setMenu(null);
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault();
         close();
+        return;
       }
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+        return;
+      }
+      const items = menuItems();
+      if (items.length === 0) {
+        return;
+      }
+      event.preventDefault();
+      if (event.key === 'Home') {
+        items[0].focus();
+        return;
+      }
+      if (event.key === 'End') {
+        items[items.length - 1].focus();
+        return;
+      }
+      const current = items.indexOf(document.activeElement as HTMLElement);
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      const next =
+        current === -1
+          ? step === 1
+            ? 0
+            : items.length - 1
+          : (current + step + items.length) % items.length;
+      items[next].focus();
     };
     window.addEventListener('pointerdown', close);
     window.addEventListener('keydown', handleKeyDown);
@@ -102,6 +139,10 @@ const FolderTree: React.FC<FolderTreeProps> = ({
       window.removeEventListener('pointerdown', close);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('scroll', close, true);
+      const trigger = menuTriggerRef.current;
+      if (trigger?.isConnected) {
+        trigger.focus();
+      }
     };
   }, [menu]);
 
@@ -171,6 +212,7 @@ const FolderTree: React.FC<FolderTreeProps> = ({
     folder: FolderDetails,
   ) => {
     event.preventDefault();
+    menuTriggerRef.current = event.currentTarget as HTMLElement;
     const folderIds = selected.has(folder.folder_id)
       ? [...selected]
       : [folder.folder_id];
@@ -439,10 +481,12 @@ const FolderTree: React.FC<FolderTreeProps> = ({
 
       {menu && (
         <div
+          ref={menuRef}
           role="menu"
+          tabIndex={-1}
           style={{ top: menu.y, left: menu.x }}
           onPointerDown={(event) => event.stopPropagation()}
-          className="bg-popover text-popover-foreground fixed z-50 min-w-44 rounded-md border p-1 shadow-md"
+          className="bg-popover text-popover-foreground fixed z-50 min-w-44 rounded-md border p-1 shadow-md focus:outline-none"
         >
           <div
             className="text-muted-foreground truncate px-2 py-1 text-xs font-medium"
