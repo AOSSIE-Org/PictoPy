@@ -44,7 +44,10 @@ export const setAITagSubfoldersPreference = (value: boolean): boolean => {
 export const getSkipFolderAITaggingConfirmationPreference = (): boolean => {
   try {
     const anchor = localStorage.getItem(SKIP_FOLDER_AI_TAGGING_CONFIRM_KEY);
-    return anchor !== null && anchor === String(getAITagSubfoldersPreference());
+    // Read the default failure-aware: the getter's "on" fallback must not confirm a skip.
+    const defaultValue =
+      localStorage.getItem(AI_TAG_SUBFOLDERS_KEY) !== 'false';
+    return anchor !== null && anchor === String(defaultValue);
   } catch (err) {
     console.error('Failed to read AI-tagging confirmation preference', err);
     return false;
