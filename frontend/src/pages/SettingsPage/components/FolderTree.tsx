@@ -369,13 +369,13 @@ const FolderTree: React.FC<FolderTreeProps> = ({
               )}
             </div>
             <div
-              className="ml-auto flex shrink-0 items-center gap-6 pl-4"
+              className="ml-auto flex shrink-0 items-center gap-3 pl-4 sm:gap-4 md:gap-6"
               onClick={(event) => event.stopPropagation()}
               onKeyDown={(event) => event.stopPropagation()}
             >
               <span
                 className={cn(
-                  'text-muted-foreground flex w-28 shrink-0 items-center text-left text-base',
+                  'text-muted-foreground flex w-16 shrink-0 items-center text-left text-sm sm:w-20 sm:text-base md:w-28',
                 )}
               >
                 {isIndexing ? (
@@ -384,7 +384,7 @@ const FolderTree: React.FC<FolderTreeProps> = ({
                   <>{node.totalFiles.toLocaleString()} </>
                 )}
               </span>
-              <div className="flex w-72 shrink-0 items-center gap-4">
+              <div className="flex w-32 shrink-0 items-center gap-2 sm:w-48 sm:gap-3 md:w-72 md:gap-4">
                 <Switch
                   aria-label={`AI tagging for ${folderName(folder.folder_path)}`}
                   className="data-[state=checked]:bg-primary/80 dark:data-[state=checked]:bg-primary h-[18px] w-[34px] shrink-0 data-[state=unchecked]:bg-gray-400 dark:data-[state=unchecked]:bg-gray-600 [&>span]:size-[15px] [&>span]:!bg-gray-700 [&>span]:data-[state=checked]:translate-x-[16px] dark:[&>span]:!bg-gray-700"
@@ -461,9 +461,13 @@ const FolderTree: React.FC<FolderTreeProps> = ({
       <div ref={containerRef} className="rounded-lg border">
         <div className="text-muted-foreground bg-secondary dark:bg-background/30 flex items-center gap-2 rounded-t-lg border-b py-2.5 pr-[54px] pl-4 text-sm font-medium">
           <span className="flex-1 pl-7">NAME</span>
-          <div className="flex shrink-0 items-center gap-6 pl-4">
-            <span className="w-28 shrink-0 text-left">FILES</span>
-            <span className="w-72 shrink-0 text-left">AI TAGGING</span>
+          <div className="flex shrink-0 items-center gap-3 pl-4 sm:gap-4 md:gap-6">
+            <span className="w-16 shrink-0 text-left sm:w-20 md:w-28">
+              FILES
+            </span>
+            <span className="w-32 shrink-0 text-left sm:w-48 md:w-72">
+              AI TAGGING
+            </span>
           </div>
         </div>
         <div
