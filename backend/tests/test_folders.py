@@ -205,12 +205,18 @@ class TestFoldersAPI:
         mock_folder_exists.assert_called_once_with(folder_path)
         mock_add_folder_tree.assert_called_once()
 
+    @patch("app.routes.folders.db_get_folder_ids_by_paths")
     @patch("app.routes.folders.db_folder_exists")
     def test_add_folder_already_exists(
-        self, mock_folder_exists, client, temp_folder_structure
+        self, mock_folder_exists, mock_get_folder_ids, client, temp_folder_structure
     ):
-        """Test adding folder that already exists in database."""
+        """Test adding folder that already exists in database with no missing subfolders."""
         mock_folder_exists.return_value = True
+        mock_get_folder_ids.return_value = {
+            os.path.abspath(temp_folder_structure["photos"]): "id-photos",
+            os.path.abspath(temp_folder_structure["photos_2023"]): "id-2023",
+            os.path.abspath(temp_folder_structure["photos_2024"]): "id-2024",
+        }
 
         folder_path = temp_folder_structure["photos"]
         request_data = {
@@ -225,6 +231,87 @@ class TestFoldersAPI:
         data = response.json()
         assert data["detail"]["success"] is False
         assert data["detail"]["error"] == "Folder Already Exists"
+
+    def test_add_existing_folder_adds_missing_subfolders(
+        self, client, temp_folder_structure
+    ):
+        """Re-adding an existing folder adds newly created or previously deleted subfolders."""
+        photos_path = os.path.abspath(temp_folder_structure["photos"])
+        photos_2023_path = os.path.abspath(temp_folder_structure["photos_2023"])
+        photos_2024_path = os.path.abspath(temp_folder_structure["photos_2024"])
+
+        # Initial add of Main folder tree
+        res1 = client.post(
+            "/folders/add-folder",
+            json={
+                "folder_path": photos_path,
+                "parent_folder_id": None,
+                "taggingCompleted": False,
+            },
+        )
+        assert res1.status_code == 200
+        original_root_id = res1.json()["data"]["folder_id"]
+
+        ids_before = db_get_folder_ids_by_paths(
+            [photos_path, photos_2023_path, photos_2024_path]
+        )
+        original_2023_id = ids_before[photos_2023_path]
+
+        # Simulate a deleted subfolder (2024) and newly created nested subfolders (2025/summer)
+        db_delete_folder(photos_2024_path)
+        photos_2025_path = os.path.abspath(os.path.join(photos_path, "2025"))
+        photos_2025_summer_path = os.path.abspath(
+            os.path.join(photos_2025_path, "summer")
+        )
+        os.makedirs(photos_2025_summer_path, exist_ok=True)
+
+        client.app.state.indexing_executor.submit.reset_mock()
+
+        # Re-add Main folder -> should add 2024, 2025, and 2025/summer
+        res2 = client.post(
+            "/folders/add-folder",
+            json={
+                "folder_path": photos_path,
+                "parent_folder_id": None,
+                "taggingCompleted": False,
+            },
+        )
+        assert res2.status_code == 200
+        data2 = res2.json()
+        assert data2["success"] is True
+        assert data2["data"]["folder_id"] == original_root_id
+        assert "3 missing subfolder(s)" in data2["message"]
+
+        # Verify DB state and parent_folder_id links
+        all_details = {row[1]: row for row in db_get_all_folder_details()}
+        assert all_details[photos_path][0] == original_root_id
+        assert all_details[photos_2023_path][0] == original_2023_id
+        assert all_details[photos_2024_path][2] == original_root_id
+        assert all_details[photos_2025_path][2] == original_root_id
+        assert (
+            all_details[photos_2025_summer_path][2] == all_details[photos_2025_path][0]
+        )
+
+        # Indexing should only be queued for the 3 newly added subfolders
+        submit_call = client.app.state.indexing_executor.submit.call_args
+        target_folders = submit_call.args[3]
+        assert {path for _, path in target_folders} == {
+            photos_2024_path,
+            photos_2025_path,
+            photos_2025_summer_path,
+        }
+
+        # Re-adding again with no missing subfolders returns 409
+        res3 = client.post(
+            "/folders/add-folder",
+            json={
+                "folder_path": photos_path,
+                "parent_folder_id": None,
+                "taggingCompleted": False,
+            },
+        )
+        assert res3.status_code == 409
+        assert res3.json()["detail"]["error"] == "Folder Already Exists"
 
     def test_add_folder_invalid_path(self, client):
         """Test adding folder with invalid path."""

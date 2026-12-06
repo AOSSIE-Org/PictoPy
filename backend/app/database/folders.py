@@ -425,18 +425,18 @@ def db_get_folder_ids_by_paths(
         # Convert all paths to absolute paths
         abs_paths = [os.path.abspath(path) for path in folder_paths]
 
-        # Create placeholders for the IN clause
-        placeholders = ",".join("?" * len(abs_paths))
-
-        cursor.execute(
-            f"SELECT folder_path, folder_id FROM folders WHERE folder_path IN ({placeholders})",
-            abs_paths,
-        )
-
-        results = cursor.fetchall()
-
-        # Create a mapping from folder_path to folder_id
-        path_to_id = {folder_path: folder_id for folder_path, folder_id in results}
+        path_to_id: Dict[FolderPath, FolderId] = {}
+        # Chunk to stay below SQLite's max bound-parameter limit on large trees.
+        chunk_size = 500
+        for i in range(0, len(abs_paths), chunk_size):
+            chunk = abs_paths[i : i + chunk_size]
+            placeholders = ",".join("?" * len(chunk))
+            cursor.execute(
+                f"SELECT folder_path, folder_id FROM folders WHERE folder_path IN ({placeholders})",
+                chunk,
+            )
+            for folder_path, folder_id in cursor.fetchall():
+                path_to_id[folder_path] = folder_id
 
         return path_to_id
     finally:
