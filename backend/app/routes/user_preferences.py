@@ -1,6 +1,8 @@
+from copy import deepcopy
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import ValidationError
 from starlette.datastructures import State
 from app.database.metadata import db_get_metadata, db_update_metadata
 from app.logging.setup_logging import get_logger
@@ -41,6 +43,40 @@ def _load_preferences(metadata: Optional[Dict[str, Any]]) -> UserPreferencesData
     except ValueError as e:
         logger.warning(f"Stored user preferences are invalid, using defaults: {e}")
         return UserPreferencesData()
+
+
+def _repair_preferences(stored: Any) -> Dict[str, Any]:
+    """Discard invalid stored fields while keeping valid sibling values."""
+    if not isinstance(stored, dict):
+        return {}
+
+    repaired = deepcopy(stored)
+    while True:
+        try:
+            UserPreferencesData.model_validate(repaired)
+            return repaired
+        except ValidationError as error:
+            previous = deepcopy(repaired)
+            for issue in error.errors():
+                path = issue["loc"]
+                if path == ("memories",):
+                    memories = repaired.get("memories")
+                    if isinstance(memories, dict):
+                        defaults = UserPreferencesData().memories
+                        min_images = int(
+                            memories.get("min_images", defaults.min_images)
+                        )
+                        memories["max_images"] = max(defaults.max_images, min_images)
+                    else:
+                        repaired.pop("memories", None)
+                    continue
+
+                parent = repaired
+                for key in path[:-1]:
+                    parent = parent[key]
+                parent.pop(path[-1], None)
+            if repaired == previous:
+                return repaired
 
 
 @router.get(
@@ -86,16 +122,18 @@ def update_user_preferences(
 
         metadata = db_get_metadata() or {}
         current = metadata.get("user_preferences") or {}
-        try:
-            UserPreferencesData.model_validate(current)
-        except ValueError:
-            # Match GET's fallback before applying a patch to corrupt storage.
-            current = _load_preferences(metadata).model_dump(exclude_unset=True)
+        if not isinstance(current, dict):
+            current = {}
         merged = _deep_merge(current, updates)
-
-        # Validate the merged result, not the patch: bounds like
-        # max_images >= min_images span fields the caller may not have sent.
-        user_preferences = UserPreferencesData.model_validate(merged)
+        # A patch can repair invalid stored values without resetting them.
+        try:
+            user_preferences = UserPreferencesData.model_validate(merged)
+        except ValueError:
+            repaired = _repair_preferences(current)
+            if repaired == current:
+                raise
+            merged = _deep_merge(repaired, updates)
+            user_preferences = UserPreferencesData.model_validate(merged)
 
         metadata["user_preferences"] = merged
         if not db_update_metadata(metadata):
