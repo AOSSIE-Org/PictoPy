@@ -416,6 +416,14 @@
           <path d="M7 6v12M17 6v12"></path>
         </svg>
       </button>
+      <button id="lbDownload" class="icon-btn" type="button" aria-label="Download photo">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="7 10 12 15 17 10"></polyline>
+          <line x1="12" y1="15" x2="12" y2="3"></line>
+        </svg>
+      </button>
       <button id="lbClose" class="icon-btn" type="button" aria-label="Close viewer">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -471,6 +479,7 @@
   var lightbox = document.getElementById('lightbox');
   var lbImage = document.getElementById('lbImage');
   var lbCounter = document.getElementById('lbCounter');
+  var lbDownload = document.getElementById('lbDownload');
   var filmstripWrap = document.getElementById('filmstripWrap');
   var filmstripToggle = document.getElementById('filmstripToggle');
   var stage = document.getElementById('lbStage');
@@ -598,6 +607,19 @@
     }
   }
 
+  function downloadPhoto() {
+    // Create a temporary anchor to trigger a download of the current photo.
+    // The filename uses the album name and slide number so it is sensible
+    // when saved to the recipient's downloads folder.
+    var name = (album_name || 'photo').replace(/[^a-z0-9_-]/gi, '_');
+    var link = document.createElement('a');
+    link.href = lbImage.src;
+    link.download = name + '_' + (current + 1);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+
   function openLightbox(index) {
     lastFocus = document.activeElement;
     lightbox.classList.add('active');
@@ -630,6 +652,7 @@
   }
 
   document.getElementById('lbClose').addEventListener('click', closeLightbox);
+  document.getElementById('lbDownload').addEventListener('click', downloadPhoto);
   document.getElementById('lbPrev').addEventListener('click', function () { show(current - 1); });
   document.getElementById('lbNext').addEventListener('click', function () { show(current + 1); });
 
