@@ -16,7 +16,7 @@ flowchart LR
 
 Redux Toolkit removes most of the boilerplate. `createSlice` generates the action creators and the reducer from one object, and reducers can be written as if they mutate state: Immer turns those writes into immutable updates.
 
-In PictoPy, Redux holds **client and UI state**: what is open, what is selected, and data that several screens share. Data fetched from the backend is usually cached with React Query. For example, memories themselves live in React Query, and only the story viewer's playback state lives in the `memories` slice.
+In PictoPy, Redux holds **client and UI state** (what is open, what is selected) and **data that several screens share**. Many screens fetch data with React Query and then copy the result into Redux, for example images, videos, albums, folders and face clusters, and components read it from there. Newer features such as memories keep server data only in React Query and use Redux just for UI state.
 
 ## Overview
 
@@ -354,7 +354,7 @@ const ImageViewer = () => {
 ## Best Practices
 
 1. **Keep slices focused** - Each slice should manage a specific domain of your application
-2. **Keep server data out of Redux** - Data fetched from the backend belongs in React Query; use Redux for UI and shared client state
+2. **Know where server data lives** - Images, videos, albums, folders and face clusters are fetched with React Query and then copied into Redux, which the screens read from, so keep those `dispatch` calls. For new server data that only one feature needs, prefer React Query alone, as memories does
 3. **Use selectors** - Create reusable selectors for state derivations instead of repeating them in components
 
 ## Selectors
