@@ -12,6 +12,7 @@ import {
   Bell,
   ScanFace,
   Users,
+  ZoomIn,
 } from 'lucide-react';
 
 import { Label } from '@/components/ui/label';
@@ -37,6 +38,7 @@ import { useUserPreferences } from '@/hooks/useUserPreferences';
 import { usePictoQuery } from '@/hooks/useQueryExtension';
 import { useDeleteFromComputerPreference } from '@/hooks/useDeleteUserPreference';
 import { useDeleteSubfoldersPreference } from '@/hooks/useDeleteSubfoldersPreference';
+import { useDockMagnificationPreference } from '@/hooks/useDockMagnificationPreference';
 import type { UpdateUserPreferencesRequest } from '@/api/api-functions/user_preferences';
 
 import {
@@ -80,6 +82,8 @@ const UserPreferencesCard: React.FC = () => {
     useDeleteFromComputerPreference();
   const { deleteSubfolders, setDeleteSubfolders } =
     useDeleteSubfoldersPreference();
+  const { dockMagnification, setDockMagnification } =
+    useDockMagnificationPreference();
   const [installedTiers, setInstalledTiers] = useState<ModelTier[]>([]);
   const [loadingTiers, setLoadingTiers] = useState(true);
   const [tierFetchError, setTierFetchError] = useState<string | null>(null);
@@ -388,6 +392,31 @@ const UserPreferencesCard: React.FC = () => {
               id="delete-subfolders"
               checked={deleteSubfolders}
               onCheckedChange={setDeleteSubfolders}
+            />
+          </div>
+        </div>
+
+        {/* Dock Magnification Setting */}
+        <div className="flex items-center justify-between">
+          <div className="space-y-1">
+            <Label
+              htmlFor="dock-magnification"
+              className="text-foreground text-sm font-medium"
+            >
+              Dock Magnification
+            </Label>
+            <p className="text-muted-foreground text-xs">
+              Enlarge faces under the pointer in Face Collections. Stays off
+              when your system is set to reduce motion.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <ZoomIn className="h-4 w-4 text-gray-500" />
+            <Switch
+              className="cursor-pointer"
+              id="dock-magnification"
+              checked={dockMagnification}
+              onCheckedChange={setDockMagnification}
             />
           </div>
         </div>
