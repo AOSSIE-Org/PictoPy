@@ -1,6 +1,22 @@
 # State Management with Redux
 
-This guide outlines the Redux-based state management system used in our PictoPy application, focusing on Redux slices and store configuration.
+This guide outlines the Redux-based state management system used in PictoPy, focusing on Redux slices and store configuration.
+
+## New to Redux?
+
+Redux keeps shared app state in one place, called the **store**. Components never change the store directly. Instead they **dispatch** an **action**, a plain object describing what happened (for example "these images were loaded"). A **reducer** takes the current state and that action and returns the next state. Every component that reads that part of the store then re-renders with the new value.
+
+```mermaid
+flowchart LR
+    C[Component] -- "dispatch(setImages(images))" --> A[Action]
+    A --> R[Reducer]
+    R -- returns next state --> S[(Store)]
+    S -- "useAppSelector(...)" --> C
+```
+
+Redux Toolkit removes most of the boilerplate. `createSlice` generates the action creators and the reducer from one object, and reducers can be written as if they mutate state: Immer turns those writes into immutable updates.
+
+In PictoPy, Redux holds **client and UI state**: what is open, what is selected, and data that several screens share. Data fetched from the backend is usually cached with React Query. For example, memories themselves live in React Query, and only the story viewer's playback state lives in the `memories` slice.
 
 ## Overview
 
@@ -14,11 +30,11 @@ The Redux store serves as the single source of truth for application state that 
 
 ## Store Structure
 
-Our Redux store is organized into the following slices:
+The store is made of eleven slices, each defined in `frontend/src/features/`. The heading of each section below gives its key in the store.
 
-### 1. Images Slice
+### 1. Images Slice (`images`)
 
-Manages the state for images and media viewing operations.
+Manages the image list and the image viewer.
 
 **State Structure:**
 
@@ -26,45 +42,91 @@ Manages the state for images and media viewing operations.
 interface ImageState {
   images: Image[];
   currentViewIndex: number;
-  totalImages: number;
-  error: string | null;
 }
 ```
 
 **Key Actions:**
 
-- `setImages` - Updates the images array
-- `addImages` - Adds new images to the array
-- `setCurrentViewIndex` - Sets the currently viewed image index
-- `nextImage` - Navigates to the next image
-- `previousImage` - Navigates to the previous image
+- `setImages` - Replaces the images array
+- `setCurrentViewIndex` - Sets the currently viewed image index (`-1` means the viewer is closed)
 - `closeImageView` - Closes the image viewer
-- `updateImage` - Updates specific image data
-- `removeImage` - Removes an image from the array
-- `setError` - Sets error state
+- `updateImageFavoriteStatus` - Toggles the favourite flag of an image by ID
+- `removeImages` - Removes images by IDs
 - `clearImages` - Clears all image data
 
-### 2. Folders Slice
+### 2. Videos Slice (`videos`)
 
-Manages folder-related state and operations.
+Manages the video list and the video viewer. It mirrors the images slice.
+
+**State Structure:**
+
+```typescript
+interface VideoState {
+  videos: Video[];
+  currentViewIndex: number;
+}
+```
+
+**Key Actions:**
+
+- `setVideos` - Replaces the videos array
+- `setCurrentViewIndex` - Sets the currently viewed video index (`-1` means the viewer is closed)
+- `closeVideoView` - Closes the video viewer
+- `updateVideoFavoriteStatus` - Toggles the favourite flag of a video by ID
+- `clearVideos` - Clears all video data
+
+### 3. Folders Slice (`folders`)
+
+Manages folders and their AI tagging progress.
 
 **State Structure:**
 
 ```typescript
 interface FolderState {
   folders: FolderDetails[];
+  taggingStatus: Record<string, FolderTaggingInfo>;
+  lastUpdatedAt?: number;
 }
 ```
 
 **Key Actions:**
 
-- `setFolders` - Updates the folders array
-- `addFolder` - Adds a new folder or updates existing one
+- `setFolders` - Replaces the folders array
+- `addFolder` - Adds a new folder or updates an existing one
 - `updateFolder` - Modifies an existing folder
 - `removeFolders` - Removes folders by IDs
 - `clearFolders` - Clears all folder data
+- `setTaggingStatus` - Stores tagging progress per folder
+- `clearTaggingStatus` - Clears tagging progress
 
-### 3. Face Clusters Slice
+### 4. Albums Slice (`albums`)
+
+Manages the album list, the open album and its images.
+
+**State Structure:**
+
+```typescript
+interface AlbumsState {
+  albums: Album[];
+  selectedAlbum: Album | null;
+  albumImages: Image[];
+}
+```
+
+**Key Actions:**
+
+- `setAlbums` - Replaces the albums array
+- `addAlbum` - Adds an album
+- `updateAlbumInList` - Replaces an album in the list by ID
+- `removeAlbum` - Removes an album by ID, and clears the selection if it was open
+- `setSelectedAlbum` - Sets the open album, or `null`
+- `setAlbumImages` - Replaces the open album's images
+- `addImageToAlbum` - Adds an image to the open album and increments its `image_count`
+- `removeImageFromAlbumState` - Removes an image from the open album and decrements its `image_count`
+- `clearAlbumImages` - Clears the open album's images
+- `clearAlbums` - Clears all album data
+
+### 5. Face Clusters Slice (`faceClusters`)
 
 Handles face recognition clusters and naming.
 
@@ -81,7 +143,52 @@ interface FaceClustersState {
 - `setClusters` - Updates the clusters array
 - `updateClusterName` - Updates a cluster's name
 
-### 4. Onboarding Slice
+### 6. Memories Slice (`memories`)
+
+Holds the story viewer's UI state only. Memory data itself is fetched and cached with React Query.
+
+**State Structure:**
+
+```typescript
+interface MemoriesState {
+  activeMemoryId: string | null;
+  slideIndex: number;
+  isPlaying: boolean;
+  isMuted: boolean;
+  slideDurationMs: number;
+}
+```
+
+**Key Actions:**
+
+- `openMemory` - Opens a memory by ID, starting at the first slide and playing
+- `closeMemory` - Closes the story viewer
+- `setSlideIndex` - Jumps to a slide (never below `0`)
+- `setPlaying` / `togglePlaying` - Controls playback
+- `setMuted` / `toggleMuted` - Controls audio; the viewer starts muted
+- `setSlideDuration` - Sets how long each slide shows, in milliseconds (at least `1000`)
+- `resetMemories` - Restores the initial state
+
+The slice file also exports its own selectors, such as `selectActiveMemoryId` and `selectIsPlaying`.
+
+### 7. Search Slice (`search`)
+
+Holds the image used for a search by image.
+
+**State Structure:**
+
+```typescript
+interface SearchState {
+  queryImage?: string;
+}
+```
+
+**Key Actions:**
+
+- `startSearch` - Sets the query image
+- `clearSearch` - Clears the query image
+
+### 8. Onboarding Slice (`onboarding`)
 
 Manages the user onboarding process and user profile.
 
@@ -90,10 +197,11 @@ Manages the user onboarding process and user profile.
 ```typescript
 interface OnboardingState {
   currentStepIndex: number;
-  currentStepName: string;
+  currentStepName: OnboardingStepName;
   stepStatus: boolean[];
   avatar: string | null;
   name: string;
+  isEditing: boolean;
 }
 ```
 
@@ -101,10 +209,11 @@ interface OnboardingState {
 
 - `setAvatar` - Sets user avatar
 - `setName` - Sets user name
+- `setIsEditing` - Sets whether the profile is being edited
 - `markCompleted` - Marks an onboarding step as completed
 - `previousStep` - Goes back to the previous onboarding step
 
-### 5. Loader Slice
+### 9. Loader Slice (`loader`)
 
 Manages loading states across the application.
 
@@ -122,7 +231,7 @@ interface LoaderState {
 - `showLoader` - Shows loading state with message
 - `hideLoader` - Hides loading state
 
-### 6. Info Dialog Slice
+### 10. Info Dialog Slice (`infoDialog`)
 
 Manages information dialog display and content.
 
@@ -143,28 +252,61 @@ interface InfoDialogProps {
 - `showInfoDialog` - Shows information dialog with content
 - `hideInfoDialog` - Hides information dialog
 
+### 11. Global Alert Slice (`globalAlert`)
+
+Manages an app-wide alert with a title and message.
+
+**State Structure:**
+
+```typescript
+interface GlobalAlertState {
+  isOpen: boolean;
+  title: string;
+  message: string;
+}
+```
+
+**Key Actions:**
+
+- `showGlobalAlert` - Shows the alert with a title and message
+- `hideGlobalAlert` - Hides the alert and clears its content
+
 ## Redux Toolkit Configuration
 
 ### Store Setup
 
+The store is defined in `frontend/src/app/store.ts`. The slice reducers are combined into an exported `rootReducer`, which tests can reuse to build a fresh store.
+
 ```typescript
-import { configureStore } from "@reduxjs/toolkit";
+import { configureStore, combineReducers } from "@reduxjs/toolkit";
 import loaderReducer from "@/features/loaderSlice";
 import onboardingReducer from "@/features/onboardingSlice";
+import searchReducer from "@/features/searchSlice";
 import imageReducer from "@/features/imageSlice";
+import videoReducer from "@/features/videoSlice";
 import faceClustersReducer from "@/features/faceClustersSlice";
 import infoDialogReducer from "@/features/infoDialogSlice";
+import globalAlertReducer from "@/features/globalAlertSlice";
 import folderReducer from "@/features/folderSlice";
+import albumsReducer from "@/features/albumsSlice";
+import memoriesReducer from "@/features/memoriesSlice";
+
+export const rootReducer = combineReducers({
+  loader: loaderReducer,
+  onboarding: onboardingReducer,
+  images: imageReducer,
+  videos: videoReducer,
+  faceClusters: faceClustersReducer,
+  infoDialog: infoDialogReducer,
+  globalAlert: globalAlertReducer,
+  folders: folderReducer,
+  search: searchReducer,
+  albums: albumsReducer,
+  memories: memoriesReducer,
+});
 
 export const store = configureStore({
-  reducer: {
-    loader: loaderReducer,
-    onboarding: onboardingReducer,
-    images: imageReducer,
-    faceClusters: faceClustersReducer,
-    infoDialog: infoDialogReducer,
-    folders: folderReducer,
-  },
+  reducer: rootReducer,
 });
 
 export type RootState = ReturnType<typeof store.getState>;
@@ -173,65 +315,65 @@ export type AppDispatch = typeof store.dispatch;
 
 ## Usage in Components
 
-### Connecting Components
+### Typed Hooks
 
-Use the `useSelector` and `useDispatch` hooks to connect components to the Redux store:
+Use the typed hooks from `frontend/src/store/hooks.ts` instead of plain `useDispatch` and `useSelector`, so state and dispatch are typed without extra annotations:
 
 ```typescript
-import { useSelector, useDispatch } from "react-redux";
-import { RootState, AppDispatch } from "../app/store";
-import { setImages, nextImage } from "../features/imageSlice";
-import { showLoader, hideLoader } from "../features/loaderSlice";
+import { useDispatch, useSelector } from "react-redux";
+import type { TypedUseSelectorHook } from "react-redux";
+import type { RootState, AppDispatch } from "../app/store";
+
+export const useAppDispatch: () => AppDispatch = useDispatch;
+export const useAppSelector: TypedUseSelectorHook<RootState> = useSelector;
+```
+
+### Connecting Components
+
+```typescript
+import { useAppDispatch, useAppSelector } from "@/store/hooks";
+import { setCurrentViewIndex } from "@/features/imageSlice";
+import { selectImages, selectCurrentViewIndex } from "@/features/imageSelectors";
 
 const ImageViewer = () => {
-  const dispatch = useDispatch<AppDispatch>();
-  const { images, currentViewIndex } = useSelector(
-    (state: RootState) => state.images,
-  );
-  const { loading, message } = useSelector((state: RootState) => state.loader);
+  const dispatch = useAppDispatch();
+  const images = useAppSelector(selectImages);
+  const currentViewIndex = useAppSelector(selectCurrentViewIndex);
+  const { loading, message } = useAppSelector((state) => state.loader);
 
   const handleNextImage = () => {
-    dispatch(nextImage());
+    if (currentViewIndex < images.length - 1) {
+      dispatch(setCurrentViewIndex(currentViewIndex + 1));
+    }
   };
 
   // Component logic...
 };
 ```
 
-### Typed Hooks
-
-For better TypeScript support, we use typed versions of the hooks:
-
-```typescript
-import { useDispatch, useSelector, TypedUseSelectorHook } from "react-redux";
-import type { RootState, AppDispatch } from "../app/store";
-
-export const useAppDispatch = () => useDispatch<AppDispatch>();
-export const useAppSelector: TypedUseSelectorHook<RootState> = useSelector;
-```
-
 ## Best Practices
 
 1. **Keep slices focused** - Each slice should manage a specific domain of your application
-2. **Normalize state shape** - Use normalized data structures for complex relational data
-3. **Use selectors** - Create reusable selectors for complex state derivations (see `folderSelectors.ts`, `imageSelectors.ts`, `onboardingSelectors.ts`)
+2. **Keep server data out of Redux** - Data fetched from the backend belongs in React Query; use Redux for UI and shared client state
+3. **Use selectors** - Create reusable selectors for state derivations instead of repeating them in components
 
 ## Selectors
 
-The application uses dedicated selector files for complex state derivations:
+Selector files live next to the slices in `frontend/src/features/`:
 
-- `folderSelectors.ts` - Folder-related selectors
-- `imageSelectors.ts` - Image-related selectors
-- `onboardingSelectors.ts` - Onboarding state selectors
+- `albumSelectors.ts` - Album selectors
+- `folderSelectors.ts` - Folder selectors
+- `imageSelectors.ts` - Image selectors
+- `onboardingSelectors.ts` - Onboarding selectors
+- `videoSelectors.ts` - Video selectors
 
-Example selector usage:
+`memoriesSlice.ts` exports its selectors from the slice file itself.
+
+Derived selectors are memoized with `createSelector`. Example selector usage:
 
 ```typescript
-import { getFolderById } from "@/features/folderSelectors";
+import { useAppSelector } from "@/store/hooks";
+import { selectFolderById } from "@/features/folderSelectors";
 
-const folder = useSelector((state: RootState) =>
-  getFolderById(state, folderId),
-);
+const folder = useAppSelector((state) => selectFolderById(state, folderId));
 ```
-
-This Redux-based architecture provides a scalable and maintainable state management solution that grows with our application's complexity.
