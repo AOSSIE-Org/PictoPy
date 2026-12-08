@@ -178,7 +178,7 @@ To run PictoPy in development mode with live data, all three services must run c
 
    ```bash
    sudo apt update
-   sudo apt install -y libglib2.0-dev libgl1-mesa-glx
+   sudo apt install -y libglib2.0-dev libgl1
    ```
 
     **Fedora/RedHat:**
