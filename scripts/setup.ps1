@@ -140,6 +140,8 @@ try {
     .\.env\Scripts\Activate.ps1
     python -m pip install --upgrade pip
     python -m pip install -r requirements.txt
+    # Pinned linters, including mypy, so the pre-commit hooks match CI
+    python -m pip install -r requirements-lint.txt
     deactivate
     
     Set-Location ..
