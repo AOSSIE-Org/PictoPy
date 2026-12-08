@@ -744,9 +744,7 @@ class TestMemoriesPreferences:
         ):
             response = client.get("/user_preferences/")
             update.assert_not_called()
-            saved = client.put(
-                "/user_preferences/", json={"GPU_Acceleration": False}
-            )
+            saved = client.put("/user_preferences/", json={"GPU_Acceleration": False})
 
         assert response.status_code == 200
         assert saved.status_code == 200
