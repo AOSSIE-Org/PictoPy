@@ -26,22 +26,46 @@ git remote add upstream https://github.com/AOSSIE-Org/PictoPy
 
 ## Prerequisites
 
-### Install and Setup Miniconda
+### Python 3.12
 
-Before setting up the Python backend and sync-microservice, you need to have **Miniconda** installed and set up on your system.
+The backend and sync-microservice need **Python 3.12**. Newer versions (3.13 and later) do not work yet, because some pinned dependencies do not publish packages for them. Each service gets its own virtual environment (`venv`), so the Python version only matters when you create it.
 
-1. **Download and Install Miniconda:**
-   - Visit the [Miniconda installation guide](https://www.anaconda.com/docs/getting-started/miniconda/install#quickstart-install-instructions).
-   - Follow the quickstart install instructions for your operating system.
-   - Make sure `conda` is available in your terminal after installation.
+Use **one** of the two options below.
 
-2. **Verify Installation:**
+#### Option A: Python 3.12 from your system
 
-   ```bash
-   conda --version
-   ```
+Use this if your operating system provides Python 3.12:
 
-   You should see the conda version number if installed correctly.
+| System | Install command | Python command used below |
+| --- | --- | --- |
+| Ubuntu 24.04 | `sudo apt install python3.12 python3.12-venv` | `python3.12` |
+| Fedora | `sudo dnf install python3.12` | `python3.12` |
+| macOS (Homebrew) | `brew install python@3.12` | `python3.12` |
+| Windows | `winget install Python.Python.3.12`, or the installer from [python.org](https://www.python.org/downloads/) | `py -3.12` |
+
+#### Option B: Python 3.12 through uv
+
+Use this if your system does not provide Python 3.12, for example Debian 12 or 13, Ubuntu 26.04, or Arch Linux. [uv](https://docs.astral.sh/uv/) downloads a standalone Python 3.12 without changing your system Python.
+
+Install uv:
+
+- **Linux/macOS:**
+
+  ```bash
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+  ```
+
+- **Windows (Powershell):**
+
+  ```powershell
+  powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+  ```
+
+Open a new terminal afterwards, then check that it works:
+
+```bash
+uv --version
+```
 
 ## Tauri Frontend Setup
 
@@ -67,7 +91,7 @@ Before setting up the Python backend and sync-microservice, you need to have **M
 
 ## Python (FastAPI) Backend Setup Steps
 
-> **Note:** For backend setup, make sure that you have **Miniconda installed**. See the Prerequisites section above. Additionally, for Windows, make sure that you are using Powershell for the setup, not Command Prompt.
+> **Note:** Make sure you have completed one of the Python 3.12 options in the Prerequisites section above. On Windows, use Powershell for the setup, not Command Prompt.
 
 1. **Navigate to the Backend Directory:** Open your terminal and use `cd` to change directories:
 
@@ -75,17 +99,41 @@ Before setting up the Python backend and sync-microservice, you need to have **M
    cd backend
    ```
 
-2. **Create a Conda Environment:** Create a new conda environment with Python 3.12:
+2. **Create a Virtual Environment:**
 
-   ```bash
-   conda create -p .env python=3.12
-   ```
+   - **Option A (system Python), Linux/macOS:**
 
-3. **Activate the Conda Environment:**
+     ```bash
+     python3.12 -m venv .env
+     ```
 
-   ```bash
-   conda activate ./.env
-   ```
+   - **Option A (system Python), Windows:**
+
+     ```powershell
+     py -3.12 -m venv .env
+     ```
+
+   - **Option B (uv), any OS:**
+
+     ```bash
+     uv venv --seed --python 3.12 .env
+     ```
+
+3. **Activate the Virtual Environment:**
+
+   - **Linux/macOS:**
+
+     ```bash
+     source .env/bin/activate
+     ```
+
+   - **Windows (Powershell):**
+
+     ```powershell
+     .env\Scripts\Activate.ps1
+     ```
+
+     If Powershell refuses to run the script, allow local scripts once with `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
 4. **Install Dependencies:** The `requirements.txt` file lists required packages. Install them using pip:
 
@@ -95,7 +143,7 @@ Before setting up the Python backend and sync-microservice, you need to have **M
 
    > Local development keeps the CPU-only `onnxruntime` package. GPU acceleration is enabled per-platform in the release workflow, while the model recommendation step uses direct hardware detection instead of ONNX Runtime providers.
 
-5. **Run the backend:** To start the backend in development mode, run this command while you are in the backend folder and the conda environment is activated:
+5. **Run the backend:** To start the backend in development mode, run this command while you are in the backend folder and the virtual environment is activated:
 
    ```bash
    fastapi dev --port 52123
@@ -107,7 +155,7 @@ Before setting up the Python backend and sync-microservice, you need to have **M
 
 ## Sync-Microservice Setup Steps
 
-> **Note:** For sync-microservice setup, make sure that you have **Miniconda installed**. See the Prerequisites section above. Additionally, for Windows, make sure that you are using Powershell for the setup, not Command Prompt.
+> **Note:** Make sure you have completed one of the Python 3.12 options in the Prerequisites section above. On Windows, use Powershell for the setup, not Command Prompt.
 
 1. **Navigate to the Sync-Microservice Directory:** Open your terminal and use `cd` to change directories:
 
@@ -115,17 +163,39 @@ Before setting up the Python backend and sync-microservice, you need to have **M
    cd sync-microservice
    ```
 
-2. **Create a Conda Environment:** Create a new conda environment with Python 3.12:
+2. **Create a Virtual Environment:**
 
-   ```bash
-   conda create -p .sync-env python=3.12
-   ```
+   - **Option A (system Python), Linux/macOS:**
 
-3. **Activate the Conda Environment:**
+     ```bash
+     python3.12 -m venv .sync-env
+     ```
 
-   ```bash
-   conda activate ./.sync-env
-   ```
+   - **Option A (system Python), Windows:**
+
+     ```powershell
+     py -3.12 -m venv .sync-env
+     ```
+
+   - **Option B (uv), any OS:**
+
+     ```bash
+     uv venv --seed --python 3.12 .sync-env
+     ```
+
+3. **Activate the Virtual Environment:**
+
+   - **Linux/macOS:**
+
+     ```bash
+     source .sync-env/bin/activate
+     ```
+
+   - **Windows (Powershell):**
+
+     ```powershell
+     .sync-env\Scripts\Activate.ps1
+     ```
 
 4. **Install Dependencies:** The `requirements.txt` file lists required packages. Install them using pip:
 
@@ -133,7 +203,7 @@ Before setting up the Python backend and sync-microservice, you need to have **M
    pip install -r requirements.txt
    ```
 
-5. **Run the sync-microservice:** To start the sync-microservice in development mode, run this command while you are in the sync-microservice folder and the conda environment is activated:
+5. **Run the sync-microservice:** To start the sync-microservice in development mode, run this command while you are in the sync-microservice folder and the virtual environment is activated:
 
    ```bash
    fastapi dev --port 52124
@@ -143,13 +213,13 @@ Before setting up the Python backend and sync-microservice, you need to have **M
 
 ## Running the Complete Application
 
-To run PictoPy in development mode with live data, all three services must run concurrently in separate terminal sessions. Open three terminals from the project root:
+To run PictoPy in development mode with live data, all three services must run concurrently in separate terminal sessions. Open three terminals from the project root. On Windows, replace `source <env>/bin/activate` with `<env>\Scripts\Activate.ps1`.
 
 1. **Terminal 1: Start the Backend Server (port 52123)**
 
    ```bash
    cd backend
-   conda activate ./.env
+   source .env/bin/activate
    fastapi dev --port 52123
    ```
 
@@ -157,7 +227,7 @@ To run PictoPy in development mode with live data, all three services must run c
 
    ```bash
    cd sync-microservice
-   conda activate ./.sync-env
+   source .sync-env/bin/activate
    fastapi dev --port 52124
    ```
 
@@ -170,15 +240,27 @@ To run PictoPy in development mode with live data, all three services must run c
 
 > **Note:** If the frontend is launched before the backend and sync services are up and listening, the desktop window will display *"Waiting for servers to start"*. Always ensure Terminals 1 and 2 are running with Terminal 3.
 
+## Pre-commit Setup
+
+The pre-commit hooks run `ruff`, `black`, and `mypy`. Install the same pinned versions CI uses into the backend virtual environment:
+
+```bash
+cd backend
+source .env/bin/activate
+pip install -r requirements-lint.txt
+```
+
+Keep the backend virtual environment activated when you run `git commit`, so the hooks can find these tools.
+
 ## Troubleshooting Common Issues
 
-1. **Missing System Dependencies:** Some dependencies might need system-level libraries like `libGL.so.1`, which is often needed by OpenCV. Install the appropriate packages based on your distribution:
+1. **Missing System Dependencies:** Some dependencies might need system-level libraries like `libGL.so.1`, which is often needed by OpenCV. Desktop installations usually have it already; minimal installations and containers may not. Install the appropriate packages based on your distribution:
 
    **Debian/Ubuntu:**
 
    ```bash
    sudo apt update
-   sudo apt install -y libglib2.0-dev libgl1-mesa-glx
+   sudo apt install -y libglib2.0-dev libgl1
    ```
 
     **Fedora/RedHat:**
@@ -204,3 +286,5 @@ To run PictoPy in development mode with live data, all three services must run c
     ```
 
     For other systems, consult your distribution's documentation.
+
+3. **Dependency installation fails with compiler errors:** `pip` is trying to build packages from source, which usually means the virtual environment uses a Python version newer than 3.12. Check with `python --version` inside the activated environment. If it is not 3.12, delete the environment folder and recreate it using one of the Python 3.12 options above.

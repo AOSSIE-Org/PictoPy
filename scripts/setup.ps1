@@ -11,6 +11,15 @@ function Test-Command($command) {
     try { Get-Command $command -ErrorAction Stop; return $true } catch { return $false }
 }
 
+# try/catch does not see a native command's exit code, so turn a non-zero code into an error.
+function Invoke-Native([scriptblock]$Command) {
+    $global:LASTEXITCODE = 0
+    & $Command
+    if ($LASTEXITCODE -ne 0) {
+        throw "'$($Command.ToString().Trim())' failed with exit code $LASTEXITCODE"
+    }
+}
+
 function Install-Chocolatey {
     Set-ExecutionPolicy Bypass -Scope Process -Force
     [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072
@@ -116,16 +125,16 @@ if (-not (Test-Command cmake)) {
 Write-Host "Setting up frontend..." -ForegroundColor Yellow
 try {
     Set-Location ..\frontend\
-    npm install
+    Invoke-Native { npm install }
     
     Set-Location .\src-tauri\
-    cargo build
+    Invoke-Native { cargo build }
     
     Set-Location ..\..
     Write-Host "Frontend setup completed successfully." -ForegroundColor Green
 } catch {
     Write-Host "Error setting up frontend: $_" -ForegroundColor Red
-    Set-Location $PSScriptRoot  # Return to original directory
+    exit 1
 }
 
 # ---- Set up the backend using Python 3.12 ----
@@ -134,12 +143,14 @@ try {
     Set-Location .\backend\
     
     # Create virtual environment
-    python -m venv .env
+    Invoke-Native { python -m venv .env }
     
     # Activate virtual environment and install dependencies
     .\.env\Scripts\Activate.ps1
-    python -m pip install --upgrade pip
-    python -m pip install -r requirements.txt
+    Invoke-Native { python -m pip install --upgrade pip }
+    Invoke-Native { python -m pip install -r requirements.txt }
+    # Pinned linters, including mypy, so the pre-commit hooks match CI
+    Invoke-Native { python -m pip install -r requirements-lint.txt }
     deactivate
     
     Set-Location ..
@@ -147,7 +158,7 @@ try {
     Write-Host "Backend setup completed successfully." -ForegroundColor Green
 } catch {
     Write-Host "Error setting up backend: $_" -ForegroundColor Red
-    Set-Location $PSScriptRoot  # Return to original directory
+    exit 1
 }
 
 # ---- Set up the sync-microservice using Python 3.12 ----
@@ -156,12 +167,12 @@ try {
     Set-Location .\sync-microservice\
     
     # Create virtual environment
-    python -m venv .sync-env
+    Invoke-Native { python -m venv .sync-env }
     
     # Activate virtual environment and install dependencies
     .\.sync-env\Scripts\Activate.ps1
-    python -m pip install --upgrade pip
-    python -m pip install -r requirements.txt
+    Invoke-Native { python -m pip install --upgrade pip }
+    Invoke-Native { python -m pip install -r requirements.txt }
     deactivate
     
     Set-Location ..
@@ -169,7 +180,7 @@ try {
     Write-Host "Sync-microservice setup completed successfully." -ForegroundColor Green
 } catch {
     Write-Host "Error setting up sync-microservice: $_" -ForegroundColor Red
-    Set-Location $PSScriptRoot  # Return to original directory
+    exit 1
 }
 
 Write-Host "Windows setup complete!" -ForegroundColor Green
