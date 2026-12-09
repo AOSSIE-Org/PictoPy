@@ -1,5 +1,7 @@
 import { screen, fireEvent } from '@testing-library/react';
+import { useLocation } from 'react-router';
 import { render } from '@/test-utils';
+import { ROUTES } from '@/constants/routes';
 import type { MemoryStory } from '@/api/api-functions/memories';
 import { MemoryStoryViewer } from '../MemoryStoryViewer';
 
@@ -206,5 +208,40 @@ describe('MemoryStoryViewer before its slides arrive', () => {
     const { store } = renderViewer();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(store.getState().memories.activeMemoryId).toBeNull();
+  });
+});
+
+describe('MemoryStoryViewer navigation', () => {
+  it('closes the viewer before navigating to memory settings', () => {
+    const LocationProbe = () => {
+      const location = useLocation();
+      return <div data-testid="location">{location.pathname}</div>;
+    };
+
+    const { store } = render(
+      <>
+        <LocationProbe />
+        <MemoryStoryViewer memoryId="mem-1" memories={[]} musicEnabled />
+      </>,
+      {
+        preloadedState: {
+          memories: {
+            activeMemoryId: 'mem-1',
+            slideIndex: 0,
+            isPlaying: true,
+            isMuted: true,
+            slideDurationMs: 5000,
+          },
+        },
+        initialRoutes: [`/${ROUTES.MEMORIES}`],
+      },
+    );
+
+    fireEvent.click(screen.getByLabelText('Memory settings'));
+
+    expect(store.getState().memories.activeMemoryId).toBeNull();
+    expect(screen.getByTestId('location')).toHaveTextContent(
+      `/${ROUTES.SETTINGS}`,
+    );
   });
 });

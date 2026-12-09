@@ -288,7 +288,10 @@ export const MemoryStoryViewer: React.FC<MemoryStoryViewerProps> = ({
           )}
           <button
             type="button"
-            onClick={() => navigate(`/${ROUTES.SETTINGS}`)}
+            onClick={() => {
+              handleClose();
+              navigate(`/${ROUTES.SETTINGS}`);
+            }}
             aria-label="Memory settings"
             className="rounded-full p-2 text-white/80 hover:bg-white/10 hover:text-white"
           >
