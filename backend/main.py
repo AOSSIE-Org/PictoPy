@@ -56,6 +56,7 @@ from app.routes.share import router as share_router
 from app.routes.models import router as models_router, _cleanup_stale_tasks
 from app.routes.config import router as config_router
 from app.routes.metadata_export import router as metadata_export_router
+from app.routes.ocr import router as ocr_router
 from app.utils.xmp.debounce import ExportDebouncer
 from app.utils.xmp.exporter import xmp_export_if_enabled
 from app.share.server import share_server_stop
@@ -222,6 +223,7 @@ app.include_router(config_router, prefix="/config", tags=["Config"])
 app.include_router(
     metadata_export_router, prefix="/metadata-export", tags=["Metadata Export"]
 )
+app.include_router(ocr_router, prefix="/ocr", tags=["OCR"])
 
 
 # Entry point for running with: python3 main.py
