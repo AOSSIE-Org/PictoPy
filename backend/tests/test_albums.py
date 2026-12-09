@@ -132,6 +132,26 @@ class TestAlbumRoutes:
             album_id = json_response["album_id"]
             uuid.UUID(album_id)  # This will raise ValueError if not a valid UUID
 
+    @pytest.mark.parametrize("name", ["", "   ", "\t\n"])
+    def test_create_album_rejects_blank_name(self, name: str) -> None:
+        with patch("app.routes.albums.db_insert_album") as mock_insert:
+            response = client.post("/albums/", json={"name": name})
+
+            assert response.status_code == 422
+            mock_insert.assert_not_called()
+
+    def test_create_album_trims_the_name(self) -> None:
+        with patch("app.routes.albums.db_get_album_by_name") as mock_get_by_name, patch(
+            "app.routes.albums.db_insert_album"
+        ) as mock_insert:
+            mock_get_by_name.return_value = None
+
+            response = client.post("/albums/", json={"name": "  Road Trip  "})
+
+            assert response.status_code == 200
+            mock_get_by_name.assert_called_once_with("Road Trip")
+            assert mock_insert.call_args.args[1] == "Road Trip"
+
     def test_create_album_duplicate_name(self):
         """Test creating album with duplicate name."""
         album_data = {
@@ -422,6 +442,37 @@ class TestAlbumRoutes:
             else:
                 mock_update_album.assert_not_called()
 
+    @pytest.mark.parametrize("name", ["", "   ", "\t\n"])
+    def test_update_album_rejects_blank_name(self, name: str) -> None:
+        with patch("app.routes.albums.db_update_album") as mock_update:
+            response = client.put(
+                "/albums/some-album-id",
+                json={"name": name, "is_locked": False},
+            )
+
+            assert response.status_code == 422
+            mock_update.assert_not_called()
+
+    def test_update_album_trims_the_name(self, mock_db_album) -> None:
+        current_album = album_row(mock_db_album)
+
+        with patch("app.routes.albums.db_get_album") as mock_get_album, patch(
+            "app.routes.albums.db_get_album_by_name"
+        ) as mock_get_by_name, patch(
+            "app.routes.albums.db_update_album"
+        ) as mock_update:
+            mock_get_album.return_value = current_album
+            mock_get_by_name.return_value = None
+
+            response = client.put(
+                f"/albums/{current_album['album_id']}",
+                json={"name": "  Road Trip  ", "is_locked": False},
+            )
+
+            assert response.status_code == 200
+            mock_get_by_name.assert_called_once_with("Road Trip")
+            assert mock_update.call_args.args[1] == "Road Trip"
+
     def test_update_album_duplicate_name(self, mock_db_album):
         """
         Test renaming an album to a name that belongs to another album return 409.
@@ -567,6 +618,89 @@ class TestAlbumImageManagement:
             assert json_response["success"] is True
             assert "msg" in json_response
             assert f"{len(request_body['image_ids'])} images" in json_response["msg"]
+
+            mock_get_album.assert_called_once_with(album_id)
+            mock_add_images.assert_called_once_with(album_id, request_body["image_ids"])
+
+    def test_add_images_to_album_album_not_found(self):
+        """
+        Test adding images to a non-existent album returns HTTP 404 NOT FOUND.
+        """
+        album_id = "non-existent-album-id"
+        request_body = {
+            "image_ids": [
+                "71abff29-27b4-43a4-9e76-b78504bea325",
+            ]
+        }
+
+        with patch("app.routes.albums.db_get_album") as mock_get_album:
+            mock_get_album.return_value = None
+
+            response = client.post(f"/albums/{album_id}/images", json=request_body)
+            assert response.status_code == 404
+
+            json_response = response.json()
+            assert json_response["detail"]["success"] is False
+            assert json_response["detail"]["error"] == "Album Not Found"
+            mock_get_album.assert_called_once_with(album_id)
+
+    def test_add_images_to_album_invalid_ids_returns_404(self, mock_db_album):
+        """
+        Test adding invalid/non-existent image IDs returns HTTP 404 NOT FOUND.
+        """
+        album_id = mock_db_album["album_id"]
+        request_body = {
+            "image_ids": [
+                "71abff29-27b4-43a4-9e76-b78504bea325",
+            ]
+        }
+
+        with patch("app.routes.albums.db_get_album") as mock_get_album, patch(
+            "app.routes.albums.db_add_images_to_album"
+        ) as mock_add_images:
+            mock_get_album.return_value = album_row(mock_db_album)
+            mock_add_images.side_effect = ValueError(
+                "None of the provided image IDs exist in the database."
+            )
+
+            response = client.post(f"/albums/{album_id}/images", json=request_body)
+            assert response.status_code == 404
+
+            json_response = response.json()
+            assert json_response["detail"]["success"] is False
+            assert json_response["detail"]["error"] == "Image Not Found"
+            assert (
+                "None of the provided image IDs exist in the database."
+                in json_response["detail"]["message"]
+            )
+
+            mock_get_album.assert_called_once_with(album_id)
+            mock_add_images.assert_called_once_with(album_id, request_body["image_ids"])
+
+    def test_add_images_to_album_db_error_returns_500(self, mock_db_album):
+        """
+        Test unexpected database exception when adding images returns HTTP 500.
+        """
+        album_id = mock_db_album["album_id"]
+        request_body = {
+            "image_ids": [
+                "71abff29-27b4-43a4-9e76-b78504bea325",
+            ]
+        }
+
+        with patch("app.routes.albums.db_get_album") as mock_get_album, patch(
+            "app.routes.albums.db_add_images_to_album"
+        ) as mock_add_images:
+            mock_get_album.return_value = album_row(mock_db_album)
+            mock_add_images.side_effect = Exception("Database connection failed")
+
+            response = client.post(f"/albums/{album_id}/images", json=request_body)
+            assert response.status_code == 500
+
+            json_response = response.json()
+            assert json_response["detail"]["success"] is False
+            assert json_response["detail"]["error"] == "Failed to Add Images"
+            assert "Database connection failed" in json_response["detail"]["message"]
 
             mock_get_album.assert_called_once_with(album_id)
             mock_add_images.assert_called_once_with(album_id, request_body["image_ids"])
