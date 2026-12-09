@@ -1,12 +1,17 @@
 import uuid
 import os
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 from fastapi import HTTPException, status
 from app.database.folders import (
+    FolderData,
+    FolderId,
+    FolderMap,
+    FolderPath,
     db_insert_folders_batch,
     db_update_parent_ids_for_subtree,
     db_delete_folders_batch,
+    db_get_folder_ids_by_paths,
 )
 from app.schemas.folders import ErrorResponse
 from app.logging.setup_logging import get_logger
@@ -15,21 +20,27 @@ logger = get_logger(__name__)
 
 
 def folder_util_add_folder_tree(
-    root_path, parent_folder_id=None, AI_Tagging=False, taggingCompleted=None
-):
+    root_path: FolderPath,
+    parent_folder_id: Optional[FolderId] = None,
+    AI_Tagging: bool = False,
+    taggingCompleted: Optional[bool] = None,
+) -> Tuple[FolderId, FolderMap]:
     """
-    Recursively collect folder data and insert all folders in a single database transaction.
-    All folders are initially inserted with NULL parent_id, which is updated after insertion.
+    Recursively collect folder data and insert missing folders in a single database transaction.
+    Existing folders keep their database IDs so new child folders link to the real parent.
+    All new folders are initially inserted with NULL parent_id, which is updated after insertion.
     Returns the root folder's UUID and the folder map (containing folder_id and parent_id).
     """
-    folders_data = []
-    folder_map = {}  # Maps path to (folder_id, parent_id)
+    root_path = os.path.abspath(root_path)
+    walked_paths = [
+        os.path.abspath(dirpath) for dirpath, _, _ in os.walk(root_path, topdown=True)
+    ]
+    existing_folder_ids = db_get_folder_ids_by_paths(walked_paths)
 
-    for dirpath, dirnames, _ in os.walk(root_path, topdown=True):
-        dirpath = os.path.abspath(dirpath)
-        # Generate a UUID for this folder
-        this_folder_id = str(uuid.uuid4())
+    folders_data: List[FolderData] = []
+    folder_map: FolderMap = {}  # Maps path to (folder_id, parent_id)
 
+    for dirpath in walked_paths:
         # Determine parent ID for the map (not for initial insert)
         if dirpath == root_path:
             parent_id = parent_folder_id
@@ -38,6 +49,13 @@ def folder_util_add_folder_tree(
             parent_id = (
                 folder_map[parent_path][0] if parent_path in folder_map else None
             )
+
+        if dirpath in existing_folder_ids:
+            folder_map[dirpath] = (existing_folder_ids[dirpath], parent_id)
+            continue
+
+        # Generate a UUID for this new folder
+        this_folder_id = str(uuid.uuid4())
 
         # Store both folder_id and parent_id in the map
         folder_map[dirpath] = (this_folder_id, parent_id)
@@ -57,8 +75,9 @@ def folder_util_add_folder_tree(
             )
         )
 
-    # Insert all folders in a single database transaction
-    db_insert_folders_batch(folders_data)
+    # Insert all new folders in a single database transaction
+    if folders_data:
+        db_insert_folders_batch(folders_data)
 
     return folder_map[root_path][0], folder_map
 
