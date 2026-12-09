@@ -13,7 +13,10 @@ from concurrent.futures import Future, ProcessPoolExecutor
 
 
 from app.routes.folders import router as folders_router
-from app.routes.folders import _curate_memories
+from app.routes.folders import _curate_memories, post_AI_tagging_enabled_sequence
+from app.utils.folders import (
+    folder_util_delete_obsolete_folders,
+)
 
 from app.database.folders import (
     db_create_folders_table,
@@ -35,6 +38,9 @@ from app.database.folders import (
     db_get_all_folder_ids,
     db_get_all_folders,
     db_find_parent_folder_id,
+    db_set_tagging_completed,
+    db_acquire_tagging_run,
+    db_release_tagging_run,
 )
 from app.database.images import db_create_images_table
 from app.database.videos import db_create_videos_table
@@ -410,16 +416,23 @@ class TestFoldersAPI:
         # Indexing hasn't finished yet - no sweep queued yet
         app_state.executor.submit.assert_not_called()
 
-        # Indexing finishes -> catch-up sweep must be queued now
+        # Indexing finishes -> catch-up sweep must be queued now, scoped to the added tree
         index_future.set_result(True)
         app_state.executor.submit.assert_called_once()
+        args = app_state.executor.submit.call_args.args
+        assert args[0] is post_AI_tagging_enabled_sequence
+        assert args[1] == []
+        assert isinstance(args[2], str)
 
     # ============================================================================
     # POST /folders/enable-ai-tagging - Enable AI Tagging Tests
     # ============================================================================
 
+    @patch("app.routes.folders.db_set_tagging_completed")
     @patch("app.routes.folders.db_enable_ai_tagging_batch")
-    def test_enable_ai_tagging_success(self, mock_enable_batch, client):
+    def test_enable_ai_tagging_success(
+        self, mock_enable_batch, mock_set_tagging, client
+    ):
         """Test successfully enabling AI tagging for folders."""
         mock_enable_batch.return_value = 3  # 3 folders updated
 
@@ -436,8 +449,11 @@ class TestFoldersAPI:
 
         mock_enable_batch.assert_called_once_with(["folder-1", "folder-2", "folder-3"])
 
+    @patch("app.routes.folders.db_set_tagging_completed")
     @patch("app.routes.folders.db_enable_ai_tagging_batch")
-    def test_enable_ai_tagging_single_folder(self, mock_enable_batch, client):
+    def test_enable_ai_tagging_single_folder(
+        self, mock_enable_batch, mock_set_tagging, client
+    ):
         """Test enabling AI tagging for single folder."""
         mock_enable_batch.return_value = 1
 
@@ -484,9 +500,10 @@ class TestFoldersAPI:
         assert data["detail"]["success"] is False
         assert data["detail"]["error"] == "Internal server error"
 
+    @patch("app.routes.folders.db_set_tagging_completed")
     @patch("app.routes.folders.db_enable_ai_tagging_batch")
     def test_enable_ai_tagging_background_processing_called(
-        self, mock_enable_batch, client
+        self, mock_enable_batch, mock_set_tagging, client
     ):
         """Test that background processing is triggered after enabling AI tagging."""
         mock_enable_batch.return_value = 2
@@ -497,9 +514,102 @@ class TestFoldersAPI:
 
         assert response.status_code == 200
 
-        # Verify background processing was triggered
+        # The flag is cleared before the task is submitted, so the refetch that
+        # follows this response already shows tagging as running, and scoped to
+        # the requested folders so other folders do not show a loader.
+        mock_set_tagging.assert_called_once_with(False, ["folder-1", "folder-2"])
+
+        # Verify background processing was triggered with the same folder IDs
         app_state = client.app.state
         app_state.executor.submit.assert_called_once()
+        args = app_state.executor.submit.call_args.args
+        assert args[0] is post_AI_tagging_enabled_sequence
+        assert args[1] == ["folder-1", "folder-2"]
+        assert isinstance(args[2], str)
+
+    def test_enable_ai_tagging_scopes_pending_flag_to_requested_folders(
+        self, client, test_db
+    ):
+        """Enabling AI tagging on one folder must not reset taggingCompleted on others."""
+        db_insert_folders_batch(
+            [
+                ("folder-a", "/tmp/photos-a", None, 1693526400, True, True),
+                ("folder-b", "/tmp/photos-b", None, 1693526500, False, False),
+            ]
+        )
+
+        response = client.post(
+            "/folders/enable-ai-tagging", json={"folder_ids": ["folder-b"]}
+        )
+
+        assert response.status_code == 200
+        conn = sqlite3.connect(test_db)
+        try:
+            states = {
+                row[0]: (bool(row[1]), bool(row[2]))
+                for row in conn.execute(
+                    "SELECT folder_id, AI_Tagging, taggingCompleted FROM folders"
+                )
+            }
+        finally:
+            conn.close()
+
+        assert states["folder-a"] == (True, True)
+        assert states["folder-b"] == (True, False)
+
+    @patch("app.routes.folders.db_set_tagging_completed")
+    @patch("app.routes.folders.db_enable_ai_tagging_batch")
+    def test_enable_ai_tagging_clears_pending_flag_when_worker_future_fails(
+        self, mock_enable_batch, mock_set_tagging, client
+    ):
+        """Worker crashes must still clear taggingCompleted via the done callback."""
+        mock_enable_batch.return_value = 1
+        tagging_future: Future = Future()
+        client.app.state.executor.submit.return_value = tagging_future
+
+        response = client.post(
+            "/folders/enable-ai-tagging", json={"folder_ids": ["folder-1"]}
+        )
+
+        assert response.status_code == 200
+        mock_set_tagging.assert_called_once_with(False, ["folder-1"])
+
+        tagging_future.set_exception(RuntimeError("worker crashed"))
+        mock_set_tagging.assert_any_call(True, ["folder-1"])
+        assert mock_set_tagging.call_count == 2
+
+    @patch("app.routes.folders.db_set_tagging_completed")
+    @patch("app.routes.folders.folder_util_add_multiple_folder_trees")
+    @patch("app.routes.folders.folder_util_delete_obsolete_folders")
+    @patch("app.routes.folders.folder_util_get_filesystem_direct_child_folders")
+    @patch("app.routes.folders.db_get_direct_child_folders")
+    def test_sync_folder_clears_pending_flag_when_worker_future_fails(
+        self,
+        mock_db_children,
+        mock_fs_children,
+        mock_delete_obsolete,
+        mock_add_trees,
+        mock_set_tagging,
+        client,
+        tmp_path,
+    ):
+        """Sync worker crashes must clear taggingCompleted for synced folders."""
+        mock_db_children.return_value = []
+        mock_fs_children.return_value = []
+        mock_delete_obsolete.return_value = (0, [])
+        mock_add_trees.return_value = (1, [("child-1", str(tmp_path / "child"))])
+
+        sync_future: Future = Future()
+        client.app.state.executor.submit.return_value = sync_future
+
+        response = client.post(
+            "/folders/sync-folder",
+            json={"folder_id": "root-1", "folder_path": str(tmp_path)},
+        )
+
+        assert response.status_code == 200
+        sync_future.set_exception(RuntimeError("worker crashed"))
+        mock_set_tagging.assert_called_once_with(True, ["root-1", "child-1"])
 
     # ============================================================================
     # POST /folders/disable-ai-tagging - Disable AI Tagging Tests
@@ -841,8 +951,11 @@ class TestFoldersAPI:
 
         assert response.status_code == 422
 
+    @patch("app.routes.folders.db_set_tagging_completed")
     @patch("app.routes.folders.db_enable_ai_tagging_batch")
-    def test_enable_ai_tagging_partial_update(self, mock_enable_batch, client):
+    def test_enable_ai_tagging_partial_update(
+        self, mock_enable_batch, mock_set_tagging, client
+    ):
         """Test enabling AI tagging when only some folders are updated."""
         mock_enable_batch.return_value = 2
 
@@ -1283,6 +1396,18 @@ class TestFoldersUnit:
         result = db_find_parent_folder_id("/tmp/photos/2024")
         assert result == "parent-id"
 
+    def test_db_find_parent_folder_id_skips_unregistered_levels(self, test_db):
+        conn = sqlite3.connect(test_db)
+        conn.execute(
+            "INSERT INTO folders (folder_id, folder_path) VALUES (?, ?)",
+            ("parent-id", "/tmp/photos"),
+        )
+        conn.commit()
+        conn.close()
+
+        result = db_find_parent_folder_id("/tmp/photos/2024/Trip")
+        assert result == "parent-id"
+
     def test_db_find_parent_folder_id_not_found(self, test_db):
         # The fixture already yields an empty schema; nothing to seed here
         result = db_find_parent_folder_id("/tmp/photos/2024")
@@ -1341,6 +1466,80 @@ class TestFoldersUnit:
         result = db_disable_ai_tagging_batch(["tmp"])
         assert result == 1
         mock_update_batch.assert_called_once_with(["tmp"], False)
+
+    def test_db_folder_stays_pending_while_another_run_owns_it(self, test_db):
+        db_insert_folders_batch([("shared", "/tmp/shared", None, 1, True, True)])
+
+        db_acquire_tagging_run("run-a", ["shared"])
+        db_acquire_tagging_run("run-b", ["shared"])
+
+        db_release_tagging_run("run-a", ["shared"])
+        assert db_set_tagging_completed(True, ["shared"]) == 0
+        conn = sqlite3.connect(test_db)
+        try:
+            pending = conn.execute(
+                "SELECT taggingCompleted FROM folders WHERE folder_id = 'shared'"
+            ).fetchone()[0]
+        finally:
+            conn.close()
+        assert pending == 0
+
+        db_release_tagging_run("run-b", ["shared"])
+        assert db_set_tagging_completed(True, ["shared"]) == 1
+
+    def test_db_releasing_a_run_twice_keeps_shared_folder_pending(self, test_db):
+        db_insert_folders_batch([("shared", "/tmp/shared", None, 1, True, True)])
+
+        db_acquire_tagging_run("run-a", ["shared"])
+        db_acquire_tagging_run("run-b", ["shared"])
+
+        # A worker failure releases in finally and again from the done callback.
+        db_release_tagging_run("run-a", ["shared"])
+        db_release_tagging_run("run-a", ["shared"])
+
+        assert db_set_tagging_completed(True, ["shared"]) == 0
+
+        db_release_tagging_run("run-b", ["shared"])
+        assert db_set_tagging_completed(True, ["shared"]) == 1
+
+    def test_db_set_tagging_completed_scoped_only_updates_ai_tagged_folders(
+        self, test_db
+    ):
+        db_insert_folders_batch(
+            [
+                ("ai-on-target", "/tmp/a", None, 1, True, False),
+                ("ai-on-other", "/tmp/b", None, 1, True, False),
+                ("ai-off", "/tmp/c", None, 1, False, False),
+            ]
+        )
+
+        updated = db_set_tagging_completed(True, ["ai-on-target", "ai-off"])
+        assert updated == 1
+
+        conn = sqlite3.connect(test_db)
+        try:
+            flags = {
+                row[0]: bool(row[1])
+                for row in conn.execute(
+                    "SELECT folder_id, taggingCompleted FROM folders"
+                )
+            }
+        finally:
+            conn.close()
+
+        assert flags == {
+            "ai-on-target": True,
+            "ai-on-other": False,
+            "ai-off": False,
+        }
+
+    def test_db_set_tagging_completed_uses_busy_timeout(self, test_db):
+        with patch(
+            "app.database.folders.sqlite3.connect", wraps=sqlite3.connect
+        ) as mock_connect:
+            db_set_tagging_completed(True, ["folder-1"])
+
+        mock_connect.assert_called_once_with(test_db, timeout=30.0)
 
     def test_db_get_folder_ids_by_path_prefix(self, test_db):
         conn = sqlite3.connect(test_db)
@@ -1642,3 +1841,132 @@ class TestFoldersIntegration:
 
         mock_enable_batch.assert_called_once_with(folder_ids)
         mock_delete_batch.assert_called_once_with(folder_ids, keep_subfolders=False)
+
+    def test_folder_util_delete_obsolete_folders_skips_existing_paths(
+        self, test_db, tmp_path
+    ):
+        """Registered folders whose paths still exist on disk must not be deleted."""
+        existing_dir = tmp_path / "photos" / "2024" / "trip"
+        existing_dir.mkdir(parents=True)
+        missing_dir = tmp_path / "photos" / "deleted"
+
+        db_insert_folders_batch(
+            [
+                ("id-trip", str(existing_dir), None, 1, True, True),
+                ("id-missing", str(missing_dir), None, 1, False, False),
+            ]
+        )
+
+        deleted_count, deleted_paths = folder_util_delete_obsolete_folders(
+            [
+                ("id-trip", str(existing_dir)),
+                ("id-missing", str(missing_dir)),
+            ],
+            {str(existing_dir), str(missing_dir)},
+        )
+
+        assert deleted_count == 1
+        assert deleted_paths == [str(missing_dir)]
+        assert db_get_folder_id_from_path(str(existing_dir)) == "id-trip"
+        assert db_get_folder_id_from_path(str(missing_dir)) is None
+
+    def test_sync_folder_preserves_nearest_ancestor_descendant_and_settings(
+        self, client, test_db, tmp_path
+    ):
+        """Syncing /photos must not delete or reset /photos/2024/trip when /photos/2024 is unregistered."""
+        photos = tmp_path / "photos"
+        year_2024 = photos / "2024"
+        trip = year_2024 / "trip"
+        day1 = trip / "day1"
+        new_day = trip / "new_day"
+        for d in (day1, new_day):
+            d.mkdir(parents=True)
+
+        db_insert_folders_batch(
+            [
+                ("id-photos", str(photos), None, 1, False, False),
+                ("id-trip", str(trip), "id-photos", 1, True, True),
+                ("id-day1", str(day1), "id-trip", 1, True, True),
+            ]
+        )
+
+        sync_future: Future = Future()
+        sync_future.set_result(True)
+        client.app.state.executor.submit.return_value = sync_future
+
+        response = client.post(
+            "/folders/sync-folder",
+            json={"folder_id": "id-photos", "folder_path": str(photos)},
+        )
+
+        assert response.status_code == 200
+        data = response.json()["data"]
+        assert data["deleted_count"] == 0
+        assert data["deleted_folders"] == []
+        assert data["added_count"] == 2
+        assert set(data["added_folders"]) == {str(year_2024), str(new_day)}
+
+        conn = sqlite3.connect(test_db)
+        try:
+            rows = {
+                row[1]: {
+                    "folder_id": row[0],
+                    "parent_folder_id": row[2],
+                    "AI_Tagging": bool(row[3]),
+                    "taggingCompleted": bool(row[4]),
+                }
+                for row in conn.execute(
+                    "SELECT folder_id, folder_path, parent_folder_id, AI_Tagging, taggingCompleted FROM folders"
+                )
+            }
+        finally:
+            conn.close()
+
+        year_2024_id = rows[str(year_2024)]["folder_id"]
+        assert rows[str(year_2024)]["parent_folder_id"] == "id-photos"
+        assert rows[str(year_2024)]["AI_Tagging"] is False
+        assert rows[str(year_2024)]["taggingCompleted"] is False
+
+        # Existing trip and its subtree survived with original IDs and settings
+        assert rows[str(trip)]["folder_id"] == "id-trip"
+        assert rows[str(trip)]["parent_folder_id"] == year_2024_id
+        assert rows[str(trip)]["AI_Tagging"] is True
+        assert rows[str(trip)]["taggingCompleted"] is True
+
+        assert rows[str(day1)]["folder_id"] == "id-day1"
+        assert rows[str(day1)]["parent_folder_id"] == "id-trip"
+        assert rows[str(day1)]["AI_Tagging"] is True
+        assert rows[str(day1)]["taggingCompleted"] is True
+
+        # Newly discovered child under existing trip links to id-trip
+        assert rows[str(new_day)]["parent_folder_id"] == "id-trip"
+
+    def test_sync_folder_deletes_nearest_ancestor_descendant_when_missing_on_disk(
+        self, client, test_db, tmp_path
+    ):
+        """A nearest-ancestor child whose path was actually deleted from disk is removed."""
+        photos = tmp_path / "photos"
+        photos.mkdir()
+        missing_trip = photos / "2024" / "trip"
+
+        db_insert_folders_batch(
+            [
+                ("id-photos", str(photos), None, 1, False, False),
+                ("id-trip", str(missing_trip), "id-photos", 1, True, True),
+            ]
+        )
+
+        sync_future: Future = Future()
+        sync_future.set_result(True)
+        client.app.state.executor.submit.return_value = sync_future
+
+        response = client.post(
+            "/folders/sync-folder",
+            json={"folder_id": "id-photos", "folder_path": str(photos)},
+        )
+
+        assert response.status_code == 200
+        data = response.json()["data"]
+        assert data["deleted_count"] == 1
+        assert data["deleted_folders"] == [str(missing_trip)]
+        assert db_get_folder_id_from_path(str(missing_trip)) is None

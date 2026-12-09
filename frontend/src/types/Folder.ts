@@ -1,3 +1,5 @@
+import { buildFolderParentMap } from '@/utils/folderTree';
+
 export interface FolderDetails {
   folder_id: string;
   folder_path: string;
@@ -21,33 +23,46 @@ export type IndexingStatus =
 export const isIndexingPending = (status?: IndexingStatus): boolean =>
   status !== 'completed' && status !== 'interrupted';
 
-/** Number of folders nested anywhere below `folderId`. */
-export const countSubfolders = (
+/** Whether any folder still has background work that changes its counts or flags. */
+export const hasPendingFolderWork = (folders: FolderDetails[]): boolean =>
+  folders.some(
+    (folder) =>
+      isIndexingPending(folder.indexing_status) ||
+      (folder.AI_Tagging && folder.taggingCompleted === false),
+  );
+
+/** IDs of every folder nested anywhere below `folderId`. */
+export const collectSubfolderIds = (
   folders: FolderDetails[],
   folderId: string,
-): number => {
+): string[] => {
   const children = new Map<string, string[]>();
-  for (const f of folders) {
-    if (!f.parent_folder_id) continue;
-    const siblings = children.get(f.parent_folder_id);
-    if (siblings) siblings.push(f.folder_id);
-    else children.set(f.parent_folder_id, [f.folder_id]);
+  for (const [childId, parentId] of buildFolderParentMap(folders)) {
+    const siblings = children.get(parentId);
+    if (siblings) siblings.push(childId);
+    else children.set(parentId, [childId]);
   }
 
-  // Seeded with the selected folder so a parent cycle (A -> B -> A) ends
-  // instead of looping, and the folder never counts as its own subfolder.
+  // Path ancestry cannot cycle, but seeded with the selected folder so it
+  // never counts as its own subfolder.
   const visited = new Set<string>([folderId]);
   const stack = [...(children.get(folderId) ?? [])];
-  let count = 0;
+  const ids: string[] = [];
   while (stack.length) {
     const id = stack.pop() as string;
     if (visited.has(id)) continue;
     visited.add(id);
-    count++;
+    ids.push(id);
     stack.push(...(children.get(id) ?? []));
   }
-  return count;
+  return ids;
 };
+
+/** Number of folders nested anywhere below `folderId`. */
+export const countSubfolders = (
+  folders: FolderDetails[],
+  folderId: string,
+): number => collectSubfolderIds(folders, folderId).length;
 
 export interface GetAllFoldersData {
   folders: FolderDetails[];

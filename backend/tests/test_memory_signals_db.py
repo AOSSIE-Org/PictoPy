@@ -595,6 +595,53 @@ class TestTaggingCompletedLifecycle:
         assert self.result is False
         assert db_is_indexing_busy() is False
 
+    def test_sweep_claims_folders_outside_the_requested_ids(self, test_db: str):
+        """The sweep scans every AI folder, so a leftover folder outside the
+        requested IDs must report busy for the whole pass, not read complete.
+        A fully tagged folder must stay complete, or enabling AI elsewhere
+        would put unrelated folders into a processing state."""
+        conn = sqlite3.connect(test_db)
+        conn.execute(
+            "INSERT INTO folders (folder_id, folder_path, last_modified_time, "
+            "AI_Tagging, taggingCompleted, indexing_status) VALUES "
+            "('f-requested', '/requested', 0, 1, 1, 'completed'), "
+            "('f-leftover', '/leftover', 0, 1, 1, 'completed'), "
+            "('f-idle', '/idle', 0, 1, 1, 'completed')"
+        )
+        conn.execute(
+            "INSERT INTO images (id, path, folder_id, isTagged) "
+            "VALUES ('img-leftover', '/leftover/a.jpg', 'f-leftover', 0)"
+        )
+        conn.commit()
+        conn.close()
+
+        seen: List[Tuple[int, int]] = []
+
+        def sample(*_) -> None:
+            conn = sqlite3.connect(test_db)
+            flags = dict(
+                conn.execute(
+                    "SELECT folder_id, taggingCompleted FROM folders "
+                    "WHERE folder_id IN ('f-leftover', 'f-idle')"
+                ).fetchall()
+            )
+            conn.close()
+            seen.append((flags["f-leftover"], flags["f-idle"]))
+
+        with ExitStack() as stack:
+            for step in AI_PIPELINE_STEPS:
+                stack.enter_context(patch.object(folders, step, side_effect=sample))
+            stack.enter_context(patch.object(folders, "_curate_memories"))
+            assert folders.post_AI_tagging_enabled_sequence(["f-requested"]) is True
+
+        assert seen
+        assert all(
+            leftover == 0 for leftover, _ in seen
+        ), "folder with untagged images must not read complete"
+        assert all(
+            idle == 1 for _, idle in seen
+        ), "fully tagged folder must not be put into a processing state"
+
     def test_startup_clears_flags_left_by_an_earlier_session(self, ai_folder: str):
         """
         Setting the flag when tagging ends does nothing for a library whose
@@ -686,7 +733,7 @@ class TestTaggingCompletedLifecycle:
                 *AI_PIPELINE_STEPS[1:],
             ):
                 stack.enter_context(patch.object(folders, step))
-            assert folders.post_sync_folder_sequence("/ai", 1, []) is True
+            assert folders.post_sync_folder_sequence("/ai", ai_folder, []) is True
 
         assert db_is_indexing_busy() is False
 
@@ -1055,7 +1102,7 @@ class TestCurationHook:
                     side_effect=lambda trigger: order.append(f"curate:{trigger}"),
                 )
             )
-            assert folders.post_folder_add_sequence("/photos", 1) is True
+            assert folders.post_folder_add_sequence("/photos", "1") is True
 
         assert order.index("status:completed") < order.index("curate:folder_add")
 
@@ -1082,7 +1129,7 @@ class TestCurationHook:
                     side_effect=lambda trigger: order.append(f"curate:{trigger}"),
                 )
             )
-            assert folders.post_sync_folder_sequence("/photos", 1, []) is True
+            assert folders.post_sync_folder_sequence("/photos", "1", []) is True
 
         assert order.index("semantic_util_score_images") < order.index(
             "curate:sync_folder"

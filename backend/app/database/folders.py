@@ -48,6 +48,22 @@ def db_create_folders_table() -> None:
             )
             """
         )
+        # One row per (run, folder) the run still owns. A folder stays pending
+        # until every run that claimed it has released it.
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS folder_tagging_runs (
+                run_id TEXT NOT NULL,
+                folder_id TEXT NOT NULL,
+                PRIMARY KEY (run_id, folder_id),
+                FOREIGN KEY (folder_id) REFERENCES folders(folder_id) ON DELETE CASCADE
+            )
+            """
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS ix_folder_tagging_runs_folder "
+            "ON folder_tagging_runs(folder_id)"
+        )
         conn.commit()
     finally:
         if conn is not None:
@@ -291,6 +307,35 @@ def db_update_parent_ids_for_subtree(
         conn.close()
 
 
+def db_update_folder_parent_ids(
+    parent_updates: List[Tuple[FolderId, Optional[FolderId]]],
+) -> int:
+    """
+    Update parent_folder_id for existing folders when nearest-ancestor links
+    are reconciled with newly added intermediate folders.
+    """
+    if not parent_updates:
+        return 0
+
+    conn = sqlite3.connect(DATABASE_PATH)
+    cursor = conn.cursor()
+    try:
+        cursor.execute("PRAGMA foreign_keys = ON;")
+        cursor.executemany(
+            "UPDATE folders SET parent_folder_id = ? WHERE folder_id = ?",
+            [(parent_id, folder_id) for folder_id, parent_id in parent_updates],
+        )
+        updated_count = cursor.rowcount
+        conn.commit()
+        return updated_count
+    except sqlite3.Error as e:
+        logger.error(f"Error updating folder parent IDs: {e}")
+        conn.rollback()
+        raise e
+    finally:
+        conn.close()
+
+
 def db_folder_exists(folder_path: FolderPath) -> bool:
     """
     Check if a folder exists in the database.
@@ -311,21 +356,22 @@ def db_folder_exists(folder_path: FolderPath) -> bool:
 
 def db_find_parent_folder_id(folder_path: FolderPath) -> Optional[FolderId]:
     """
-    Find the folder_id of the parent folder by checking if the parent path exists in the DB.
-    Returns the parent folder_id if found, None otherwise.
+    Find the nearest registered ancestor's folder_id, skipping unregistered
+    levels between it and folder_path. Returns None when no ancestor is stored.
     """
     parent_path = os.path.dirname(folder_path)
-    if not parent_path or parent_path == folder_path:  # Root directory
-        return None
-
     conn = sqlite3.connect(DATABASE_PATH)
     cursor = conn.cursor()
     try:
-        cursor.execute(
-            "SELECT folder_id FROM folders WHERE folder_path = ?", (parent_path,)
-        )
-        result = cursor.fetchone()
-        return result[0] if result else None
+        while parent_path and parent_path != folder_path:
+            cursor.execute(
+                "SELECT folder_id FROM folders WHERE folder_path = ?", (parent_path,)
+            )
+            result = cursor.fetchone()
+            if result:
+                return result[0]
+            folder_path, parent_path = parent_path, os.path.dirname(parent_path)
+        return None
     finally:
         conn.close()
 
@@ -474,11 +520,12 @@ def db_get_all_folder_details() -> (
                 COALESCE(v.video_count, 0) as video_count
             FROM folders f
             LEFT JOIN (
-                SELECT folder_id, COUNT(id) as image_count
+                -- COUNT(*) can be served from the folder_id index alone.
+                SELECT folder_id, COUNT(*) as image_count
                 FROM images GROUP BY folder_id
             ) i ON i.folder_id = f.folder_id
             LEFT JOIN (
-                SELECT folder_id, COUNT(id) as video_count
+                SELECT folder_id, COUNT(*) as video_count
                 FROM videos GROUP BY folder_id
             ) v ON v.folder_id = f.folder_id
             ORDER BY f.folder_path
@@ -511,28 +558,154 @@ def db_get_direct_child_folders(parent_folder_id: str) -> List[Tuple[str, str]]:
         conn.close()
 
 
-def db_set_tagging_completed(completed: bool) -> int:
+def db_acquire_tagging_run(run_id: str, folder_ids: Optional[List[str]] = None) -> int:
     """
-    Mark every AI-tagged folder as finished tagging, or back to pending.
+    Record that a tagging run owns these folders and mark them pending.
 
-    The column exists on the folders table but nothing used to write it after
-    insert, so anything reading it saw every AI-tagged folder as permanently
-    mid-tagging. The tagging sequences now clear it on entry and set it on
-    exit. Returns the number of folders updated.
+    Omitting folder_ids claims every AI-tagged folder. A folder can be held by
+    several runs at once; it only reads as complete once all of them release it.
     """
-    conn = sqlite3.connect(DATABASE_PATH)
+    if folder_ids is not None and not folder_ids:
+        return 0
+
+    conn = sqlite3.connect(DATABASE_PATH, timeout=30.0)
     cursor = conn.cursor()
     try:
-        cursor.execute(
-            "UPDATE folders SET taggingCompleted = ? WHERE AI_Tagging = 1",
-            (1 if completed else 0,),
-        )
+        if folder_ids is None:
+            cursor.execute(
+                "INSERT OR IGNORE INTO folder_tagging_runs (run_id, folder_id) "
+                "SELECT ?, folder_id FROM folders WHERE AI_Tagging = 1",
+                (run_id,),
+            )
+            cursor.execute(
+                "UPDATE folders SET taggingCompleted = 0 WHERE AI_Tagging = 1"
+            )
+        else:
+            placeholders = ",".join("?" for _ in folder_ids)
+            cursor.execute(
+                f"INSERT OR IGNORE INTO folder_tagging_runs (run_id, folder_id) "
+                f"SELECT ?, folder_id FROM folders WHERE AI_Tagging = 1 "
+                f"AND folder_id IN ({placeholders})",
+                (run_id, *folder_ids),
+            )
+            cursor.execute(
+                f"UPDATE folders SET taggingCompleted = 0 WHERE AI_Tagging = 1 AND folder_id IN ({placeholders})",
+                folder_ids,
+            )
+        conn.commit()
+        return cursor.rowcount
+    except sqlite3.Error as e:
+        logger.error(f"Error claiming tagging run: {e}")
+        conn.rollback()
+        return 0
+    finally:
+        conn.close()
+
+
+def db_release_tagging_run(run_id: str, folder_ids: Optional[List[str]] = None) -> int:
+    """Drop one run's ownership; other runs holding the folder keep it pending."""
+    if folder_ids is not None and not folder_ids:
+        return 0
+
+    conn = sqlite3.connect(DATABASE_PATH, timeout=30.0)
+    cursor = conn.cursor()
+    try:
+        if folder_ids is None:
+            cursor.execute(
+                "DELETE FROM folder_tagging_runs WHERE run_id = ?", (run_id,)
+            )
+        else:
+            placeholders = ",".join("?" for _ in folder_ids)
+            cursor.execute(
+                f"DELETE FROM folder_tagging_runs WHERE run_id = ? "
+                f"AND folder_id IN ({placeholders})",
+                (run_id, *folder_ids),
+            )
+        conn.commit()
+        return cursor.rowcount
+    except sqlite3.Error as e:
+        logger.error(f"Error releasing tagging run: {e}")
+        conn.rollback()
+        return 0
+    finally:
+        conn.close()
+
+
+def db_set_tagging_completed(
+    completed: bool, folder_ids: Optional[List[str]] = None
+) -> int:
+    """
+    Mark AI-tagged folders as finished tagging, or back to pending.
+
+    Pass folder_ids to flag only the folders a run actually covers; omitting it
+    touches every AI-tagged folder. Scoping matters: the UI shows a loader for
+    each pending folder, so a global pending flag makes unrelated folders spin.
+    Completion leaves a folder pending while any run still owns it.
+    Returns the number of folders updated.
+    """
+    if folder_ids is not None and not folder_ids:
+        return 0
+
+    # Higher timeout avoids dropping the completion update on transient write
+    # locks from concurrent indexing or API requests.
+    conn = sqlite3.connect(DATABASE_PATH, timeout=30.0)
+    cursor = conn.cursor()
+    try:
+        if completed:
+            unowned = (
+                "NOT EXISTS (SELECT 1 FROM folder_tagging_runs r "
+                "WHERE r.folder_id = folders.folder_id)"
+            )
+            if folder_ids is None:
+                cursor.execute(
+                    f"UPDATE folders SET taggingCompleted = 1 "
+                    f"WHERE AI_Tagging = 1 AND {unowned}"
+                )
+            else:
+                placeholders = ",".join("?" for _ in folder_ids)
+                cursor.execute(
+                    f"UPDATE folders SET taggingCompleted = 1 "
+                    f"WHERE AI_Tagging = 1 AND folder_id IN ({placeholders}) "
+                    f"AND {unowned}",
+                    folder_ids,
+                )
+        elif folder_ids is None:
+            cursor.execute(
+                "UPDATE folders SET taggingCompleted = 0 WHERE AI_Tagging = 1"
+            )
+        else:
+            placeholders = ",".join("?" for _ in folder_ids)
+            cursor.execute(
+                f"UPDATE folders SET taggingCompleted = 0 WHERE AI_Tagging = 1 AND folder_id IN ({placeholders})",
+                folder_ids,
+            )
         conn.commit()
         return cursor.rowcount
     except sqlite3.Error as e:
         logger.error(f"Error updating tagging completion: {e}")
         conn.rollback()
         return 0
+    finally:
+        conn.close()
+
+
+def db_get_untagged_folder_ids() -> List[str]:
+    """AI-tagged folders with at least one image the untagged pass will visit."""
+    conn = sqlite3.connect(DATABASE_PATH)
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            """
+            SELECT DISTINCT i.folder_id
+            FROM images i
+            JOIN folders f ON i.folder_id = f.folder_id
+            WHERE f.AI_Tagging = 1 AND i.isTagged = 0
+            """
+        )
+        return [str(row[0]) for row in cursor.fetchall()]
+    except sqlite3.Error as e:
+        logger.error(f"Error getting folders with untagged images: {e}")
+        return []
     finally:
         conn.close()
 
@@ -556,6 +729,8 @@ def db_clear_stale_processing_flags() -> int:
     conn = sqlite3.connect(DATABASE_PATH)
     cursor = conn.cursor()
     try:
+        # No run from a previous session can still own a folder.
+        cursor.execute("DELETE FROM folder_tagging_runs")
         # One statement, not two: a folder that is both mid-tagging and
         # mid-index is one folder, and counting each flag would report two.
         cursor.execute(
