@@ -134,6 +134,26 @@ describe('Albums page', () => {
     expect(cover.getAttribute('src')).toMatch(/placeholder-album/);
   }, 30000);
 
+  test('keeps outer album cards fixed at medium size without a thumbnail selector', async () => {
+    render(<AlbumsWithGlobalOverlays />);
+
+    await screen.findByText('Trip');
+    expect(
+      screen.queryByRole('button', { name: 'Thumbnail size' }),
+    ).not.toBeInTheDocument();
+    const sortButton = screen.getByRole('button', { name: /sort by/i });
+    expect(sortButton).toBeInTheDocument();
+
+    const albumGrid = document.querySelector('[data-gallery-size]');
+    if (!(albumGrid instanceof HTMLElement)) {
+      throw new Error('Album grid missing');
+    }
+
+    expect(albumGrid).toHaveAttribute('data-gallery-size', 'medium');
+    expect(albumGrid).toHaveStyle({ gap: '12px' });
+    expect(albumGrid.style.gridTemplateColumns).toContain('224px');
+  }, 30000);
+
   const chooseSort = async (
     user: ReturnType<typeof userEvent.setup>,
     label: RegExp,

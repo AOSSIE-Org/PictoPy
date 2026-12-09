@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { ImageCard } from '@/components/Media/ImageCard';
+import { GalleryGrid } from '@/components/GalleryGrid';
+import { GalleryViewSelector } from '@/components/GalleryViewSelector';
 import { MediaView } from '@/components/Media/MediaView';
 import { VideoCard } from '@/components/Media/VideoCard';
 import { VideoPlayerOverlay } from '@/components/VideoPlayer/VideoPlayerOverlay';
@@ -105,37 +107,42 @@ export const PersonImages = () => {
           Back
         </Button>
 
-        {isEditing ? (
-          <div className="flex items-center gap-2">
-            <Input
-              value={clusterName}
-              onChange={handleNameChange}
-              onKeyDown={handleKeyDown}
-              className="max-w-xs"
-              placeholder="Enter person name"
-            />
+        <div className="flex items-center gap-3">
+          <GalleryViewSelector />
+          {isEditing ? (
+            <div className="flex items-center gap-2">
+              <Input
+                value={clusterName}
+                onChange={handleNameChange}
+                onKeyDown={handleKeyDown}
+                className="max-w-xs"
+                placeholder="Enter person name"
+              />
+              <Button
+                variant="outline"
+                size="icon"
+                onClick={handleSaveName}
+                className="h-10 w-10 cursor-pointer"
+              >
+                <Check className="h-4 w-4" />
+              </Button>
+            </div>
+          ) : (
             <Button
               variant="outline"
-              size="icon"
-              onClick={handleSaveName}
-              className="h-10 w-10 cursor-pointer"
+              onClick={handleEditName}
+              className="flex cursor-pointer items-center gap-2"
             >
-              <Check className="h-4 w-4" />
+              <Pencil className="h-4 w-4" />
+              Edit Name
             </Button>
-          </div>
-        ) : (
-          <Button
-            variant="outline"
-            onClick={handleEditName}
-            className="flex cursor-pointer items-center gap-2"
-          >
-            <Pencil className="h-4 w-4" />
-            Edit Name
-          </Button>
-        )}
+          )}
+        </div>
       </div>
-      <h1 className="mb-6 text-2xl font-bold">{displayName}</h1>
-      <div className="grid grid-cols-1 gap-4 pb-6 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+      <div className="mb-6">
+        <h1 className="text-2xl font-bold">{displayName}</h1>
+      </div>
+      <GalleryGrid className="pb-6">
         {personImages.map((image, index) => (
           <div key={image.id} className="group relative">
             <ImageCard
@@ -146,13 +153,13 @@ export const PersonImages = () => {
             />
           </div>
         ))}
-      </div>
+      </GalleryGrid>
 
       {/* Videos the same person was found in, via their keyframes */}
       {personVideos.length > 0 && (
         <>
           <h2 className="mb-4 text-xl font-semibold">Videos</h2>
-          <div className="grid grid-cols-1 gap-4 pb-6 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          <GalleryGrid className="pb-6">
             {personVideos.map((video, index) => (
               <div key={video.id} className="group relative">
                 <VideoCard
@@ -162,7 +169,7 @@ export const PersonImages = () => {
                 />
               </div>
             ))}
-          </div>
+          </GalleryGrid>
         </>
       )}
 

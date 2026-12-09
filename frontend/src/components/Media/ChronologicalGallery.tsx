@@ -1,13 +1,14 @@
 import { useMemo, useRef, useEffect, useCallback } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { ImageCard } from '@/components/Media/ImageCard';
-import { MEDIA_GRID_CLASS } from '@/constants/layout';
-import { cn } from '@/lib/utils';
+import { GalleryGrid } from '@/components/GalleryGrid';
 import { Image } from '@/types/Media';
 import { groupImagesByYearMonthFromMetadata } from '@/utils/dateUtils';
 import { setCurrentViewIndex } from '@/features/imageSlice';
 import { MediaView } from './MediaView';
 import { selectIsImageViewOpen } from '@/features/imageSelectors';
+import { GalleryViewSelector } from '@/components/GalleryViewSelector';
+import { GALLERY_GRID_SIZES, useGalleryView } from '@/hooks/useGalleryView';
 
 export type MonthMarker = {
   offset: number;
@@ -38,6 +39,7 @@ export const ChronologicalGallery = ({
   const monthHeaderRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
   const galleryRef = useRef<HTMLDivElement>(null);
   const isImageViewOpen = useSelector(selectIsImageViewOpen);
+  const [gallerySize] = useGalleryView();
 
   // Optimized grouping with proper date handling
   const grouped = useMemo(
@@ -100,7 +102,7 @@ export const ChronologicalGallery = ({
 
   useEffect(() => {
     recomputeMarkers();
-  }, [images, recomputeMarkers]);
+  }, [images, recomputeMarkers, gallerySize]);
 
   useEffect(() => {
     const elementToObserve = scrollContainerRef?.current ?? galleryRef.current;
@@ -120,9 +122,14 @@ export const ChronologicalGallery = ({
       <div ref={galleryRef} className={`space-y-0 ${className}`}>
         {/* Title */}
         {showTitle && (
-          <div className="mt-6 mb-6 flex items-center justify-between">
+          <div className="mt-6 mb-6 flex flex-wrap items-center justify-between gap-3">
             <h1 className="text-2xl font-bold">{title}</h1>
-            {titleRight && <div>{titleRight}</div>}
+            <div
+              className={`flex flex-wrap items-center gap-3 ${titleRight ? '' : 'pr-4'}`}
+            >
+              <GalleryViewSelector />
+              {titleRight && <div className="mr-4">{titleRight}</div>}
+            </div>
           </div>
         )}
 
@@ -162,24 +169,33 @@ export const ChronologicalGallery = ({
                   </div>
 
                   {/* Images Grid */}
-                  <div className={cn(MEDIA_GRID_CLASS, 'p-2')}>
+                  <GalleryGrid
+                    balanced
+                    alignIncompleteRowLeft
+                    className="mr-4 p-2"
+                  >
                     {imgs.map((img) => {
                       const chronologicalIndex =
                         imageIndexMap.get(img.id) ?? -1;
+                      const tileSize = GALLERY_GRID_SIZES[gallerySize].tileSize;
 
                       return (
-                        <div key={img.id} className="group relative">
+                        <div
+                          key={img.id}
+                          className="group relative"
+                          style={{ width: `${tileSize}px`, maxWidth: '100%' }}
+                        >
                           <ImageCard
                             image={img}
                             onClick={() =>
                               dispatch(setCurrentViewIndex(chronologicalIndex))
                             }
-                            className="w-full transition-transform duration-200 group-hover:scale-105"
+                            className="w-full transition-transform duration-200 group-hover:scale-105 hover:z-10"
                           />
                         </div>
                       );
                     })}
-                  </div>
+                  </GalleryGrid>
                 </div>
               );
             })}
