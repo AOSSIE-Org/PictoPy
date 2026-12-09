@@ -8,7 +8,7 @@ import { setCurrentViewIndex } from '@/features/imageSlice';
 import { MediaView } from './MediaView';
 import { selectIsImageViewOpen } from '@/features/imageSelectors';
 import { GalleryViewSelector } from '@/components/GalleryViewSelector';
-import { useGalleryView } from '@/hooks/useGalleryView';
+import { GALLERY_GRID_SIZES, useGalleryView } from '@/hooks/useGalleryView';
 
 export type MonthMarker = {
   offset: number;
@@ -169,19 +169,28 @@ export const ChronologicalGallery = ({
                   </div>
 
                   {/* Images Grid */}
-                  <GalleryGrid className="justify-center p-2">
+                  <GalleryGrid
+                    balanced
+                    alignIncompleteRowLeft
+                    className="mr-4 p-2"
+                  >
                     {imgs.map((img) => {
                       const chronologicalIndex =
                         imageIndexMap.get(img.id) ?? -1;
+                      const tileSize = GALLERY_GRID_SIZES[gallerySize].tileSize;
 
                       return (
-                        <div key={img.id} className="group relative">
+                        <div
+                          key={img.id}
+                          className="group relative"
+                          style={{ width: `${tileSize}px`, maxWidth: '100%' }}
+                        >
                           <ImageCard
                             image={img}
                             onClick={() =>
                               dispatch(setCurrentViewIndex(chronologicalIndex))
                             }
-                            className="w-full transition-transform duration-200 group-hover:scale-105"
+                            className="w-full transition-transform duration-200 group-hover:scale-105 hover:z-10"
                           />
                         </div>
                       );

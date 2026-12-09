@@ -30,7 +30,6 @@ import { useMutationFeedback } from '@/hooks/useMutationFeedback';
 import { usePersistedSort } from '@/hooks/usePersistedSort';
 import { stopTunnel } from '@/utils/tunnel';
 import { GalleryGrid } from '@/components/GalleryGrid';
-import { GalleryViewSelector } from '@/components/GalleryViewSelector';
 import { Album } from '@/types/Album';
 import { Share } from '@/types/Share';
 import {
@@ -260,7 +259,6 @@ function Albums() {
       <div className="mt-1 mb-6 flex items-center justify-between">
         <h1 className="text-2xl font-bold">Albums</h1>
         <div className="flex flex-wrap items-center gap-3">
-          <GalleryViewSelector />
           <GallerySortDropdown
             value={sortBy}
             onValueChange={setSortBy}

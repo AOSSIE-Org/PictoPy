@@ -1,5 +1,5 @@
 import { createRef } from 'react';
-import { act, render, waitFor } from '@/test-utils';
+import { act, render, screen, waitFor } from '@/test-utils';
 import { setGallerySize, type GallerySize } from '@/features/galleryViewSlice';
 import type { Image } from '@/types/Media';
 import {
@@ -8,7 +8,11 @@ import {
 } from '@/components/Media/ChronologicalGallery';
 import { ChronologicalFavoritesGallery } from '@/components/Media/ChronologicalFavoritesGallery';
 
-jest.mock('@/components/Media/ImageCard', () => ({ ImageCard: () => null }));
+jest.mock('@/components/Media/ImageCard', () => ({
+  ImageCard: ({ className }: { className?: string }) => (
+    <div data-testid="image-card" className={className} />
+  ),
+}));
 jest.mock('@/components/Media/VideoCard', () => ({ VideoCard: () => null }));
 jest.mock('@/components/Media/MediaView', () => ({ MediaView: () => null }));
 jest.mock('@/components/VideoPlayer/VideoPlayerOverlay', () => ({
@@ -55,6 +59,33 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
+describe('Home gallery tile sizing and hover clearance', () => {
+  it('keeps preset tile widths, a shared base gap, and the hover scale in every size', () => {
+    const { store } = render(<ChronologicalGallery images={images} />, {
+      preloadedState: { galleryView: { size: 'small' } },
+    });
+
+    const grid = document.querySelector('[data-gallery-size]');
+    if (!(grid instanceof HTMLElement)) throw new Error('Gallery grid missing');
+
+    for (const [size, tileWidth] of [
+      ['small', '160px'],
+      ['medium', '224px'],
+      ['large', '288px'],
+    ] as const) {
+      act(() => store.dispatch(setGallerySize(size)));
+
+      expect(grid).toHaveAttribute('data-gallery-size', size);
+      expect(grid).toHaveStyle({ gap: '12px' });
+      expect(grid).toHaveClass('justify-evenly');
+
+      const card = screen.getAllByTestId('image-card')[0];
+      expect(card).toHaveClass('group-hover:scale-105', 'hover:z-10');
+      expect(card.parentElement).toHaveStyle({ width: tileWidth });
+    }
+  });
+});
+
 describe.each([
   [
     'ChronologicalGallery',
@@ -83,7 +114,7 @@ describe.each([
       />
     ),
   ],
-])('%s', (_name, renderGallery) => {
+])('%s', (name, renderGallery) => {
   it('recalculates month offsets through size changes in both directions', async () => {
     jest
       .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
@@ -116,7 +147,14 @@ describe.each([
     );
     const grids = document.querySelectorAll('[data-gallery-size]');
     expect(grids.length).toBeGreaterThan(0);
-    grids.forEach((grid) => expect(grid).toHaveClass('justify-center'));
+    grids.forEach((grid) => {
+      expect(grid).toHaveClass(
+        name === 'ChronologicalGallery' ? 'flex' : 'grid',
+      );
+      expect(grid).toHaveClass(
+        name === 'ChronologicalGallery' ? 'justify-evenly' : 'justify-center',
+      );
+    });
 
     await waitFor(() =>
       expect(onMonthOffsetsChange).toHaveBeenLastCalledWith(

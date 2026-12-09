@@ -134,35 +134,24 @@ describe('Albums page', () => {
     expect(cover.getAttribute('src')).toMatch(/placeholder-album/);
   }, 30000);
 
-  test('keeps album folder grid at medium size for every photo thumbnail preference', async () => {
-    const user = userEvent.setup();
+  test('keeps outer album cards fixed at medium size without a thumbnail selector', async () => {
     render(<AlbumsWithGlobalOverlays />);
 
     await screen.findByText('Trip');
-    const thumbnailButton = screen.getByRole('button', {
-      name: 'Thumbnail size',
-    });
-    const sortButton = screen.getByRole('button', { name: /sort by/i });
     expect(
-      thumbnailButton.compareDocumentPosition(sortButton) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+      screen.queryByRole('button', { name: 'Thumbnail size' }),
+    ).not.toBeInTheDocument();
+    const sortButton = screen.getByRole('button', { name: /sort by/i });
+    expect(sortButton).toBeInTheDocument();
 
     const albumGrid = document.querySelector('[data-gallery-size]');
     if (!(albumGrid instanceof HTMLElement)) {
       throw new Error('Album grid missing');
     }
 
-    for (const size of ['Small', 'Large', 'Medium']) {
-      await user.click(thumbnailButton);
-      await user.click(
-        screen.getByRole('menuitem', { name: new RegExp(size) }),
-      );
-
-      expect(albumGrid).toHaveAttribute('data-gallery-size', 'medium');
-      expect(albumGrid).toHaveStyle({ gap: '16px' });
-      expect(albumGrid.style.gridTemplateColumns).toContain('224px');
-    }
+    expect(albumGrid).toHaveAttribute('data-gallery-size', 'medium');
+    expect(albumGrid).toHaveStyle({ gap: '12px' });
+    expect(albumGrid.style.gridTemplateColumns).toContain('224px');
   }, 30000);
 
   const chooseSort = async (

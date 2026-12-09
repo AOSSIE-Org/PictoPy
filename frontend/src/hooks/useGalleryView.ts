@@ -32,7 +32,7 @@ export const GALLERY_GRID_SIZES: Record<
   GallerySize,
   { tileSize: number; gap: number }
 > = {
-  small: { tileSize: 160, gap: 8 },
-  medium: { tileSize: 224, gap: 16 },
-  large: { tileSize: 288, gap: 8 },
+  small: { tileSize: 160, gap: 12 },
+  medium: { tileSize: 224, gap: 12 },
+  large: { tileSize: 288, gap: 12 },
 };

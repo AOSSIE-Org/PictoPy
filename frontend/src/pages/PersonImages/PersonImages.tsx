@@ -107,38 +107,40 @@ export const PersonImages = () => {
           Back
         </Button>
 
-        {isEditing ? (
-          <div className="flex items-center gap-2">
-            <Input
-              value={clusterName}
-              onChange={handleNameChange}
-              onKeyDown={handleKeyDown}
-              className="max-w-xs"
-              placeholder="Enter person name"
-            />
+        <div className="flex items-center gap-3">
+          <GalleryViewSelector />
+          {isEditing ? (
+            <div className="flex items-center gap-2">
+              <Input
+                value={clusterName}
+                onChange={handleNameChange}
+                onKeyDown={handleKeyDown}
+                className="max-w-xs"
+                placeholder="Enter person name"
+              />
+              <Button
+                variant="outline"
+                size="icon"
+                onClick={handleSaveName}
+                className="h-10 w-10 cursor-pointer"
+              >
+                <Check className="h-4 w-4" />
+              </Button>
+            </div>
+          ) : (
             <Button
               variant="outline"
-              size="icon"
-              onClick={handleSaveName}
-              className="h-10 w-10 cursor-pointer"
+              onClick={handleEditName}
+              className="flex cursor-pointer items-center gap-2"
             >
-              <Check className="h-4 w-4" />
+              <Pencil className="h-4 w-4" />
+              Edit Name
             </Button>
-          </div>
-        ) : (
-          <Button
-            variant="outline"
-            onClick={handleEditName}
-            className="flex cursor-pointer items-center gap-2"
-          >
-            <Pencil className="h-4 w-4" />
-            Edit Name
-          </Button>
-        )}
+          )}
+        </div>
       </div>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-6">
         <h1 className="text-2xl font-bold">{displayName}</h1>
-        <GalleryViewSelector />
       </div>
       <GalleryGrid className="pb-6">
         {personImages.map((image, index) => (
