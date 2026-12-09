@@ -102,6 +102,7 @@ reviews:
         - Verify that all critical functionality is covered by tests
         - Confirm that the code meets the project's requirements and objectives
         - Point out redundant obvious comments that do not add clarity to the code
+        - Flag comment blocks longer than four lines. Section separators (a rule, a title, a rule) are fine
         - Look for code duplication
         - Suggest code completions when seeing a TODO or FIXME comment
 
