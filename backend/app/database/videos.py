@@ -361,7 +361,8 @@ def db_relocate_videos(video_records: List[VideoRecord]) -> bool:
         cursor.executemany(
             """
             UPDATE videos
-            SET path = :path, folder_id = :folder_id, metadata = :metadata
+            SET path = :path, folder_id = :folder_id, metadata = :metadata,
+                captured_at = :captured_at
             WHERE id = :id
             """,
             video_records,

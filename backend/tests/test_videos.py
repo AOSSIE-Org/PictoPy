@@ -395,8 +395,13 @@ class TestProcessFolderVideos:
         assert os.path.exists(refreshed["thumbnailPath"])
 
     def test_a_renamed_video_keeps_its_row(
-        self, test_db, test_folder_id, real_video_file, temp_media_dir, monkeypatch
-    ):
+        self,
+        test_db: str,
+        test_folder_id: str,
+        real_video_file: str,
+        temp_media_dir: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
         """Delete-and-reimport would drop its favourite, memories and faces."""
         thumb_dir = os.path.join(temp_media_dir, "thumbs")
         monkeypatch.setattr("app.utils.videos.THUMBNAIL_IMAGES_PATH", thumb_dir)
@@ -421,8 +426,13 @@ class TestProcessFolderVideos:
         assert len(os.listdir(thumb_dir)) == 1
 
     def test_a_different_video_does_not_take_over_a_deleted_ones_row(
-        self, test_db, test_folder_id, real_video_file, temp_media_dir, monkeypatch
-    ):
+        self,
+        test_db: str,
+        test_folder_id: str,
+        real_video_file: str,
+        temp_media_dir: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
         import numpy as np
 
         thumb_dir = os.path.join(temp_media_dir, "thumbs")
@@ -467,9 +477,32 @@ class TestProcessFolderVideos:
 
 
 class TestVideosDatabase:
-    def test_relocating_a_deleted_row_fails(self, test_db, test_folder_id):
+    def test_relocating_a_deleted_row_fails(
+        self, test_db: str, test_folder_id: str
+    ) -> None:
         record = make_video_record("gone", "/videos/moved.mp4", test_folder_id)
         assert db_relocate_videos([record]) is False
+
+    def test_relocation_stores_the_newly_read_capture_date(
+        self, test_db: str, test_folder_id: str
+    ) -> None:
+        record = make_video_record(
+            "vid-1", "/videos/a.mp4", test_folder_id, captured_at=None
+        )
+        assert db_bulk_insert_videos([record]) is True
+
+        # A Takeout sidecar found next to the new path gives a capture date
+        moved = make_video_record(
+            "vid-1", "/videos/b.mp4", test_folder_id, captured_at="2020-09-13T12:26:40"
+        )
+        assert db_relocate_videos([moved]) is True
+
+        conn = sqlite3.connect(test_db)
+        row = conn.execute(
+            "SELECT path, captured_at FROM videos WHERE id = 'vid-1'"
+        ).fetchone()
+        conn.close()
+        assert row == ("/videos/b.mp4", "2020-09-13T12:26:40")
 
     def test_bulk_insert_and_get_all(self, test_db, test_folder_id):
         records = [

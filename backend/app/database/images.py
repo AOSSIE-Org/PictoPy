@@ -655,7 +655,10 @@ def db_relocate_images(image_records: List[ImageRecord]) -> bool:
         cursor.executemany(
             """
             UPDATE images
-            SET path = :path, folder_id = :folder_id, metadata = :metadata
+            SET path = :path, folder_id = :folder_id, metadata = :metadata,
+                latitude = COALESCE(:latitude, latitude),
+                longitude = COALESCE(:longitude, longitude),
+                captured_at = :captured_at
             WHERE id = :id
             """,
             image_records,

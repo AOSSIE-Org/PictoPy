@@ -9,6 +9,8 @@ from app.database.folders import (
     db_update_parent_ids_for_subtree,
     db_delete_folders_batch,
     db_get_all_subfolders,
+    db_get_folder_id_from_path,
+    db_get_folder_ids_by_path_prefix,
     db_get_media_sizes_under_path,
     db_relocate_folder_tree,
 )
@@ -28,11 +30,17 @@ def folder_util_add_folder_tree(
     """
     folders_data = []
     folder_map = {}  # Maps path to (folder_id, parent_id)
+    # A folder moved in before this one was added keeps its id, so the
+    # folders under it are linked to the row that is really there
+    existing_ids = {
+        folder_path: folder_id
+        for folder_id, folder_path in db_get_folder_ids_by_path_prefix(root_path)
+    }
 
     for dirpath, dirnames, _ in os.walk(root_path, topdown=True):
         dirpath = os.path.abspath(dirpath)
         # Generate a UUID for this folder
-        this_folder_id = str(uuid.uuid4())
+        this_folder_id = existing_ids.get(dirpath) or str(uuid.uuid4())
 
         # Determine parent ID for the map (not for initial insert)
         if dirpath == root_path:
@@ -217,17 +225,27 @@ def folder_util_relocate_moved_folders(
         if not os.path.isdir(folder_path)
     }
 
-    matches: Dict[str, List[str]] = {}
+    missing_media: Dict[str, Dict[str, Optional[int]]] = {}
     for old_path in missing_folders:
         # Subfolders of a missing folder move with it
         if os.path.dirname(old_path) in missing_folders:
             continue
         media = db_get_media_sizes_under_path(old_path)
-        if not media:
-            continue
-        matches[old_path] = [
+        if media:
+            missing_media[old_path] = media
+    if not missing_media:
+        return []
+
+    # A folder can also be moved into a new folder made for it at the same time
+    candidates: Dict[str, str] = {}
+    for new_folder in folders_to_add:
+        for dirpath, _, _ in os.walk(new_folder):
+            candidates[os.path.abspath(dirpath)] = new_folder
+
+    matches: Dict[str, List[str]] = {
+        old_path: [
             new_path
-            for new_path in folders_to_add
+            for new_path in candidates
             if all(
                 _file_has_size(
                     os.path.join(new_path, os.path.relpath(path, old_path)), size
@@ -235,15 +253,31 @@ def folder_util_relocate_moved_folders(
                 for path, size in media.items()
             )
         ]
+        for old_path, media in missing_media.items()
+    }
 
     match_counts = Counter(path for found in matches.values() for path in found)
+    moves = sorted(
+        (found[0], old_path)
+        for old_path, found in matches.items()
+        if len(found) == 1 and match_counts[found[0]] == 1
+    )
+    moved_into = set()
     relocated_folders: List[Tuple[str, str]] = []
-    for old_path, found in matches.items():
-        if len(found) == 1 and match_counts[found[0]] == 1:
-            relocated_folders.extend(
-                db_relocate_folder_tree(
-                    missing_folders[old_path], old_path, found[0], parent_folder_id
-                )
+    # Sorted, so a folder is moved before any folder moved inside it
+    for new_path, old_path in moves:
+        if new_path in folders_to_add:
+            new_parent_id: Optional[str] = parent_folder_id
+        else:
+            # Left unset when the parent is new: adding it links this folder
+            new_parent_id = db_get_folder_id_from_path(os.path.dirname(new_path))
+            if new_parent_id is None and candidates[new_path] in moved_into:
+                continue
+        moved_into.add(new_path)
+        relocated_folders.extend(
+            db_relocate_folder_tree(
+                missing_folders[old_path], old_path, new_path, new_parent_id
             )
+        )
 
     return relocated_folders

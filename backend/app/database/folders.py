@@ -570,7 +570,7 @@ def db_relocate_folder_tree(
     folder_id: FolderId,
     old_path: FolderPath,
     new_path: FolderPath,
-    parent_folder_id: FolderId,
+    parent_folder_id: Optional[FolderId],
 ) -> List[FolderIdPath]:
     """
     Point a folder, its subfolders and their images and videos at new_path,

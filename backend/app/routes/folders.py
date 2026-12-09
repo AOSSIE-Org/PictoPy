@@ -1,4 +1,5 @@
 import os
+import threading
 from concurrent.futures import Future, ProcessPoolExecutor
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -74,6 +75,7 @@ from app.utils.videos import (
 logger = get_logger(__name__)
 
 router = APIRouter()
+_sync_folder_lock = threading.Lock()
 
 
 def _curate_memories(trigger: str) -> None:
@@ -507,6 +509,13 @@ def delete_folders(
 )
 def sync_folder(request: SyncFolderRequest, app_state: State = Depends(get_state)):
     """Sync a folder by comparing filesystem folders with database entries and removing extra DB entries."""
+    # One sync at a time, so a parent's sync can't move this folder between
+    # the path check below and the cleanup
+    with _sync_folder_lock:
+        return _sync_folder(request, app_state)
+
+
+def _sync_folder(request: SyncFolderRequest, app_state: State) -> SyncFolderResponse:
     try:
         # The watcher can still hold a folder's old path after it was moved,
         # and syncing that path would delete the moved folder's children
@@ -553,6 +562,14 @@ def sync_folder(request: SyncFolderRequest, app_state: State = Depends(get_state
         added_count, added_folders_with_ids = folder_util_add_multiple_folder_trees(
             folders_to_add, request.folder_id
         )
+        # A folder moved into a new one was already there
+        relocated_paths = {folder_path for folder_id, folder_path in relocated_folders}
+        added_folders_with_ids = [
+            folder
+            for folder in added_folders_with_ids
+            if folder[1] not in relocated_paths
+        ]
+        added_count = len(added_folders_with_ids)
 
         # Extract just the paths for the API response
         added_folders = [

@@ -556,10 +556,49 @@ class TestRelocateImages:
                     "path": str(tmp_path / "a.jpg"),
                     "folder_id": folder,
                     "metadata": "{}",
+                    "latitude": None,
+                    "longitude": None,
+                    "captured_at": None,
                 }
             ]
         )
         assert moved is False
+
+    def test_relocation_stores_the_newly_read_date_and_location(
+        self, folder: str, test_db: str, tmp_path: Path
+    ) -> None:
+        old_path = str(tmp_path / "a.jpg")
+        record: Any = {
+            "id": "img-1",
+            "path": old_path,
+            "folder_id": folder,
+            "thumbnailPath": None,
+            "metadata": "{}",
+            "isTagged": True,
+            "isEmbedded": False,
+            "latitude": None,
+            "longitude": None,
+            "captured_at": None,
+        }
+        db_bulk_insert_images([record])
+
+        # A Takeout sidecar found next to the new path gives a date and place
+        moved: Any = {
+            **record,
+            "path": str(tmp_path / "b.jpg"),
+            "latitude": 15.5,
+            "longitude": 73.8,
+            "captured_at": "2020-09-13T12:26:40",
+        }
+        assert db_relocate_images([moved]) is True
+
+        conn = sqlite3.connect(test_db)
+        row = conn.execute(
+            "SELECT path, latitude, longitude, captured_at, isTagged FROM images "
+            "WHERE id = 'img-1'"
+        ).fetchone()
+        conn.close()
+        assert row == (moved["path"], 15.5, 73.8, "2020-09-13T12:26:40", 1)
 
 
 class TestExtractMetadataRecordsMtime:

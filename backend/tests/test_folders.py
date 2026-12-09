@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import threading
 import uuid
 from typing import Iterator
 
@@ -15,7 +16,7 @@ from pathlib import Path
 
 
 from app.routes.folders import router as folders_router
-from app.routes.folders import _curate_memories
+from app.routes.folders import _curate_memories, _sync_folder_lock
 
 from app.database.folders import (
     db_create_folders_table,
@@ -1915,3 +1916,88 @@ class TestSyncFolderRenames:
         assert response.status_code == 409
         assert db_get_image_by_id(image_id) is not None
         assert _folder_row(library_db, "day-id") is not None
+
+    def test_folder_moved_into_a_new_folder_keeps_its_rows(
+        self, client: TestClient, library_db: str, tmp_path: Path
+    ) -> None:
+        photos = str(tmp_path / "Photos")
+        old = os.path.join(photos, "Old")
+        day_one = os.path.join(old, "Day 1")
+        os.makedirs(day_one)
+        db_insert_folders_batch(
+            [
+                ("root-id", photos, None, 0, False, None),
+                ("old-id", old, "root-id", 0, True, True),
+                ("day-id", day_one, "old-id", 0, True, True),
+            ]
+        )
+        image_id = _index_photo("old-id", os.path.join(old, "a.jpg"))
+        db_toggle_image_favourite_status(image_id)
+
+        # Made and filled before the watcher saw the new folder
+        new = os.path.join(photos, "New")
+        os.makedirs(new)
+        moved = os.path.join(new, "Old")
+        shutil.move(old, moved)
+        day_two = os.path.join(moved, "Day 2")
+        os.makedirs(day_two)
+        response = client.post(
+            "/folders/sync-folder",
+            json={"folder_path": photos, "folder_id": "root-id"},
+        )
+
+        assert response.status_code == 200
+        assert response.json()["data"]["deleted_count"] == 0
+        assert sorted(response.json()["data"]["added_folders"]) == [new, day_two]
+        image = db_get_image_by_id(image_id)
+        assert image is not None, "the moved folder's photo was deleted"
+        assert image["path"] == os.path.join(moved, "a.jpg")
+        assert image["isFavourite"] is True
+        conn = sqlite3.connect(library_db)
+        try:
+            (new_id,) = conn.execute(
+                "SELECT folder_id FROM folders WHERE folder_path = ?", (new,)
+            ).fetchone()
+        finally:
+            conn.close()
+        assert _folder_row(library_db, "old-id") == (moved, new_id, 1)
+        assert _folder_row(library_db, "day-id") == (
+            os.path.join(moved, "Day 1"),
+            "old-id",
+            1,
+        )
+        conn = sqlite3.connect(library_db)
+        try:
+            (day_two_parent,) = conn.execute(
+                "SELECT parent_folder_id FROM folders WHERE folder_path = ?",
+                (day_two,),
+            ).fetchone()
+        finally:
+            conn.close()
+        assert day_two_parent == "old-id"
+        submitted = client.app.state.executor.submit.call_args.args
+        assert ("old-id", moved) in submitted[3]
+
+    def test_syncs_run_one_at_a_time(
+        self, client: TestClient, library_db: str, tmp_path: Path
+    ) -> None:
+        photos = str(tmp_path / "Photos")
+        os.makedirs(photos)
+        db_insert_folders_batch([("root-id", photos, None, 0, False, None)])
+
+        responses = []
+        sync = threading.Thread(
+            target=lambda: responses.append(
+                client.post(
+                    "/folders/sync-folder",
+                    json={"folder_path": photos, "folder_id": "root-id"},
+                )
+            )
+        )
+        with _sync_folder_lock:
+            sync.start()
+            sync.join(timeout=0.5)
+            assert sync.is_alive(), "a sync ran while another one was running"
+        sync.join(timeout=10)
+
+        assert responses[0].status_code == 200
