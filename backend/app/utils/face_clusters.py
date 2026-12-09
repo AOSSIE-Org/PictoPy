@@ -40,6 +40,7 @@ from app.config.settings import (
     PICTO_CLUSTERING_MERGE_THRESHOLD,
 )
 from app.logging.setup_logging import get_logger
+from app.utils.image_conversion import image_util_read_bgr
 
 # Initialize logger
 logger = get_logger(__name__)
@@ -139,13 +140,13 @@ def cluster_util_face_clusters_sync(force_full_reclustering: bool = False):
                 db_update_metadata(current_metadata, cursor)
             return 0, total_faces_skipped
 
-        results = [result.to_dict() for result in results]
+        result_dicts = [result.to_dict() for result in results]
 
         # Extract unique clusters with their names (without face images yet)
         unique_clusters = {}
         for result in results:
-            cluster_id = result["cluster_id"]
-            cluster_name = result["cluster_name"]
+            cluster_id = result.cluster_uuid
+            cluster_name = result.cluster_name
             if cluster_id not in unique_clusters:
                 unique_clusters[cluster_id] = {
                     "cluster_id": cluster_id,
@@ -166,7 +167,7 @@ def cluster_util_face_clusters_sync(force_full_reclustering: bool = False):
             db_insert_clusters_batch(cluster_list, cursor)
 
             # Now update face cluster assignments (foreign keys will be valid)
-            db_update_face_cluster_ids_batch(results, cursor)
+            db_update_face_cluster_ids_batch(result_dicts, cursor)
 
             # Finally, generate and update face images for each cluster
             for cluster_id in unique_clusters.keys():
@@ -260,7 +261,7 @@ def cluster_util_cluster_all_face_embeddings(
     eps: float = PICTO_CLUSTERING_EPS,
     min_samples: int = PICTO_CLUSTERING_MIN_SAMPLES,
     similarity_threshold: float = PICTO_CLUSTERING_SIMILARITY_THRESHOLD,
-    merge_threshold: float = None,
+    merge_threshold: Optional[float] = None,
 ) -> Tuple[List[ClusterResult], int]:
     """
     Cluster face embeddings using DBSCAN with similarity validation.
@@ -709,7 +710,7 @@ def _merge_similar_clusters(
                 cluster_name_votes[result.cluster_uuid].append(result.cluster_name)
 
         # Determine final name for each cluster
-        final_cluster_names = {}
+        final_cluster_names: Dict[str, Optional[str]] = {}
         for cluster_uuid, names in cluster_name_votes.items():
             if names:
                 # Majority vote: most common name wins
@@ -786,7 +787,7 @@ def _update_cluster_face_image(
         True if update was successful, False otherwise
     """
     own_connection = cursor is None
-    if own_connection:
+    if cursor is None:
         conn = sqlite3.connect(DATABASE_PATH)
         cursor = conn.cursor()
 
@@ -995,7 +996,7 @@ def _generate_cluster_face_image(
         image_path, bbox = face_data
 
         # Load the image
-        img = cv2.imread(image_path)
+        img = image_util_read_bgr(image_path)
         if img is None:
             return None
 
