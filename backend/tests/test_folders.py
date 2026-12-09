@@ -2001,3 +2001,45 @@ class TestSyncFolderRenames:
         sync.join(timeout=10)
 
         assert responses[0].status_code == 200
+
+    def test_folder_moved_onto_a_path_another_move_took_is_not_matched(
+        self, client: TestClient, library_db: str, tmp_path: Path
+    ) -> None:
+        photos = str(tmp_path / "Photos")
+        a = os.path.join(photos, "A")
+        b = os.path.join(photos, "B")
+        os.makedirs(os.path.join(a, "Y"))
+        db_insert_folders_batch(
+            [
+                ("root-id", photos, None, 0, False, None),
+                ("a-id", a, "root-id", 0, True, True),
+                ("a-y-id", os.path.join(a, "Y"), "a-id", 0, True, True),
+                ("b-id", b, "root-id", 0, True, True),
+            ]
+        )
+        kept = _index_photo("a-id", os.path.join(a, "a.jpg"))
+        _index_photo("b-id", os.path.join(b, "b.jpg"))
+
+        # A is renamed to X, its empty Y removed, and B moved to where Y was.
+        # Moving A takes the X/Y path with A's own Y row.
+        x = os.path.join(photos, "X")
+        os.rename(a, x)
+        os.rmdir(os.path.join(x, "Y"))
+        shutil.move(b, os.path.join(x, "Y"))
+        response = client.post(
+            "/folders/sync-folder",
+            json={"folder_path": photos, "folder_id": "root-id"},
+        )
+
+        assert response.status_code == 200
+        kept_image = db_get_image_by_id(kept)
+        assert kept_image is not None
+        assert kept_image["path"] == os.path.join(x, "a.jpg")
+        assert _folder_row(library_db, "a-y-id") == (
+            os.path.join(x, "Y"),
+            "a-id",
+            1,
+        )
+        assert _folder_row(library_db, "b-id") is None
+        submitted = client.app.state.executor.submit.call_args.args
+        assert ("a-y-id", os.path.join(x, "Y")) in submitted[3]

@@ -18,6 +18,7 @@ from PIL import Image
 
 from app.database.folders import db_create_folders_table
 from app.database.images import (
+    ImageRecord,
     ImageSyncState,
     db_bulk_insert_images,
     db_create_images_table,
@@ -568,11 +569,11 @@ class TestRelocateImages:
         self, folder: str, test_db: str, tmp_path: Path
     ) -> None:
         old_path = str(tmp_path / "a.jpg")
-        record: Any = {
+        record: ImageRecord = {
             "id": "img-1",
             "path": old_path,
             "folder_id": folder,
-            "thumbnailPath": None,
+            "thumbnailPath": str(tmp_path / "a_thumbnail.jpg"),
             "metadata": "{}",
             "isTagged": True,
             "isEmbedded": False,
@@ -583,7 +584,7 @@ class TestRelocateImages:
         db_bulk_insert_images([record])
 
         # A Takeout sidecar found next to the new path gives a date and place
-        moved: Any = {
+        moved: ImageRecord = {
             **record,
             "path": str(tmp_path / "b.jpg"),
             "latitude": 15.5,

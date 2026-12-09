@@ -266,6 +266,9 @@ def folder_util_relocate_moved_folders(
     relocated_folders: List[Tuple[str, str]] = []
     # Sorted, so a folder is moved before any folder moved inside it
     for new_path, old_path in moves:
+        # A folder moved earlier in this sync can already have taken the path
+        if db_get_folder_id_from_path(new_path) is not None:
+            continue
         if new_path in folders_to_add:
             new_parent_id: Optional[str] = parent_folder_id
         else:
