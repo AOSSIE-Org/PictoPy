@@ -666,6 +666,17 @@ class TestExportProtocol:
         db_record_xmp_export_success("a", retry["change_count"], "written", "d", 1, 1)
         assert _pending() == {}
 
+    def test_failed_reexport_of_clean_image_becomes_pending(self, db):
+        _image("a")
+        [candidate] = db_get_xmp_export_candidates()
+        db_record_xmp_export_success(
+            "a", candidate["change_count"], "written", "d", 1, 1
+        )
+        assert _pending() == {}
+
+        db_record_xmp_export_failure("a", "PermissionError: locked")
+        assert set(_pending()) == {"a"}
+
 
 # --- migration and startup ----------------------------------------------------
 
