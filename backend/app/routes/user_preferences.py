@@ -1,6 +1,7 @@
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import ValidationError
 from starlette.datastructures import State
 from app.database.metadata import db_get_metadata, db_update_metadata
 from app.logging.setup_logging import get_logger
@@ -29,18 +30,25 @@ def _deep_merge(base: Dict[str, Any], updates: Dict[str, Any]) -> Dict[str, Any]
 
 
 def _load_preferences(metadata: Optional[Dict[str, Any]]) -> UserPreferencesData:
-    """
-    Build preferences from the stored blob, falling back to defaults.
-
-    Stored values predate newer fields and may be stale or hand-edited, so a
-    validation failure yields defaults rather than a 500.
-    """
+    """Build preferences using defaults only for invalid stored sections."""
     stored = (metadata or {}).get("user_preferences") or {}
-    try:
-        return UserPreferencesData.model_validate(stored)
-    except ValueError as e:
-        logger.warning(f"Stored user preferences are invalid, using defaults: {e}")
-        return UserPreferencesData()
+    return UserPreferencesData.model_validate(_repair_preferences(stored))
+
+
+def _repair_preferences(stored: Any) -> Dict[str, Any]:
+    """Drop invalid stored sections so they fall back to defaults."""
+    if not isinstance(stored, dict):
+        return {}
+
+    repaired: Dict[str, Any] = {}
+    for key, value in stored.items():
+        try:
+            UserPreferencesData.model_validate({key: value})
+        except ValidationError:
+            logger.warning("Resetting invalid stored preference %r to defaults", key)
+            continue
+        repaired[key] = value
+    return repaired
 
 
 @router.get(
@@ -86,10 +94,9 @@ def update_user_preferences(
 
         metadata = db_get_metadata() or {}
         current = metadata.get("user_preferences") or {}
-        merged = _deep_merge(current, updates)
-
-        # Validate the merged result, not the patch: bounds like
-        # max_images >= min_images span fields the caller may not have sent.
+        # Repair storage before merging so a patch cannot revive hidden values.
+        repaired = _repair_preferences(current)
+        merged = _deep_merge(repaired, updates)
         user_preferences = UserPreferencesData.model_validate(merged)
 
         metadata["user_preferences"] = merged
