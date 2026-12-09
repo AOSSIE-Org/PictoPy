@@ -24,6 +24,28 @@ export const toggleVideoFav = async (
   return response.data;
 };
 
+export interface DeleteVideosRequest {
+  video_ids: string[];
+  delete_from_device: boolean;
+}
+
+export interface DeleteVideosAPIResponse extends APIResponse {
+  data: {
+    deleted_ids: string[];
+    failed_paths: string[];
+  };
+}
+
+export const deleteVideos = async (
+  request: DeleteVideosRequest,
+): Promise<DeleteVideosAPIResponse> => {
+  const response = await apiClient.delete<DeleteVideosAPIResponse>(
+    videosEndpoints.deleteVideos,
+    { data: request },
+  );
+  return response.data;
+};
+
 export interface SearchVideosByTagRequest {
   tag: string;
 }

@@ -28,10 +28,12 @@ from pydantic import ValidationError
 from app.config.settings import THUMBNAIL_IMAGES_PATH, VIDEO_FRAMES_PATH
 from app.database.videos import (
     VideoRecord,
-    db_bulk_insert_videos,
+    db_bulk_upsert_videos,
+    db_delete_videos,
+    db_get_excluded_video_paths,
     db_get_video_index_by_folder_ids,
     db_get_videos_by_folder_ids,
-    db_delete_videos_by_ids,
+    db_get_videos_by_ids,
 )
 from app.utils.extract_location_metadata import (
     DATE_SOURCE_CONTAINER,
@@ -46,6 +48,7 @@ from app.utils.video_capture_date import video_capture_date_candidates
 from app.utils.images import (
     image_util_find_folder_id_for_image,
     image_util_parse_metadata,
+    image_util_remove_files,
 )
 from app.logging.setup_logging import get_logger
 
@@ -103,13 +106,20 @@ def video_util_process_folder_videos(folder_data: List[Tuple[str, str, bool]]) -
 
         all_video_records: List[VideoRecord] = []
         all_folder_ids = []
-        superseded_thumbnails: List[str] = []
+        superseded_thumbnails: dict[str, str] = {}
+        excluded_paths = db_get_excluded_video_paths()
 
         for folder_path, folder_id, recursive in folder_data:
             try:
                 all_folder_ids.append(folder_id)
 
-                video_files = video_util_get_videos_from_folder(folder_path, recursive)
+                video_files = [
+                    path
+                    for path in video_util_get_videos_from_folder(
+                        folder_path, recursive
+                    )
+                    if os.path.normcase(os.path.abspath(path)) not in excluded_paths
+                ]
 
                 if not video_files:
                     continue
@@ -128,7 +138,7 @@ def video_util_process_folder_videos(folder_data: List[Tuple[str, str, bool]]) -
                 folder_video_records = video_util_prepare_video_records(
                     video_files, folder_path_to_id, already_indexed
                 )
-                superseded_thumbnails.extend(
+                superseded_thumbnails.update(
                     video_util_collect_superseded_thumbnails(
                         folder_video_records, already_indexed
                     )
@@ -143,17 +153,23 @@ def video_util_process_folder_videos(folder_data: List[Tuple[str, str, bool]]) -
             video_util_remove_obsolete_videos(all_folder_ids)
 
         if all_video_records:
-            inserted = db_bulk_insert_videos(all_video_records)
-            if inserted:
-                # Rows now point at the new posters, so the old ones are free
-                video_util_remove_thumbnail_files(superseded_thumbnails)
-            else:
-                # Nothing references the posters we just wrote; the surviving
-                # rows still point at their original, untouched thumbnails.
-                video_util_remove_thumbnail_files(
-                    record.get("thumbnailPath") for record in all_video_records
-                )
-            return inserted
+            written_records = db_bulk_upsert_videos(
+                all_video_records, verify_sources=True
+            )
+            written_posters = {
+                record.get("thumbnailPath") for record in written_records or []
+            }
+            video_util_remove_thumbnail_files(
+                old_poster
+                for new_poster, old_poster in superseded_thumbnails.items()
+                if new_poster in written_posters
+            )
+            video_util_remove_thumbnail_files(
+                record.get("thumbnailPath")
+                for record in all_video_records
+                if record.get("thumbnailPath") not in written_posters
+            )
+            return written_records is not None
 
         return True  # No videos to process is not an error
     except Exception as e:
@@ -177,13 +193,9 @@ def video_util_remove_thumbnail_files(
 
 def video_util_collect_superseded_thumbnails(
     records: List[VideoRecord], already_indexed: IndexedVideos
-) -> List[str]:
-    """Posters a rescan is about to replace.
-
-    Held back until the upsert succeeds, so a failed write never leaves a row
-    pointing at a thumbnail that has already been deleted.
-    """
-    superseded = []
+) -> dict[str, str]:
+    """Map generated posters to the existing posters they would replace."""
+    superseded = {}
     for record in records:
         new_thumbnail = record.get("thumbnailPath")
         # Regeneration failed, so the row keeps its existing poster
@@ -192,7 +204,7 @@ def video_util_collect_superseded_thumbnails(
 
         old_thumbnail, _ = already_indexed.get(record["path"], (None, {}))
         if old_thumbnail and old_thumbnail != new_thumbnail:
-            superseded.append(old_thumbnail)
+            superseded[new_thumbnail] = old_thumbnail
 
     return superseded
 
@@ -490,25 +502,61 @@ def video_util_remove_obsolete_videos(folder_id_list: List[str]) -> int:
     Returns:
         Number of obsolete videos removed
     """
-    existing_db_videos = db_get_videos_by_folder_ids(folder_id_list)
+    obsolete_videos = [
+        video_id
+        for video_id, video_path, _ in db_get_videos_by_folder_ids(folder_id_list)
+        if not os.path.exists(video_path)
+    ]
+    deleted_videos = db_delete_videos(obsolete_videos)
+    if not deleted_videos:
+        return 0
 
-    obsolete_videos = []
-    obsolete_thumbnails = []
-    for video_id, video_path, thumbnail_path in existing_db_videos:
-        if not os.path.exists(video_path):
-            obsolete_videos.append(video_id)
-            obsolete_thumbnails.append(thumbnail_path)
+    video_util_remove_thumbnail_files(deleted_videos.values())
+    for video_id in deleted_videos:
+        video_util_remove_frame_directory(video_id)
+    return len(deleted_videos)
 
-    if obsolete_videos:
-        # Drop the rows first: an orphaned file beats a row pointing at nothing
-        db_delete_videos_by_ids(obsolete_videos)
-        video_util_remove_thumbnail_files(obsolete_thumbnails)
-        # The video_frames rows cascade with the video; their JPEGs don't.
-        for video_id in obsolete_videos:
-            video_util_remove_frame_directory(video_id)
-        logger.info(f"Removed {len(obsolete_videos)} obsolete video(s) from database")
 
-    return len(obsolete_videos)
+class DeleteVideosResult(TypedDict):
+    deleted_ids: List[str]
+    failed_paths: List[str]
+
+
+def video_util_delete_videos(
+    video_ids: List[str], delete_from_device: bool = False
+) -> DeleteVideosResult:
+    """Remove indexed videos, keeping the original files for gallery-only deletion."""
+    videos = db_get_videos_by_ids(list(dict.fromkeys(video_ids)))
+    failed_paths: List[str] = []
+    deletable = []
+
+    for video in videos:
+        if delete_from_device and image_util_remove_files([video["path"]]):
+            failed_paths.append(video["path"])
+        else:
+            deletable.append(video)
+
+    deleted_videos = db_delete_videos(
+        [video["id"] for video in deletable], exclude_paths=not delete_from_device
+    )
+    if deleted_videos is None:
+        failed_paths.extend(video["path"] for video in deletable)
+        return {"deleted_ids": [], "failed_paths": failed_paths}
+
+    # The frame rows cascade in SQLite, but their JPEGs and posters need cleanup.
+    video_util_remove_thumbnail_files(deleted_videos.values())
+    for video_id in deleted_videos:
+        video_util_remove_frame_directory(video_id)
+
+    if deleted_videos:
+        try:
+            from app.utils.memory_curator import memory_curator_prune_empty
+
+            memory_curator_prune_empty()
+        except Exception:
+            logger.exception("Failed to prune empty memories after video delete")
+
+    return {"deleted_ids": list(deleted_videos), "failed_paths": failed_paths}
 
 
 # ============================================================================
@@ -1024,7 +1072,9 @@ def video_util_process_untagged_videos() -> bool:
                         continue
 
                     db_delete_frames_for_videos([video_id])
-                    db_bulk_insert_video_frames(frames)
+                    if not db_bulk_insert_video_frames(frames):
+                        video_util_remove_frame_directory(video_id)
+                        continue
                     total_frames += len(frames)
 
                     frame_class_ids = [

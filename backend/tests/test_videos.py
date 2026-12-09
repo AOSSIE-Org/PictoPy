@@ -3,6 +3,9 @@ import os
 import sqlite3
 import tempfile
 import shutil
+from contextlib import closing
+from pathlib import Path
+from typing import Callable
 from unittest.mock import MagicMock
 
 import cv2
@@ -10,10 +13,24 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.database.images import db_create_images_table
+from app.database.memories import (
+    db_create_memories_table,
+    db_list_memories,
+    db_upsert_memory,
+)
+from app.database.metadata import db_create_metadata_table, db_update_metadata
+from app.database.video_frames import (
+    db_bulk_insert_video_frames,
+    db_create_video_frames_tables,
+    db_get_frames_for_video,
+)
 from app.database.videos import (
+    VideoRecord,
     db_create_videos_table,
     db_bulk_insert_videos,
     db_get_all_videos,
+    db_get_excluded_video_paths,
     db_get_videos_by_folder_ids,
     db_delete_videos_by_ids,
     db_toggle_video_favourite_status,
@@ -28,6 +45,7 @@ from app.utils.videos import (
     video_util_prepare_video_records,
     video_util_process_folder_videos,
     video_util_collect_superseded_thumbnails,
+    video_util_frame_directory,
     video_util_source_is_unchanged,
     video_util_remove_thumbnail_files,
 )
@@ -86,12 +104,12 @@ def real_video_file(temp_media_dir):
 
     video_path = os.path.join(temp_media_dir, "sample.avi")
     writer = cv2.VideoWriter(
-        video_path, cv2.VideoWriter_fourcc(*"MJPG"), 10.0, (64, 64)
+        video_path, cv2.VideoWriter.fourcc(*"MJPG"), 10.0, (64, 64)
     )
     if not writer.isOpened():
         pytest.skip("cv2.VideoWriter unavailable in this environment")
     for i in range(10):
-        frame = np.full((64, 64, 3), i * 20, dtype=np.uint8)
+        frame: np.ndarray = np.full((64, 64, 3), i * 20, dtype=np.uint8)
         writer.write(frame)
     writer.release()
     return video_path
@@ -312,7 +330,7 @@ class TestProcessFolderVideos:
         import numpy as np
 
         writer = cv2.VideoWriter(
-            real_video_file, cv2.VideoWriter_fourcc(*"MJPG"), 10.0, (64, 64)
+            real_video_file, cv2.VideoWriter.fourcc(*"MJPG"), 10.0, (64, 64)
         )
         for i in range(40):
             writer.write(np.full((64, 64, 3), i * 5, dtype=np.uint8))
@@ -351,7 +369,7 @@ class TestProcessFolderVideos:
         import numpy as np
 
         writer = cv2.VideoWriter(
-            real_video_file, cv2.VideoWriter_fourcc(*"MJPG"), 10.0, (64, 64)
+            real_video_file, cv2.VideoWriter.fourcc(*"MJPG"), 10.0, (64, 64)
         )
         for i in range(40):
             writer.write(np.full((64, 64, 3), i * 5, dtype=np.uint8))
@@ -360,7 +378,7 @@ class TestProcessFolderVideos:
         os.remove(real_video_file)
 
         monkeypatch.setattr(
-            videos_module, "db_bulk_insert_videos", lambda records: False
+            videos_module, "db_bulk_upsert_videos", lambda records, **kwargs: None
         )
         assert videos_module.video_util_process_folder_videos(folder_data) is False
 
@@ -370,6 +388,52 @@ class TestProcessFolderVideos:
         assert os.path.exists(original["thumbnailPath"])
         # The poster written for the abandoned record is not left behind
         assert len(os.listdir(thumb_dir)) == 1
+
+    def test_rescan_keeps_the_poster_when_source_verification_skips_the_upsert(
+        self,
+        test_folder_id: str,
+        real_video_file: str,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import app.utils.videos as videos_module
+
+        thumb_dir = tmp_path / "thumbs"
+        monkeypatch.setattr(videos_module, "THUMBNAIL_IMAGES_PATH", str(thumb_dir))
+        missing = tmp_path / "missing.mp4"
+        present = tmp_path / "present.mp4"
+        for source in (missing, present):
+            shutil.copyfile(real_video_file, source)
+
+        folder_data = [(str(tmp_path), test_folder_id, False)]
+        assert video_util_process_folder_videos(folder_data) is True
+        old_posters = {
+            row["path"]: Path(row["thumbnailPath"]) for row in db_get_all_videos()
+        }
+        for source in (missing, present):
+            stat = source.stat()
+            os.utime(source, (stat.st_atime, stat.st_mtime + 5))
+
+        remove_obsolete = videos_module.video_util_remove_obsolete_videos
+
+        def remove_source_after_cleanup(folder_ids: list[str]) -> int:
+            removed_count = remove_obsolete(folder_ids)
+            missing.unlink()
+            return removed_count
+
+        monkeypatch.setattr(
+            videos_module,
+            "video_util_remove_obsolete_videos",
+            remove_source_after_cleanup,
+        )
+        assert video_util_process_folder_videos(folder_data) is True
+
+        posters = {
+            row["path"]: Path(row["thumbnailPath"]) for row in db_get_all_videos()
+        }
+        assert posters[str(missing)] == old_posters[str(missing)]
+        assert posters[str(present)] != old_posters[str(present)]
+        assert set(thumb_dir.iterdir()) == set(posters.values())
 
     def test_rescan_regenerates_a_missing_thumbnail(
         self, test_db, test_folder_id, real_video_file, temp_media_dir, monkeypatch
@@ -492,6 +556,7 @@ class TestVideosDatabase:
             [make_video_record("vid-1", "/videos/a.mp4", test_folder_id)]
         )
         video = db_get_video_by_id("vid-1")
+        assert video is not None
         assert video["path"] == "/videos/a.mp4"
         assert db_get_video_by_id("missing") is None
 
@@ -682,6 +747,259 @@ class TestVideosAPI:
         assert detail["message"]
 
 
+class TestDeleteVideosAPI:
+    @pytest.fixture
+    def add_video(
+        self,
+        test_db: str,
+        test_folder_id: str,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> Callable[[str], VideoRecord]:
+        from app.database.yolo_mapping import db_create_YOLO_classes_table
+
+        monkeypatch.setattr("app.database.images.DATABASE_PATH", test_db)
+        monkeypatch.setattr("app.database.metadata.DATABASE_PATH", test_db)
+        monkeypatch.setattr("app.database.yolo_mapping.DATABASE_PATH", test_db)
+        db_create_YOLO_classes_table()
+        db_create_images_table()
+        db_create_video_frames_tables()
+        db_create_metadata_table()
+        db_create_memories_table()
+
+        library = tmp_path / "videos"
+        thumbnails = tmp_path / "thumbnails"
+        library.mkdir()
+        thumbnails.mkdir()
+        monkeypatch.setattr("app.utils.videos.THUMBNAIL_IMAGES_PATH", str(thumbnails))
+        monkeypatch.setattr(
+            "app.utils.videos.VIDEO_FRAMES_PATH", str(tmp_path / "frames")
+        )
+
+        def add(video_id: str) -> VideoRecord:
+            source = library / f"{video_id}.mp4"
+            thumbnail = thumbnails / f"{video_id}.jpg"
+            frame_dir = Path(video_util_frame_directory(video_id))
+            frame_dir.mkdir(parents=True)
+            frame = frame_dir / "frame.jpg"
+            for path in (source, thumbnail, frame):
+                path.write_bytes(b"data")
+
+            record = make_video_record(
+                video_id, str(source), test_folder_id, thumbnailPath=str(thumbnail)
+            )
+            assert db_bulk_insert_videos([record]) is True
+            assert db_bulk_insert_video_frames(
+                [
+                    {
+                        "id": f"frame-{video_id}",
+                        "video_id": video_id,
+                        "frame_path": str(frame),
+                        "timestamp_sec": 0,
+                        "frame_index": 0,
+                    }
+                ]
+            )
+            return record
+
+        return add
+
+    def test_prunes_memories_that_lose_their_last_video(
+        self,
+        client: TestClient,
+        add_video: Callable[[str], VideoRecord],
+        test_db: str,
+    ) -> None:
+        removed = add_video("removed")
+        retained = add_video("retained")
+        assert db_update_metadata({"user_preferences": {"memories": {"min_images": 2}}})
+        with closing(sqlite3.connect(test_db)) as conn, conn:
+            conn.execute("INSERT INTO images (id) VALUES ('photo-1'), ('photo-2')")
+
+        for memory_id, photos, video_ids in (
+            ("empty", [], [removed["id"]]),
+            ("with-video", [], [removed["id"], retained["id"]]),
+            ("with-photos", ["photo-1", "photo-2"], [removed["id"]]),
+        ):
+            assert (
+                db_upsert_memory(
+                    {
+                        "memory_id": memory_id,
+                        "dedupe_key": memory_id,
+                        "event_type": "anniversary",
+                        "status": "complete",
+                        "title": memory_id,
+                        "surface_date": "2024-06-15",
+                    },
+                    [(photo_id, i, None) for i, photo_id in enumerate(photos)],
+                    [
+                        (video_id, i, None)
+                        for i, video_id in enumerate(video_ids, len(photos))
+                    ],
+                )
+                == memory_id
+            )
+
+        response = client.request(
+            "DELETE", "/videos/delete-videos", json={"video_ids": [removed["id"]]}
+        )
+
+        assert response.status_code == 200
+        assert response.json()["data"] == {
+            "deleted_ids": [removed["id"]],
+            "failed_paths": [],
+        }
+        memories, total = db_list_memories()
+        assert total == 2
+        assert {memory["memory_id"] for memory in memories} == {
+            "with-video",
+            "with-photos",
+        }
+
+    @pytest.mark.parametrize("delete_from_device", [False, True])
+    def test_removes_library_row_and_cache_in_both_modes(
+        self,
+        client: TestClient,
+        add_video: Callable[[str], VideoRecord],
+        delete_from_device: bool,
+    ) -> None:
+        video = add_video("vid-1")
+        add_video("unrelated")
+        assert db_get_frames_for_video(video["id"])
+
+        response = client.request(
+            "DELETE",
+            "/videos/delete-videos",
+            json={"video_ids": [video["id"]], "delete_from_device": delete_from_device},
+        )
+
+        assert response.status_code == 200
+        assert response.json()["data"] == {"deleted_ids": ["vid-1"], "failed_paths": []}
+        assert [row["id"] for row in db_get_all_videos()] == ["unrelated"]
+        assert Path(video["path"]).exists() is (not delete_from_device)
+        assert not Path(str(video["thumbnailPath"])).exists()
+        assert not Path(video_util_frame_directory(video["id"])).exists()
+        assert db_get_frames_for_video(video["id"]) == []
+        excluded = os.path.normcase(os.path.abspath(video["path"]))
+        assert db_get_excluded_video_paths() == (
+            set() if delete_from_device else {excluded}
+        )
+
+    @pytest.mark.parametrize("delete_from_device", [False, True])
+    def test_deletion_survives_a_stale_write_and_rescan(
+        self,
+        client: TestClient,
+        add_video: Callable[[str], VideoRecord],
+        delete_from_device: bool,
+    ) -> None:
+        video = add_video("vid-1")
+        response = client.request(
+            "DELETE",
+            "/videos/delete-videos",
+            json={
+                "video_ids": ["vid-1", "vid-1"],
+                "delete_from_device": delete_from_device,
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["data"]["deleted_ids"] == ["vid-1"]
+
+        # A scan can have collected this record before the deletion committed.
+        assert db_bulk_insert_videos([video], verify_sources=True) is True
+        assert db_get_all_videos() == []
+        assert video_util_process_folder_videos(
+            [(str(Path(video["path"]).parent), video["folder_id"], False)]
+        )
+        assert db_get_all_videos() == []
+        assert Path(video["path"]).exists() is (not delete_from_device)
+
+    def test_disk_failure_reports_only_the_failed_path_and_keeps_its_cache(
+        self,
+        client: TestClient,
+        add_video: Callable[[str], VideoRecord],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        locked = add_video("locked")
+        removable = add_video("removable")
+        original_remove = os.remove
+
+        def remove_file(path: str, *, dir_fd: int | None = None) -> None:
+            if path == locked["path"]:
+                raise PermissionError("file is locked")
+            original_remove(path, dir_fd=dir_fd)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "remove", remove_file)
+            response = client.request(
+                "DELETE",
+                "/videos/delete-videos",
+                json={"video_ids": ["locked", "removable"], "delete_from_device": True},
+            )
+
+        assert response.status_code == 200
+        assert response.json()["data"] == {
+            "deleted_ids": ["removable"],
+            "failed_paths": [locked["path"]],
+        }
+        assert [video["id"] for video in db_get_all_videos()] == ["locked"]
+        assert Path(locked["path"]).is_file()
+        assert Path(str(locked["thumbnailPath"])).is_file()
+        assert Path(video_util_frame_directory(locked["id"])).is_dir()
+        assert not Path(removable["path"]).exists()
+
+    @pytest.mark.parametrize("delete_from_device", [False, True])
+    def test_database_failure_preserves_the_row_and_cache(
+        self,
+        client: TestClient,
+        add_video: Callable[[str], VideoRecord],
+        test_db: str,
+        delete_from_device: bool,
+    ) -> None:
+        video = add_video("vid-1")
+        with closing(sqlite3.connect(test_db)) as conn, conn:
+            conn.execute(
+                """
+                CREATE TRIGGER fail_video_delete BEFORE DELETE ON videos
+                BEGIN SELECT RAISE(ABORT, 'forced delete failure'); END
+                """
+            )
+
+        response = client.request(
+            "DELETE",
+            "/videos/delete-videos",
+            json={"video_ids": [video["id"]], "delete_from_device": delete_from_device},
+        )
+
+        if delete_from_device:
+            assert response.status_code == 200
+            assert response.json()["data"] == {
+                "deleted_ids": [],
+                "failed_paths": [video["path"]],
+            }
+        else:
+            assert response.status_code == 500
+            assert response.json()["detail"]["success"] is False
+        assert db_get_excluded_video_paths() == set()
+        assert [row["id"] for row in db_get_all_videos()] == ["vid-1"]
+        assert Path(video["path"]).exists() is (not delete_from_device)
+        assert Path(str(video["thumbnailPath"])).is_file()
+        assert Path(video_util_frame_directory(video["id"])).is_dir()
+
+    def test_validates_empty_ids_and_handles_unknown_ids(
+        self, client: TestClient
+    ) -> None:
+        empty = client.request(
+            "DELETE", "/videos/delete-videos", json={"video_ids": []}
+        )
+        assert empty.status_code == 400
+
+        unknown = client.request(
+            "DELETE", "/videos/delete-videos", json={"video_ids": ["missing"]}
+        )
+        assert unknown.status_code == 200
+        assert unknown.json()["data"] == {"deleted_ids": [], "failed_paths": []}
+
+
 # ##############################
 # Utility edge cases
 # ##############################
@@ -689,9 +1007,9 @@ class TestVideosAPI:
 
 class TestVideoUtilEdgeCases:
     def test_collect_superseded_skips_records_without_thumbnail(self):
-        records = [{"path": "/v/a.mp4", "thumbnailPath": None}]
+        records: list[VideoRecord] = [{"path": "/v/a.mp4", "thumbnailPath": None}]
         already: IndexedVideos = {"/v/a.mp4": ("/thumbs/old.jpg", {})}
-        assert video_util_collect_superseded_thumbnails(records, already) == []
+        assert video_util_collect_superseded_thumbnails(records, already) == {}
 
     def test_source_is_unchanged_missing_file(self):
         assert video_util_source_is_unchanged("/nope/missing.mp4", {}) is False
@@ -782,7 +1100,7 @@ class TestVideoUtilEdgeCases:
     def test_generate_thumbnail_retries_from_first_frame(self, temp_media_dir):
         import numpy as np
 
-        frame = np.zeros((10, 10, 3), dtype=np.uint8)
+        frame: np.ndarray = np.zeros((10, 10, 3), dtype=np.uint8)
         cap = MagicMock()
         cap.isOpened.return_value = True
         cap.get.side_effect = lambda prop: {
