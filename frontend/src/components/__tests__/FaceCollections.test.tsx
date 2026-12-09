@@ -1,6 +1,5 @@
 import userEvent from '@testing-library/user-event';
-import { useReducedMotion } from 'framer-motion';
-import { fireEvent, render, screen, within } from '@/test-utils';
+import { act, fireEvent, render, screen, waitFor, within } from '@/test-utils';
 import { FaceCollections } from '@/components/FaceCollections';
 import type { Cluster } from '@/types/Media';
 
@@ -23,11 +22,6 @@ jest.mock('@tauri-apps/api/core', () => ({
 
 jest.mock('@/components/Dialog/MultiPersonSearchDialog', () => ({
   MultiPersonSearchDialog: () => null,
-}));
-
-jest.mock('framer-motion', () => ({
-  ...jest.requireActual('framer-motion'),
-  useReducedMotion: jest.fn(() => false),
 }));
 
 const makeClusters = (count: number): Cluster[] =>
@@ -68,6 +62,37 @@ const setRowGeometry = (
 
 const queryArrow = (side: 'left' | 'right') =>
   screen.queryByRole('button', { name: `Scroll people ${side}` });
+
+// jest.setup.ts installs this; tests that replace it put it back afterwards.
+const defaultMatchMedia = window.matchMedia;
+
+// Stands in for the system settings read through matchMedia, and lets a test
+// change one while the component is open.
+const mockMediaQueries = (initial: Record<string, boolean> = {}) => {
+  const matches = { ...initial };
+  const listeners = new Set<EventListener>();
+  window.matchMedia = jest.fn(
+    (query: string) =>
+      ({
+        matches: matches[query] ?? false,
+        media: query,
+        onchange: null,
+        addListener: jest.fn(),
+        removeListener: jest.fn(),
+        addEventListener: jest.fn((_type: string, listener: EventListener) =>
+          listeners.add(listener),
+        ),
+        removeEventListener: jest.fn((_type: string, listener: EventListener) =>
+          listeners.delete(listener),
+        ),
+        dispatchEvent: jest.fn(),
+      }) as MediaQueryList,
+  );
+  return (query: string, value: boolean) => {
+    matches[query] = value;
+    act(() => listeners.forEach((listener) => listener(new Event('change'))));
+  };
+};
 
 describe('FaceCollections', () => {
   beforeEach(() => {
@@ -232,6 +257,10 @@ describe('FaceCollections', () => {
   });
 
   describe('dock magnification', () => {
+    afterEach(() => {
+      window.matchMedia = defaultMatchMedia;
+    });
+
     it('is off by default', () => {
       renderWithClusters(makeClusters(3));
 
@@ -247,32 +276,47 @@ describe('FaceCollections', () => {
 
     it('stays off when the system reduces motion', () => {
       localStorage.setItem('pictopy:dockMagnification', 'true');
-      (useReducedMotion as jest.Mock).mockReturnValue(true);
+      mockMediaQueries({ '(prefers-reduced-motion: reduce)': true });
       renderWithClusters(makeClusters(3));
 
       expect(screen.queryAllByTestId('dock-avatar')).toHaveLength(0);
-      (useReducedMotion as jest.Mock).mockReturnValue(false);
+    });
+
+    it('turns off when reduced motion is switched on while open', () => {
+      localStorage.setItem('pictopy:dockMagnification', 'true');
+      const setMediaQuery = mockMediaQueries();
+      renderWithClusters(makeClusters(3));
+      expect(screen.getAllByTestId('dock-avatar')).toHaveLength(3);
+
+      setMediaQuery('(prefers-reduced-motion: reduce)', true);
+
+      expect(screen.queryAllByTestId('dock-avatar')).toHaveLength(0);
     });
 
     it('stays off on touch screens', () => {
       localStorage.setItem('pictopy:dockMagnification', 'true');
-      const matchMedia = jest.spyOn(window, 'matchMedia').mockImplementation(
-        (query: string) =>
-          ({
-            matches: query === '(pointer: coarse)',
-            media: query,
-            onchange: null,
-            addListener: jest.fn(),
-            removeListener: jest.fn(),
-            addEventListener: jest.fn(),
-            removeEventListener: jest.fn(),
-            dispatchEvent: jest.fn(),
-          }) as MediaQueryList,
-      );
+      mockMediaQueries({ '(pointer: coarse)': true });
       renderWithClusters(makeClusters(3));
 
       expect(screen.queryAllByTestId('dock-avatar')).toHaveLength(0);
-      matchMedia.mockRestore();
+    });
+
+    // A trackpad scroll moves faces without moving the pointer. This scroll
+    // stays on the same page, so nothing re-renders the row.
+    it('re-measures faces when the row scrolls under a still pointer', async () => {
+      localStorage.setItem('pictopy:dockMagnification', 'true');
+      renderWithClusters(makeClusters(12));
+      const row = setRowGeometry(100, 600, 1800);
+      const measure = jest.spyOn(Element.prototype, 'getBoundingClientRect');
+      fireEvent.mouseMove(row, { clientX: 300 });
+      await waitFor(() => expect(measure).toHaveBeenCalled());
+      measure.mockClear();
+
+      setRowGeometry(150, 600, 1800);
+
+      await waitFor(() => expect(measure).toHaveBeenCalled());
+      expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
+      measure.mockRestore();
     });
   });
 });

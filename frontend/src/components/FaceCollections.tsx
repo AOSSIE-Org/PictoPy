@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router';
@@ -13,7 +14,6 @@ import {
   MotionValue,
   motion,
   useMotionValue,
-  useReducedMotion,
   useSpring,
   useTransform,
 } from 'framer-motion';
@@ -51,18 +51,45 @@ const MAGNIFY_SCALE = 1.4;
 const AVATAR_CLASS =
   'border-accent-foreground w-16 border-[1px] md:h-20 md:w-20';
 
-interface DockAvatarProps {
+// framer-motion's useReducedMotion reads the setting only once, so follow the
+// media query itself to react when a system setting changes.
+function useMediaQuery(query: string): boolean {
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      const list = window.matchMedia?.(query);
+      list?.addEventListener('change', onChange);
+      return () => list?.removeEventListener('change', onChange);
+    },
+    [query],
+  );
+  return useSyncExternalStore(
+    subscribe,
+    () => window.matchMedia?.(query).matches ?? false,
+  );
+}
+
+// Faces move under the pointer when it moves and when the row scrolls, so
+// either one changing has to re-measure them.
+interface DockMotion {
   pointerX: MotionValue<number>;
+  scrollLeft: MotionValue<number>;
+}
+
+interface DockAvatarProps {
+  dock: DockMotion;
   children: ReactNode;
 }
 
 /** Scales its avatar up as the pointer nears it, like the macOS Dock. */
-function DockAvatar({ pointerX, children }: DockAvatarProps) {
+function DockAvatar({ dock, children }: DockAvatarProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const distance = useTransform(pointerX, (x) => {
-    const bounds = ref.current?.getBoundingClientRect();
-    return bounds ? x - (bounds.left + bounds.width / 2) : Infinity;
-  });
+  const distance = useTransform<number, number>(
+    [dock.pointerX, dock.scrollLeft],
+    ([x]) => {
+      const bounds = ref.current?.getBoundingClientRect();
+      return bounds ? x - (bounds.left + bounds.width / 2) : Infinity;
+    },
+  );
   const scale = useSpring(
     useTransform(
       distance,
@@ -86,14 +113,14 @@ function DockAvatar({ pointerX, children }: DockAvatarProps) {
 interface PersonButtonProps {
   cluster: Cluster;
   className?: string;
-  pointerX?: MotionValue<number>;
+  dock?: DockMotion;
   onSelect: (clusterId: string) => void;
 }
 
 function PersonButton({
   cluster,
   className,
-  pointerX,
+  dock,
   onSelect,
 }: PersonButtonProps) {
   const name = getPersonName(cluster);
@@ -109,11 +136,7 @@ function PersonButton({
       )}
       onClick={() => onSelect(cluster.cluster_id)}
     >
-      {pointerX ? (
-        <DockAvatar pointerX={pointerX}>{avatar}</DockAvatar>
-      ) : (
-        avatar
-      )}
+      {dock ? <DockAvatar dock={dock}>{avatar}</DockAvatar> : avatar}
       <div className="w-full text-center">
         <p className="truncate font-medium">{name}</p>
         <p className="text-muted-foreground text-xs">
@@ -151,14 +174,16 @@ export function FaceCollections({ onSearchActivated }: FaceCollectionsProps) {
   const [pageCount, setPageCount] = useState(1);
 
   const { dockMagnification } = useDockMagnificationPreference();
-  const prefersReducedMotion = useReducedMotion();
-  const [isCoarsePointer] = useState(
-    () => window.matchMedia?.('(pointer: coarse)').matches ?? false,
+  const prefersReducedMotion = useMediaQuery(
+    '(prefers-reduced-motion: reduce)',
   );
+  const isCoarsePointer = useMediaQuery('(pointer: coarse)');
   // Magnifying needs a hovering pointer and stays off when motion is reduced.
   const magnify =
     dockMagnification && !prefersReducedMotion && !isCoarsePointer;
   const pointerX = useMotionValue(Infinity);
+  const rowScrollLeft = useMotionValue(0);
+  const dock: DockMotion = { pointerX, scrollLeft: rowScrollLeft };
 
   const { clusters } = useSelector((state: RootState) => state.faceClusters);
 
@@ -194,6 +219,7 @@ export function FaceCollections({ onSearchActivated }: FaceCollectionsProps) {
       clientWidth > 0
         ? Math.max(1, Math.ceil((scrollWidth - 1) / clientWidth))
         : 1;
+    rowScrollLeft.set(scrollLeft);
     setCanScrollLeft(scrollLeft > 1);
     setCanScrollRight(!atEnd);
     setPageCount(total);
@@ -204,7 +230,7 @@ export function FaceCollections({ onSearchActivated }: FaceCollectionsProps) {
         ? total
         : Math.min(total - 1, Math.round(scrollLeft / clientWidth) + 1),
     );
-  }, []);
+  }, [rowScrollLeft]);
 
   // The row remounts when the grid collapses, and its width changes with the
   // people in it, so re-attach and re-measure in both cases.
@@ -304,7 +330,7 @@ export function FaceCollections({ onSearchActivated }: FaceCollectionsProps) {
                   key={cluster.cluster_id}
                   cluster={cluster}
                   className="w-28 shrink-0 snap-start md:w-32"
-                  pointerX={magnify ? pointerX : undefined}
+                  dock={magnify ? dock : undefined}
                   onSelect={handlePersonClick}
                 />
               ))}
