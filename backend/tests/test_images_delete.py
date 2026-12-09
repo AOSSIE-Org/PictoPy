@@ -16,11 +16,14 @@ from PIL import Image
 from app.database.folders import db_create_folders_table
 from app.database.images import (
     db_create_images_table,
+    db_delete_excluded_image_paths,
+    db_get_excluded_image_paths_by_folder_ids,
     db_get_excluded_image_paths,
 )
 from app.database.semantic_labels import db_create_semantic_labels_table
 from app.database.yolo_mapping import db_create_YOLO_classes_table
 from app.utils.images import (
+    image_util_clear_gone_exclusions,
     image_util_delete_images,
     image_util_process_folder_images,
     image_util_remove_files,
@@ -260,3 +263,164 @@ class TestUnknownIds:
 
         assert result == {"deleted_ids": [], "failed_paths": []}
         assert len(_rows(test_db)) == 3
+
+
+class TestExclusionOutlivesItsFile:
+    """A gallery-only delete hides the file, not the name. Once the file is gone,
+    a different photo saved under that name has to be picked up."""
+
+    def _remove_from_gallery(self, test_db):
+        image_id, path, _ = _first(test_db)
+        image_util_delete_images([image_id])
+        return path
+
+    def _save_new_photo(self, path):
+        Image.new("RGB", (8, 8), (250, 10, 10)).save(path, "JPEG")
+
+    def test_a_new_photo_at_the_same_path_is_imported(self, library, test_db):
+        path = self._remove_from_gallery(test_db)
+        os.remove(path)
+        image_util_process_folder_images([(library, FOLDER_ID, False)])
+        self._save_new_photo(path)
+
+        image_util_process_folder_images([(library, FOLDER_ID, False)])
+
+        assert path in [row[1] for row in _rows(test_db)]
+
+    def test_the_exclusion_is_cleared_when_the_file_is_gone(self, library, test_db):
+        path = self._remove_from_gallery(test_db)
+        os.remove(path)
+
+        image_util_process_folder_images([(library, FOLDER_ID, False)])
+
+        assert os.path.normcase(os.path.abspath(path)) not in (
+            db_get_excluded_image_paths()
+        )
+
+    def test_the_exclusion_stays_while_the_file_exists(self, library, test_db):
+        path = self._remove_from_gallery(test_db)
+
+        image_util_process_folder_images([(library, FOLDER_ID, False)])
+
+        assert os.path.normcase(os.path.abspath(path)) in db_get_excluded_image_paths()
+        assert path not in [row[1] for row in _rows(test_db)]
+
+    def test_a_different_photo_saved_over_the_file_is_imported(self, library, test_db):
+        """No delete in between: an editor saving over the removed photo."""
+        path = self._remove_from_gallery(test_db)
+        Image.new("RGB", (64, 64), (250, 10, 10)).save(path, "PNG")
+
+        image_util_process_folder_images([(library, FOLDER_ID, False)])
+
+        assert path in [row[1] for row in _rows(test_db)]
+
+    def test_a_touched_file_stays_excluded(self, library, test_db):
+        """A sync client bumping the modified time is not a new photo."""
+        path = self._remove_from_gallery(test_db)
+        os.utime(path, (1_000_000_000, 1_000_000_000))
+
+        image_util_process_folder_images([(library, FOLDER_ID, False)])
+
+        assert path not in [row[1] for row in _rows(test_db)]
+
+    def test_an_exclusion_from_before_sizes_were_recorded_clears_when_gone(
+        self, library, test_db
+    ):
+        path = self._remove_from_gallery(test_db)
+        conn = sqlite3.connect(test_db)
+        conn.execute("UPDATE excluded_image_paths SET file_size = NULL")
+        conn.commit()
+        conn.close()
+        os.remove(path)
+
+        assert image_util_clear_gone_exclusions([FOLDER_ID]) == 1
+
+    def test_an_exclusion_from_before_sizes_were_recorded_stays_while_present(
+        self, library, test_db
+    ):
+        self._remove_from_gallery(test_db)
+        conn = sqlite3.connect(test_db)
+        conn.execute("UPDATE excluded_image_paths SET file_size = NULL")
+        conn.commit()
+        conn.close()
+
+        assert image_util_clear_gone_exclusions([FOLDER_ID]) == 0
+
+    def test_an_unavailable_folder_clears_nothing(self, library, test_db):
+        """An unplugged drive looks like every file being gone."""
+        path = self._remove_from_gallery(test_db)
+        moved = library + "-unplugged"
+        os.rename(library, moved)
+
+        assert image_util_clear_gone_exclusions([FOLDER_ID]) == 0
+
+        os.rename(moved, library)
+        assert os.path.normcase(os.path.abspath(path)) in db_get_excluded_image_paths()
+
+    def test_other_folders_exclusions_are_left_alone(self, library, test_db):
+        path = self._remove_from_gallery(test_db)
+        os.remove(path)
+
+        assert image_util_clear_gone_exclusions(["some-other-folder"]) == 0
+
+        assert os.path.normcase(os.path.abspath(path)) in db_get_excluded_image_paths()
+
+    def test_no_folders_is_a_no_op(self, library, test_db):
+        assert image_util_clear_gone_exclusions([]) == 0
+
+    def test_a_newer_exclusion_is_not_deleted_by_a_stale_cleanup(
+        self, library, test_db
+    ):
+        """Cleanup inspected the old exclusion, then the file was replaced by one
+        of the same size and the user removed that replacement from the gallery."""
+        path = self._remove_from_gallery(test_db)
+        key = os.path.normcase(os.path.abspath(path))
+        inspected = [
+            (p, token)
+            for p, _, token in db_get_excluded_image_paths_by_folder_ids([FOLDER_ID])
+        ]
+        assert [p for p, _ in inspected] == [key]
+
+        with open(path, "rb") as photo:
+            original = photo.read()
+        os.remove(path)
+        image_util_process_folder_images([(library, FOLDER_ID, False)])
+        with open(path, "wb") as photo:
+            photo.write(original)
+        image_util_process_folder_images([(library, FOLDER_ID, False)])
+        replacement_id = [row[0] for row in _rows(test_db) if row[1] == path][0]
+        image_util_delete_images([replacement_id])
+
+        assert db_delete_excluded_image_paths(inspected) == 0
+        assert key in db_get_excluded_image_paths()
+
+    def test_a_lookup_failure_other_than_missing_keeps_the_exclusion(
+        self, library, test_db, monkeypatch
+    ):
+        path = self._remove_from_gallery(test_db)
+
+        def failing_getsize(_path):
+            raise OSError("input/output error")
+
+        monkeypatch.setattr("app.utils.images.os.path.getsize", failing_getsize)
+
+        assert image_util_clear_gone_exclusions([FOLDER_ID]) == 0
+        assert os.path.normcase(os.path.abspath(path)) in db_get_excluded_image_paths()
+
+    def test_a_folder_that_vanishes_after_the_access_check_keeps_the_exclusion(
+        self, library, test_db, monkeypatch
+    ):
+        """getsize says "not found" for an intact file when its folder drops out."""
+        path = self._remove_from_gallery(test_db)
+
+        def missing(_path):
+            raise FileNotFoundError(_path)
+
+        def unlistable(_path):
+            raise OSError("folder unavailable")
+
+        monkeypatch.setattr("app.utils.images.os.path.getsize", missing)
+        monkeypatch.setattr("app.utils.images.os.listdir", unlistable)
+
+        assert image_util_clear_gone_exclusions([FOLDER_ID]) == 0
+        assert os.path.normcase(os.path.abspath(path)) in db_get_excluded_image_paths()
