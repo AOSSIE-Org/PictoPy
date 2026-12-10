@@ -1,6 +1,6 @@
 import type { SyntheticEvent } from 'react';
 
-export const PLACEHOLDER_IMAGE_SRC = '/placeholder.svg';
+export const PLACEHOLDER_IMAGE_SRC = '/photo.png';
 
 // The fallback has to be a local asset that cannot fail in turn: clearing
 // img.onerror does not detach the React onError prop callers attach this with.
