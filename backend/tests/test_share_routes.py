@@ -249,10 +249,10 @@ class TestViewerChrome:
         assert 'var ALBUM_NAME = "Trip to Goa";' in body
 
     @pytest.mark.skipif(shutil.which("node") is None, reason="node is not on PATH")
-    def test_download_keeps_the_clicked_photo_when_the_slide_changes(
+    def test_download_button_saves_the_right_photo_and_name(
         self, share_env: ShareEnv, tmp_path: Path
     ) -> None:
-        """Switching slides mid-request must not save the next photo in its place."""
+        """Every outcome keeps its own name; a failure keeps the clicked photo."""
         page = tmp_path / "album.html"
         page.write_bytes(share_env["client"].get(f"/s/{share_env['token']}").content)
 

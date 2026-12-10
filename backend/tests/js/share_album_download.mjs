@@ -1,9 +1,9 @@
 /**
  * Drives the download button from a rendered share page in a stub DOM.
  *
- * Regression: the fallback path used to read `lbImage.src` after the fetch had
- * settled, so switching slides while the request was in flight saved the next
- * photo under the previous photo's filename.
+ * Covers every outcome: a JPEG and a PNG keep their extension, an unknown
+ * content type is saved without one, and when the fetch fails the fallback
+ * still saves the photo that was on screen when the button was clicked.
  */
 import vm from "node:vm";
 import { readFileSync } from "node:fs";
@@ -80,8 +80,12 @@ const document = {
   },
 };
 
-let rejectFetch = null;
+let rejectPending = null;
 const fetchCalls = [];
+const queued = [];
+const createdBlobs = [];
+const revoked = [];
+const timers = [];
 
 const sandbox = {
   document,
@@ -94,14 +98,36 @@ const sandbox = {
     innerHeight: 800,
   },
   localStorage: { getItem: () => null, setItem() {} },
-  URL: { createObjectURL: () => "blob:test", revokeObjectURL() {} },
+  URL: {
+    createObjectURL(blob) {
+      const url = `blob:test-${createdBlobs.length + 1}`;
+      createdBlobs.push({ url, type: blob.type });
+      return url;
+    },
+    revokeObjectURL(url) {
+      revoked.push(url);
+    },
+  },
   fetch(url) {
     fetchCalls.push(url);
-    return new Promise((_, reject) => {
-      rejectFetch = reject;
+    const response = queued.shift();
+    if (!response) return Promise.reject(new Error(`unexpected fetch(${url})`));
+    if (response.reject) {
+      return new Promise((_, reject) => {
+        rejectPending = reject;
+      });
+    }
+    const blob = { type: response.type };
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      blob: () => Promise.resolve(blob),
     });
   },
-  setTimeout,
+  setTimeout(callback, delay) {
+    timers.push({ callback, delay });
+    return timers.length;
+  },
   console,
 };
 
@@ -111,46 +137,106 @@ for (const script of scripts) vm.runInContext(script, sandbox);
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const problems = [];
 
+function check(label, condition, detail) {
+  if (!condition) problems.push(`${label}: ${detail}`);
+}
+
 const grid = document.getElementById("grid");
 const download = document.getElementById("lbDownload");
 const next = document.getElementById("lbNext");
 const image = document.getElementById("lbImage");
 
-// Open the first photo in the lightbox.
-grid.listeners.click[0]({
-  target: { closest: () => ({ dataset: { index: "0" } }) },
-});
-const clickedSrc = image.src;
+function openSlide(index) {
+  grid.listeners.click[0]({
+    target: { closest: () => ({ dataset: { index: String(index) } }) },
+  });
+  return image.src;
+}
 
-// Start a download, then move to the second photo before the request settles.
+async function expectSaved({ label, index, type, name }) {
+  queued.push({ type });
+  const clickedSrc = openSlide(index);
+  download.listeners.click[0]();
+  await tick();
+  await tick();
+
+  const saved = downloads[downloads.length - 1];
+  const blob = createdBlobs[createdBlobs.length - 1];
+  const timer = timers[timers.length - 1];
+
+  check(`${label}: fetch url`, fetchCalls.at(-1) === clickedSrc, clickedSrc);
+  check(`${label}: filename`, saved?.name === name, saved?.name);
+  check(`${label}: saved blob url`, saved?.href === blob?.url, saved?.href);
+  check(`${label}: blob type`, blob?.type === type, blob?.type);
+  check(`${label}: revoke delay`, timer?.delay === 10000, timer?.delay);
+  check(
+    `${label}: not revoked before the timer`,
+    !revoked.includes(blob?.url),
+    blob?.url
+  );
+  timer?.callback();
+  check(`${label}: revoked`, revoked.includes(blob?.url), blob?.url);
+}
+
+await expectSaved({
+  label: "jpeg",
+  index: 0,
+  type: "image/jpeg",
+  name: "Trip_to_Goa_1.jpg",
+});
+await expectSaved({
+  label: "png",
+  index: 1,
+  type: "image/png",
+  name: "Trip_to_Goa_2.png",
+});
+await expectSaved({
+  label: "unknown type",
+  index: 0,
+  type: "application/octet-stream",
+  name: "Trip_to_Goa_1",
+});
+
+// The deferred rejection: the viewer moves on before the request settles.
+queued.push({ reject: true });
+const clickedSrc = openSlide(0);
+const blobsBefore = createdBlobs.length;
+const timersBefore = timers.length;
 download.listeners.click[0]();
 next.listeners.click[0]();
-const afterSwitchSrc = image.src;
 
-if (afterSwitchSrc === clickedSrc) problems.push("the slide never changed");
-if (fetchCalls[0] !== clickedSrc) {
-  problems.push(`fetch(${fetchCalls[0]}) should be ${clickedSrc}`);
-}
+check("fallback: slide changed", image.src !== clickedSrc, image.src);
+check("fallback: fetch url", fetchCalls.at(-1) === clickedSrc, clickedSrc);
+check("fallback: fetch still pending", rejectPending !== null, "not pending");
 
-if (rejectFetch) rejectFetch(new Error("offline"));
+rejectPending(new Error("offline"));
 await tick();
 await tick();
 
-const saved = downloads[0];
-if (!saved) {
-  problems.push("nothing was saved");
-} else {
-  if (saved.href !== clickedSrc) {
-    problems.push(`saved ${saved.href}, expected ${clickedSrc}`);
-  }
-  if (saved.name !== "Trip_to_Goa_1") {
-    problems.push(`saved as ${saved.name}, expected Trip_to_Goa_1`);
-  }
-}
+const saved = downloads[downloads.length - 1];
+check("fallback: filename", saved?.name === "Trip_to_Goa_1", saved?.name);
+check("fallback: saved the clicked photo", saved?.href === clickedSrc, saved?.href);
+check(
+  "fallback: no blob url created",
+  createdBlobs.length === blobsBefore,
+  `${createdBlobs.length} created`
+);
+check(
+  "fallback: no revocation scheduled",
+  timers.length === timersBefore,
+  `${timers.length} timers`
+);
 
 console.log(
   JSON.stringify(
-    { clickedSrc, afterSwitchSrc, fetchCalls, downloads, problems },
+    {
+      fetchCalls,
+      downloads,
+      createdBlobs,
+      revoked,
+      timerDelays: timers.map((timer) => timer.delay),
+      problems,
+    },
     null,
     2
   )
