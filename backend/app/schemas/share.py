@@ -4,6 +4,10 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.share.registry import PASSWORD_MAX_BYTES
 
+# One year. Without a ceiling a large value pushes the expiry past year 9999,
+# which datetime cannot represent, after the share server has already started.
+EXPIRES_IN_MINUTES_MAX = 365 * 24 * 60
+
 # ##############################
 # Request Models
 # ##############################
@@ -11,7 +15,9 @@ from app.share.registry import PASSWORD_MAX_BYTES
 
 class CreateShareRequest(BaseModel):
     # None means the share lives until it is revoked or PictoPy closes.
-    expires_in_minutes: Optional[int] = Field(default=None, gt=0)
+    expires_in_minutes: Optional[int] = Field(
+        default=None, gt=0, le=EXPIRES_IN_MINUTES_MAX
+    )
     # None leaves the album readable by anyone holding the link.
     password: Optional[str] = Field(default=None, min_length=4)
 
