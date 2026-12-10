@@ -1,6 +1,6 @@
 import type { SyntheticEvent } from 'react';
 
-export const PLACEHOLDER_IMAGE_SRC = '/placeholder.svg';
+export const PLACEHOLDER_IMAGE_SRC = '/photo.png';
 
 /**
  * Builds an `<img>` onError handler that swaps in a fallback image exactly once

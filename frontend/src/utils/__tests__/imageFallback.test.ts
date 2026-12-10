@@ -5,82 +5,65 @@ import {
   PLACEHOLDER_IMAGE_SRC,
 } from '../imageFallback';
 
+const createImageErrorFixture = (initialSrc: string) => {
+  const img = document.createElement('img');
+  img.setAttribute('src', initialSrc);
+  img.onerror = jest.fn();
+
+  const event = {
+    currentTarget: img,
+  } as SyntheticEvent<HTMLImageElement>;
+
+  return { img, event };
+};
+
 describe('imageFallback', () => {
   describe('PLACEHOLDER_IMAGE_SRC', () => {
     test('exports the default placeholder path', () => {
-      expect(PLACEHOLDER_IMAGE_SRC).toBe('/placeholder.svg');
+      expect(PLACEHOLDER_IMAGE_SRC).toBe('/photo.png');
     });
   });
 
   describe('createImageErrorHandler', () => {
     test('swaps image source to default placeholder and clears onerror', () => {
       const handler = createImageErrorHandler();
-      const mockImg = {
-        src: 'broken-image.jpg',
-        onerror: jest.fn(),
-      } as unknown as HTMLImageElement;
-
-      const event = {
-        currentTarget: mockImg,
-      } as SyntheticEvent<HTMLImageElement>;
+      const { img, event } = createImageErrorFixture('broken-image.jpg');
 
       handler(event);
 
-      expect(mockImg.src).toBe(PLACEHOLDER_IMAGE_SRC);
-      expect(mockImg.onerror).toBeNull();
+      expect(img.getAttribute('src')).toBe(PLACEHOLDER_IMAGE_SRC);
+      expect(img.onerror).toBeNull();
     });
 
     test('swaps image source to custom fallback when provided', () => {
-      const customFallback = '/custom/fallback-avatar.png';
+      const customFallback = '/placeholder-album.svg';
       const handler = createImageErrorHandler(customFallback);
-      const mockImg = {
-        src: 'missing-avatar.jpg',
-        onerror: jest.fn(),
-      } as unknown as HTMLImageElement;
-
-      const event = {
-        currentTarget: mockImg,
-      } as SyntheticEvent<HTMLImageElement>;
+      const { img, event } = createImageErrorFixture('missing-album.jpg');
 
       handler(event);
 
-      expect(mockImg.src).toBe(customFallback);
-      expect(mockImg.onerror).toBeNull();
+      expect(img.getAttribute('src')).toBe(customFallback);
+      expect(img.onerror).toBeNull();
     });
 
     test('detaches onerror to prevent infinite loop on broken fallback', () => {
-      const handler = createImageErrorHandler('/missing-fallback.svg');
-      const initialErrorHandler = jest.fn();
-      const mockImg = {
-        src: 'initial-broken.jpg',
-        onerror: initialErrorHandler,
-      } as unknown as HTMLImageElement;
-
-      const event = {
-        currentTarget: mockImg,
-      } as SyntheticEvent<HTMLImageElement>;
+      const handler = createImageErrorHandler('/photo.png');
+      const { img, event } = createImageErrorFixture('initial-broken.jpg');
 
       handler(event);
 
-      expect(mockImg.onerror).toBeNull();
+      expect(img.onerror).toBeNull();
     });
   });
 
   describe('handlePlaceholderImageError', () => {
     test('is a stable handler instance that uses the default placeholder', () => {
-      const mockImg = {
-        src: 'failed-thumbnail.jpg',
-        onerror: jest.fn(),
-      } as unknown as HTMLImageElement;
-
-      const event = {
-        currentTarget: mockImg,
-      } as SyntheticEvent<HTMLImageElement>;
+      const { img, event } = createImageErrorFixture('failed-thumbnail.jpg');
 
       handlePlaceholderImageError(event);
 
-      expect(mockImg.src).toBe(PLACEHOLDER_IMAGE_SRC);
-      expect(mockImg.onerror).toBeNull();
+      expect(img.getAttribute('src')).toBe(PLACEHOLDER_IMAGE_SRC);
+      expect(img.onerror).toBeNull();
     });
   });
 });
