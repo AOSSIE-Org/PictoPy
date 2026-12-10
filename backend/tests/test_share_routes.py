@@ -239,6 +239,12 @@ class TestViewerChrome:
         assert 'id="filmstrip"' in body
         assert body.count('class="filmstrip-thumb"') == 2
 
+    def test_download_button_has_the_album_name(self, share_env: ShareEnv) -> None:
+        """The script names saved files after the album; that name comes from here."""
+        body = share_env["client"].get(f"/s/{share_env['token']}").text
+        assert 'id="lbDownload"' in body
+        assert 'var ALBUM_NAME = "Trip to Goa";' in body
+
     def test_theme_control_is_present(self, share_env: ShareEnv) -> None:
         body = share_env["client"].get(f"/s/{share_env['token']}").text
         for choice in ('data-theme="auto"', 'data-theme="light"', 'data-theme="dark"'):
@@ -274,6 +280,9 @@ class TestViewerChrome:
         body = share_env["client"].get(f"/s/{share_env['token']}").text
         assert "<script>alert(1)</script>" not in body
         assert "&lt;script&gt;" in body
+        # The same name is injected into the script for the download filename.
+        assert "var ALBUM_NAME = " in body
+        assert "\\u003cscript\\u003ealert(1)" in body
 
 
 class TestPasswordGate:

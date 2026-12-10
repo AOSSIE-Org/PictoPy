@@ -473,13 +473,13 @@
 
   var TOKEN = {{ token | tojson }};
   var IMAGE_IDS = {{ image_ids | tojson }};
+  var ALBUM_NAME = {{ album_name | tojson }};
   var THEME_KEY = 'pictopy-share-theme';
 
   var root = document.documentElement;
   var lightbox = document.getElementById('lightbox');
   var lbImage = document.getElementById('lbImage');
   var lbCounter = document.getElementById('lbCounter');
-  var lbDownload = document.getElementById('lbDownload');
   var filmstripWrap = document.getElementById('filmstripWrap');
   var filmstripToggle = document.getElementById('filmstripToggle');
   var stage = document.getElementById('lbStage');
@@ -607,17 +607,36 @@
     }
   }
 
-  function downloadPhoto() {
-    // Create a temporary anchor to trigger a download of the current photo.
-    // The filename uses the album name and slide number so it is sensible
-    // when saved to the recipient's downloads folder.
-    var name = (album_name || 'photo').replace(/[^a-z0-9_-]/gi, '_');
+  function savePhoto(href, filename) {
     var link = document.createElement('a');
-    link.href = lbImage.src;
-    link.download = name + '_' + (current + 1);
+    link.href = href;
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+  }
+
+  function downloadPhoto() {
+    var base = (ALBUM_NAME || 'photo').replace(/[^a-z0-9_-]/gi, '_') + '_' + (current + 1);
+    // The photo URL carries no suffix, and Firefox and Safari save the download
+    // attribute verbatim, so read the type from the response instead of guessing.
+    fetch(lbImage.src)
+      .then(function (response) {
+        if (!response.ok) throw new Error('photo unavailable');
+        return response.blob();
+      })
+      .then(function (blob) {
+        // Only trust a real image type; an unknown one gets no suffix rather
+        // than a wrong one.
+        var type = blob.type.indexOf('image/') === 0 ? blob.type.slice(6) : '';
+        var url = URL.createObjectURL(blob);
+        savePhoto(url, type ? base + '.' + (type === 'jpeg' ? 'jpg' : type) : base);
+        // Safari cancels a download whose blob URL is revoked in the same tick.
+        setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+      })
+      .catch(function () {
+        savePhoto(lbImage.src, base);
+      });
   }
 
   function openLightbox(index) {
