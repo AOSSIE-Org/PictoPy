@@ -1,6 +1,8 @@
 import io
 import os
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 from datetime import datetime, timedelta, timezone
 from email.utils import formatdate
@@ -32,6 +34,7 @@ from app.share.registry import (
 JPEG_BYTES = b"\xff\xd8\xff\xe0fake-jpeg-body\xff\xd9"
 THUMB_BYTES = b"\xff\xd8\xff\xe0fake-thumb-body\xff\xd9"
 PASSWORD = "correct-horse-battery"
+JS_DIR = Path(__file__).parent / "js"
 
 
 @pytest.fixture(autouse=True)
@@ -244,6 +247,24 @@ class TestViewerChrome:
         body = share_env["client"].get(f"/s/{share_env['token']}").text
         assert 'id="lbDownload"' in body
         assert 'var ALBUM_NAME = "Trip to Goa";' in body
+
+    @pytest.mark.skipif(shutil.which("node") is None, reason="node is not on PATH")
+    def test_download_keeps_the_clicked_photo_when_the_slide_changes(
+        self, share_env: ShareEnv, tmp_path: Path
+    ) -> None:
+        """Switching slides mid-request must not save the next photo in its place."""
+        page = tmp_path / "album.html"
+        page.write_bytes(share_env["client"].get(f"/s/{share_env['token']}").content)
+
+        result = subprocess.run(
+            ["node", str(JS_DIR / "share_album_download.mjs"), str(page)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=60,
+        )
+
+        assert result.returncode == 0, result.stdout + result.stderr
 
     def test_theme_control_is_present(self, share_env: ShareEnv) -> None:
         body = share_env["client"].get(f"/s/{share_env['token']}").text

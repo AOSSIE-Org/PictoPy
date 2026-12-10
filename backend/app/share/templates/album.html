@@ -617,10 +617,13 @@
   }
 
   function downloadPhoto() {
+    // Capture the photo and its name at click time: the viewer can move to
+    // another slide while the request is in flight.
+    var src = lbImage.src;
     var base = (ALBUM_NAME || 'photo').replace(/[^a-z0-9_-]/gi, '_') + '_' + (current + 1);
     // The photo URL carries no suffix, and Firefox and Safari save the download
     // attribute verbatim, so read the type from the response instead of guessing.
-    fetch(lbImage.src)
+    fetch(src)
       .then(function (response) {
         if (!response.ok) throw new Error('photo unavailable');
         return response.blob();
@@ -635,7 +638,7 @@
         setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
       })
       .catch(function () {
-        savePhoto(lbImage.src, base);
+        savePhoto(src, base);
       });
   }
 
