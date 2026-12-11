@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router';
@@ -89,6 +89,7 @@ function Albums() {
   const [passwordPurpose, setPasswordPurpose] = useState<'open' | 'share'>(
     'open',
   );
+  const shareAttemptRef = useRef(0);
   const [albumToDelete, setAlbumToDelete] = useState<Album | null>(null);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [albumToShare, setAlbumToShare] = useState<Album | null>(null);
@@ -164,14 +165,24 @@ function Albums() {
   });
 
   const verifySharePasswordMutation = usePictoMutation({
-    mutationFn: ({ album, password }: { album: Album; password: string }) =>
-      getAlbumImages(album.id, { password }),
+    mutationFn: ({
+      album,
+      password,
+    }: {
+      album: Album;
+      password: string;
+      attempt: number;
+    }) => getAlbumImages(album.id, { password }),
     retry: false,
-    onSuccess: (_data, { album }) => {
+    onSuccess: (_data, { album, attempt }) => {
+      if (attempt !== shareAttemptRef.current) return;
+      closePasswordDialog();
       setAlbumToShare(album);
       setIsShareDialogOpen(true);
     },
-    onError: (error) => {
+    onError: (error, { attempt }) => {
+      if (attempt !== shareAttemptRef.current) return;
+      closePasswordDialog();
       const isWrongPassword =
         axios.isAxiosError(error) && error.response?.status === 401;
       dispatch(
@@ -235,11 +246,19 @@ function Albums() {
     setAlbumToAccess(null);
   };
 
+  const cancelPasswordDialog = () => {
+    shareAttemptRef.current += 1;
+    closePasswordDialog();
+  };
+
   const handlePasswordSubmit = (password: string) => {
     if (!albumToAccess) return;
     if (passwordPurpose === 'share') {
-      verifySharePasswordMutation.mutate({ album: albumToAccess, password });
-      closePasswordDialog();
+      verifySharePasswordMutation.mutate({
+        album: albumToAccess,
+        password,
+        attempt: ++shareAttemptRef.current,
+      });
       return;
     }
     navigate(`/albums/${albumToAccess.id}`, { state: { password } });
@@ -374,7 +393,7 @@ function Albums() {
         // Remounts per album, clearing the password field
         key={albumToAccess?.id ?? 'closed'}
         isOpen={isPasswordDialogOpen}
-        onClose={closePasswordDialog}
+        onClose={cancelPasswordDialog}
         onSubmit={handlePasswordSubmit}
         albumName={albumToAccess?.name || ''}
       />
