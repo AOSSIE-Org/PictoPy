@@ -284,6 +284,7 @@ fn set_close_to_tray(app: tauri::AppHandle, enabled: bool) -> Result<(), String>
 }
 
 fn main() {
+    #[cfg_attr(debug_assertions, allow(unused_mut))]
     let mut builder = tauri::Builder::default();
 
     // Release-only: in `tauri dev` this would hand off to an already-running
