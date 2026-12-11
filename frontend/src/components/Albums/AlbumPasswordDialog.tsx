@@ -18,6 +18,7 @@ export const AlbumPasswordDialog: React.FC<PasswordPromptDialogProps> = ({
   onClose,
   onSubmit,
   albumName,
+  isPending = false,
 }) => {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -25,6 +26,7 @@ export const AlbumPasswordDialog: React.FC<PasswordPromptDialogProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isPending) return;
     if (!password.trim()) {
       setError('Password is required');
       return;
@@ -88,7 +90,9 @@ export const AlbumPasswordDialog: React.FC<PasswordPromptDialogProps> = ({
             <Button type="button" variant="outline" onClick={handleClose}>
               Cancel
             </Button>
-            <Button type="submit">Unlock Album</Button>
+            <Button type="submit" disabled={isPending}>
+              {isPending ? 'Checking...' : 'Unlock Album'}
+            </Button>
           </DialogFooter>
         </form>
       </DialogContent>

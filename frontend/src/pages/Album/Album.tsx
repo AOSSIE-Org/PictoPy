@@ -248,6 +248,7 @@ function Albums() {
 
   const cancelPasswordDialog = () => {
     shareAttemptRef.current += 1;
+    verifySharePasswordMutation.reset();
     closePasswordDialog();
   };
 
@@ -396,6 +397,9 @@ function Albums() {
         onClose={cancelPasswordDialog}
         onSubmit={handlePasswordSubmit}
         albumName={albumToAccess?.name || ''}
+        isPending={
+          passwordPurpose === 'share' && verifySharePasswordMutation.isPending
+        }
       />
       <ShareAlbumDialog
         album={albumToShare}
