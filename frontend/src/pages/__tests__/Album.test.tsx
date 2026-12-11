@@ -393,7 +393,7 @@ describe('Albums page', () => {
       await submitPassword(user, 'secret');
       const dialog = screen.getByRole('dialog');
       expect(
-        await within(dialog).findByRole('button', { name: /checking/i }),
+        await within(dialog).findByRole('button', { name: /verifying/i }),
       ).toBeDisabled();
       expect(
         within(dialog).getByRole('button', { name: /cancel/i }),
