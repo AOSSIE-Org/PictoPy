@@ -1,5 +1,6 @@
-from platformdirs import user_data_dir
 import os
+
+from platformdirs import user_data_dir
 
 # Model Exports Path
 MODEL_EXPORTS_PATH = "app/models/ONNX_Exports"
@@ -28,3 +29,6 @@ else:
     DATABASE_PATH = os.path.join(user_data_dir("PictoPy"), "database", "PictoPy.db")
 THUMBNAIL_IMAGES_PATH = "./images/thumbnails"
 IMAGES_PATH = "./images"
+
+# Per-session token for authenticated shutdown, provided by Tauri via env var.
+SHUTDOWN_TOKEN: str = os.environ.get("PICTOPY_SHUTDOWN_TOKEN", "")
