@@ -181,6 +181,38 @@ describe('MemoryStoryViewer with clips', () => {
     expect(clip().muted).toBe(true);
   });
 
+  it.each([
+    ['errors', 'error'],
+    ['loads without a picture', 'loadeddata'],
+  ])('shows the thumbnail of a clip that %s', (_, eventName) => {
+    mockStory = makeMockStory({
+      videos: [{ ...video('v1', 1), thumbnailPath: '/thumbs/v1.jpg' }],
+    });
+    renderViewer(true);
+    fireEvent.click(screen.getByLabelText('Next slide'));
+    fireEvent.click(screen.getByLabelText('Unmute this clip'));
+
+    fireEvent(clip(), new Event(eventName));
+
+    expect(screen.queryByTestId('memory-story-video')).toBeNull();
+    expect(
+      document.querySelector('img[src="asset://localhost//thumbs/v1.jpg"]'),
+    ).toBeInTheDocument();
+    // Nothing left to unmute, so the theme is no longer held silent.
+    expect(screen.queryByLabelText(/this clip/)).toBeNull();
+    expect(theme().muted).toBe(false);
+  });
+
+  it('keeps a clip that loads with a picture', () => {
+    renderViewer();
+    fireEvent.click(screen.getByLabelText('Next slide'));
+    Object.defineProperty(clip(), 'videoWidth', { value: 640 });
+
+    fireEvent.loadedData(clip());
+
+    expect(clip()).toBeInTheDocument();
+  });
+
   it('offers no sound toggle on a still', () => {
     renderViewer();
     expect(screen.queryByLabelText('Unmute this clip')).toBeNull();
