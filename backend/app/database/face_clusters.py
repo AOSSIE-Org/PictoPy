@@ -352,7 +352,7 @@ def db_safe_json_loads(raw: Optional[str]) -> Any:
         return None
     try:
         return json.loads(raw)
-    except (json.JSONDecodeError, TypeError, ValueError):
+    except (json.JSONDecodeError, TypeError, ValueError, RecursionError):
         return None
 
 
