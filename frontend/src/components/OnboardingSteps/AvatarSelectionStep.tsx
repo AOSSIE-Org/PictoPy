@@ -139,7 +139,8 @@ export const AvatarSelectionStep: React.FC<AvatarNameSelectionStepProps> = ({
           </CardDescription>
         </CardHeader>
 
-        <CardContent className="flex-1 space-y-2 overflow-y-auto p-1 px-2 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {/* Use part of the footer gap to keep zoomed avatars clear of the scroll edge. */}
+        <CardContent className="-mb-1 flex-1 space-y-2 overflow-y-auto p-1 px-2 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {/* Avatar + Name row */}
           <div className="bg-muted/50 border-border grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 rounded-lg border px-3 py-2">
             <div className="relative col-start-1 row-start-2 w-14">
@@ -208,7 +209,7 @@ export const AvatarSelectionStep: React.FC<AvatarNameSelectionStepProps> = ({
                     type="button"
                     key={avatar}
                     onClick={() => handleAvatarSelect(avatar)}
-                    className={`bg-background relative inline-flex h-15 w-15 items-center justify-center rounded-full transition-all duration-300 ${
+                    className={`bg-background relative inline-flex h-15 w-15 cursor-pointer items-center justify-center rounded-full transition-all duration-300 hover:z-10 motion-safe:hover:scale-110 ${
                       isSelected
                         ? 'border-primary ring-primary ring-offset-background ring-2 ring-offset-2'
                         : 'border-muted'
