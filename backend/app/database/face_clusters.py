@@ -347,7 +347,7 @@ def db_get_all_clusters_with_face_counts() -> (
         conn.close()
 
 
-def _safe_json_loads(raw: Optional[str]) -> Any:
+def db_safe_json_loads(raw: Optional[str]) -> Any:
     if not raw:
         return None
     try:
@@ -410,8 +410,8 @@ def db_get_images_by_cluster_id(
                 continue
             seen_image_ids.add(image_id)
 
-            metadata_dict = _safe_json_loads(metadata)
-            bbox = _safe_json_loads(bbox_json)
+            metadata_dict = db_safe_json_loads(metadata)
+            bbox = db_safe_json_loads(bbox_json)
 
             images.append(
                 {
@@ -500,7 +500,7 @@ def db_get_images_by_face_clusters(
         results = []
         for row in rows:
             image_id, image_path, thumbnail_path, metadata_raw, match_count = row
-            metadata = _safe_json_loads(metadata_raw)
+            metadata = db_safe_json_loads(metadata_raw)
             results.append(
                 {
                     "image_id": image_id,

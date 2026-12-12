@@ -3,6 +3,7 @@ import contextlib
 import sqlite3
 from contextlib import closing
 
+from pathlib import Path
 import pytest
 import threading
 import time
@@ -1545,8 +1546,8 @@ class TestClusterCounts:
 
 class TestCorruptClusterJson:
     def test_corrupt_metadata_and_bbox_do_not_crash_cluster_image_queries(
-        self, tmp_path, monkeypatch
-    ):
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         db_file = tmp_path / "test_corrupt_cluster.db"
         conn = sqlite3.connect(db_file)
         conn.execute(
