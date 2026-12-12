@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Play,
   Pause,
@@ -11,10 +11,10 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { Slider } from '../../components/ui/Slider';
-import { convertFileSrc } from '@tauri-apps/api/core';
 import { formatDuration } from '@/utils/durationUtils';
 
 interface NetflixStylePlayerProps {
+  /** A playable URL, not a file path: see `videosEndpoints.stream`. */
   videoSrc: string;
   title: string;
   description: string;
@@ -59,8 +59,6 @@ export default function NetflixStylePlayer({
   const containerRef = useRef<HTMLDivElement>(null);
   const hideControlsTimeoutRef = useRef<NodeJS.Timeout | undefined>(undefined);
 
-  const resolvedSrc = useMemo(() => convertFileSrc(videoSrc), [videoSrc]);
-
   // Reset per-source state. The overlay remounts the player per video, but this
   // keeps the component correct if a caller swaps videoSrc without remounting.
   useEffect(() => {
@@ -71,7 +69,7 @@ export default function NetflixStylePlayer({
     setDuration(0);
     setHasError(false);
     setPreviewTime(null);
-  }, [resolvedSrc]);
+  }, [videoSrc]);
 
   // Seek the preview after render so it also works on the very first hover,
   // when the element has only just been mounted and the ref isn't set yet.
@@ -92,7 +90,7 @@ export default function NetflixStylePlayer({
       videoRef.current?.play().catch(() => {});
     }, AUTO_PLAY_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [autoPlay, resolvedSrc]);
+  }, [autoPlay, videoSrc]);
 
   // Always visible while paused; while playing, visible on hover/touch/focus only.
   const controlsVisible = !isPlaying || showControls || isFocusWithin;
@@ -356,7 +354,7 @@ export default function NetflixStylePlayer({
       >
         <video
           ref={videoRef}
-          src={resolvedSrc}
+          src={videoSrc}
           className="h-full w-full"
           onTimeUpdate={handleProgress}
           onLoadedMetadata={handleLoadedMetadata}
@@ -421,7 +419,7 @@ export default function NetflixStylePlayer({
             >
               <video
                 ref={previewVideoRef}
-                src={resolvedSrc}
+                src={videoSrc}
                 muted
                 playsInline
                 preload="metadata"

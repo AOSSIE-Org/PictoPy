@@ -3,6 +3,8 @@ import { useDispatch, useSelector } from 'react-redux';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { invoke } from '@tauri-apps/api/core';
 import { Video } from '@/types/Media';
+import { BACKEND_URL } from '@/config/Backend';
+import { videosEndpoints } from '@/api/apiEndpoints';
 import NetflixStylePlayer from './NetflixStylePlayer';
 import { VideoViewerControls } from './VideoViewerControls';
 import { VideoInfoPanel } from './VideoInfoPanel';
@@ -113,7 +115,7 @@ export function VideoPlayerOverlay({ videos }: VideoPlayerOverlayProps) {
           {/* key forces a clean remount so player state resets per video */}
           <NetflixStylePlayer
             key={currentVideo.id}
-            videoSrc={currentVideo.path}
+            videoSrc={`${BACKEND_URL}${videosEndpoints.stream(currentVideo.id)}`}
             title={currentVideo.metadata?.name ?? ''}
             description=""
             autoPlay

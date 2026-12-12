@@ -111,6 +111,14 @@ describe('MemoryStoryViewer with clips', () => {
     expect(clip()).toBeInTheDocument();
   });
 
+  it('streams a clip from the backend', () => {
+    // asset:// URLs cannot be played by WebKitGTK's media player.
+    renderViewer();
+    fireEvent.click(screen.getByLabelText('Next slide'));
+
+    expect(clip().src).toBe('http://localhost:52123/videos/v1/stream');
+  });
+
   it('starts a clip muted', () => {
     // Every gallery does this. Sound is something the user asks for.
     renderViewer();

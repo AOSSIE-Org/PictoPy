@@ -3,11 +3,6 @@ import fs from 'fs';
 import path from 'path';
 import NetflixStylePlayer from '../NetflixStylePlayer';
 
-// Mock Tauri convertFileSrc API
-jest.mock('@tauri-apps/api/core', () => ({
-  convertFileSrc: (path: string) => `tauri-converted://${path}`,
-}));
-
 // Mock Slider component to use simple range input for testing
 jest.mock('../../ui/Slider', () => ({
   Slider: ({
@@ -122,17 +117,17 @@ describe('NetflixStylePlayer', () => {
     jest.restoreAllMocks();
   });
 
-  test('converts video source using convertFileSrc for Tauri support', () => {
+  test('plays the given source URL as is', () => {
     render(
       <NetflixStylePlayer
-        videoSrc="local-path/video.mp4"
+        videoSrc="http://localhost:52123/videos/v1/stream"
         title="Test"
         description="Desc"
       />,
     );
     const video = document.querySelector('video') as HTMLVideoElement;
     expect(video).toBeInTheDocument();
-    expect(video.src).toBe('tauri-converted://local-path/video.mp4');
+    expect(video.src).toBe('http://localhost:52123/videos/v1/stream');
   });
 
   test('updates isFullscreen state on fullscreenchange event', () => {

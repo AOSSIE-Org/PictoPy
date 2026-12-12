@@ -1,7 +1,10 @@
+import mimetypes
+import os
 import threading
 from concurrent.futures import Future, ProcessPoolExecutor
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.responses import StreamingResponse
 from starlette.datastructures import State
 from typing import List, Optional
 from pydantic import BaseModel
@@ -15,6 +18,11 @@ from app.database.videos import (
 )
 from app.routes.dependencies import get_state
 from app.schemas.videos import ErrorResponse, VideoData
+from app.utils.byte_range import (
+    RangeNotSatisfiableError,
+    byte_range_util_iter_file,
+    byte_range_util_parse,
+)
 from app.utils.videos import (
     video_util_backfill_video_faces,
     video_util_face_detection_enabled,
@@ -462,3 +470,60 @@ def toggle_favourite(req: ToggleFavouriteRequest):
                 message=f"Unable to toggle favourite: {str(e)}",
             ).model_dump(),
         )
+
+
+def _video_not_found(video_id: str, reason: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=ErrorResponse(
+            success=False,
+            error="Video not found",
+            message=f"Video '{video_id}' {reason}",
+        ).model_dump(),
+    )
+
+
+@router.get(
+    "/{video_id}/stream",
+    response_class=StreamingResponse,
+    responses={code: {"model": ErrorResponse} for code in [404, 416, 500]},
+)
+def stream_video(video_id: str, request: Request) -> Response:
+    """
+    Stream a video's file, honouring Range so players can seek.
+
+    WebKitGTK cannot play media from Tauri's asset:// scheme, so every platform
+    plays videos from here instead.
+    """
+    video = db_get_video_by_id(video_id)
+    if not video:
+        raise _video_not_found(video_id, "does not exist")
+    path = video["path"]
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        # Moved, or on a drive that is not mounted right now.
+        raise _video_not_found(video_id, "has no file on disk")
+
+    headers = {"Accept-Ranges": "bytes"}
+    try:
+        byte_range = byte_range_util_parse(request.headers.get("range"), size)
+    except RangeNotSatisfiableError:
+        return Response(
+            status_code=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
+            headers={**headers, "Content-Range": f"bytes */{size}"},
+        )
+
+    start, end = byte_range if byte_range else (0, size - 1)
+    headers["Content-Length"] = str(end - start + 1)
+    if byte_range:
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+
+    return StreamingResponse(
+        byte_range_util_iter_file(path, start, end),
+        status_code=(
+            status.HTTP_206_PARTIAL_CONTENT if byte_range else status.HTTP_200_OK
+        ),
+        media_type=mimetypes.guess_type(path)[0] or "application/octet-stream",
+        headers=headers,
+    )

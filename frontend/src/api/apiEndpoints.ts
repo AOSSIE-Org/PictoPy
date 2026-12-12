@@ -16,6 +16,8 @@ export const videosEndpoints = {
   purgeFrameCache: '/videos/purge-frame-cache',
   scanFaces: '/videos/scan-faces',
   faceScanStatus: '/videos/face-scan-status',
+  // WebKitGTK cannot play media from asset://, so videos stream from here.
+  stream: (videoId: string) => `/videos/${encodeURIComponent(videoId)}/stream`,
 };
 
 export const metadataExportEndpoints = {

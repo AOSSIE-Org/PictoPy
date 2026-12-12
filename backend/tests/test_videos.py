@@ -86,7 +86,7 @@ def real_video_file(temp_media_dir):
 
     video_path = os.path.join(temp_media_dir, "sample.avi")
     writer = cv2.VideoWriter(
-        video_path, cv2.VideoWriter_fourcc(*"MJPG"), 10.0, (64, 64)
+        video_path, cv2.VideoWriter.fourcc(*"MJPG"), 10.0, (64, 64)
     )
     if not writer.isOpened():
         pytest.skip("cv2.VideoWriter unavailable in this environment")
@@ -312,7 +312,7 @@ class TestProcessFolderVideos:
         import numpy as np
 
         writer = cv2.VideoWriter(
-            real_video_file, cv2.VideoWriter_fourcc(*"MJPG"), 10.0, (64, 64)
+            real_video_file, cv2.VideoWriter.fourcc(*"MJPG"), 10.0, (64, 64)
         )
         for i in range(40):
             writer.write(np.full((64, 64, 3), i * 5, dtype=np.uint8))
@@ -351,7 +351,7 @@ class TestProcessFolderVideos:
         import numpy as np
 
         writer = cv2.VideoWriter(
-            real_video_file, cv2.VideoWriter_fourcc(*"MJPG"), 10.0, (64, 64)
+            real_video_file, cv2.VideoWriter.fourcc(*"MJPG"), 10.0, (64, 64)
         )
         for i in range(40):
             writer.write(np.full((64, 64, 3), i * 5, dtype=np.uint8))
@@ -680,6 +680,66 @@ class TestVideosAPI:
         assert detail["success"] is False
         assert detail["error"]
         assert detail["message"]
+
+
+class TestVideoStream:
+    @pytest.fixture
+    def stored_video(self, temp_media_dir, test_folder_id):
+        """A 1000-byte file whose bytes encode their own offset (mod 256)."""
+        path = os.path.join(temp_media_dir, "clip.MP4")
+        with open(path, "wb") as f:
+            f.write(bytes(i % 256 for i in range(1000)))
+        db_bulk_insert_videos([make_video_record("vid-1", path, test_folder_id)])
+        return path
+
+    def test_serves_the_whole_file_without_range(self, client, stored_video):
+        response = client.get("/videos/vid-1/stream")
+        assert response.status_code == 200
+        assert response.headers["accept-ranges"] == "bytes"
+        assert response.headers["content-length"] == "1000"
+        assert "content-range" not in response.headers
+        with open(stored_video, "rb") as f:
+            assert response.content == f.read()
+
+    def test_guesses_the_type_from_an_uppercase_extension(self, client, stored_video):
+        response = client.get("/videos/vid-1/stream")
+        assert response.headers["content-type"] == "video/mp4"
+
+    def test_serves_a_closed_range(self, client, stored_video):
+        response = client.get("/videos/vid-1/stream", headers={"Range": "bytes=0-99"})
+        assert response.status_code == 206
+        assert response.headers["content-range"] == "bytes 0-99/1000"
+        assert response.headers["content-length"] == "100"
+        assert response.content == bytes(range(100))
+
+    def test_serves_an_open_ended_range(self, client, stored_video):
+        response = client.get("/videos/vid-1/stream", headers={"Range": "bytes=900-"})
+        assert response.status_code == 206
+        assert response.headers["content-range"] == "bytes 900-999/1000"
+        assert response.content == bytes(i % 256 for i in range(900, 1000))
+
+    def test_serves_a_suffix_range(self, client, stored_video):
+        response = client.get("/videos/vid-1/stream", headers={"Range": "bytes=-10"})
+        assert response.status_code == 206
+        assert response.headers["content-range"] == "bytes 990-999/1000"
+        assert len(response.content) == 10
+
+    def test_rejects_a_range_past_the_end(self, client, stored_video):
+        response = client.get(
+            "/videos/vid-1/stream", headers={"Range": "bytes=1000-1100"}
+        )
+        assert response.status_code == 416
+        assert response.headers["content-range"] == "bytes */1000"
+
+    def test_unknown_video_is_not_found(self, client):
+        response = client.get("/videos/nope/stream")
+        assert response.status_code == 404
+        assert response.json()["detail"]["error"] == "Video not found"
+
+    def test_missing_file_is_not_found(self, client, stored_video):
+        os.remove(stored_video)
+        response = client.get("/videos/vid-1/stream")
+        assert response.status_code == 404
 
 
 # ##############################
