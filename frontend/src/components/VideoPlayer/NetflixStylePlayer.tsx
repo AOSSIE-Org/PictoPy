@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Play,
   Pause,
@@ -11,15 +11,17 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { Slider } from '../../components/ui/Slider';
-import { convertFileSrc } from '@tauri-apps/api/core';
 import { formatDuration } from '@/utils/durationUtils';
 
 interface NetflixStylePlayerProps {
+  /** A playable URL, not a file path: see `videosEndpoints.stream`. */
   videoSrc: string;
   title: string;
   description: string;
   autoPlay?: boolean;
   onEnded?: () => void;
+  /** Shown under the error title; mounted only once playback has failed. */
+  errorDetails?: React.ReactNode;
 }
 
 const CONTROLS_HIDE_DELAY_MS = 3000;
@@ -37,6 +39,7 @@ export default function NetflixStylePlayer({
   description,
   autoPlay = false,
   onEnded,
+  errorDetails = 'The file may use a codec that is not supported by the built-in player.',
 }: NetflixStylePlayerProps) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -59,8 +62,6 @@ export default function NetflixStylePlayer({
   const containerRef = useRef<HTMLDivElement>(null);
   const hideControlsTimeoutRef = useRef<NodeJS.Timeout | undefined>(undefined);
 
-  const resolvedSrc = useMemo(() => convertFileSrc(videoSrc), [videoSrc]);
-
   // Reset per-source state. The overlay remounts the player per video, but this
   // keeps the component correct if a caller swaps videoSrc without remounting.
   useEffect(() => {
@@ -71,7 +72,7 @@ export default function NetflixStylePlayer({
     setDuration(0);
     setHasError(false);
     setPreviewTime(null);
-  }, [resolvedSrc]);
+  }, [videoSrc]);
 
   // Seek the preview after render so it also works on the very first hover,
   // when the element has only just been mounted and the ref isn't set yet.
@@ -92,7 +93,7 @@ export default function NetflixStylePlayer({
       videoRef.current?.play().catch(() => {});
     }, AUTO_PLAY_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [autoPlay, resolvedSrc]);
+  }, [autoPlay, videoSrc]);
 
   // Always visible while paused; while playing, visible on hover/touch/focus only.
   const controlsVisible = !isPlaying || showControls || isFocusWithin;
@@ -204,6 +205,21 @@ export default function NetflixStylePlayer({
     if (videoRef.current) {
       setDuration(videoRef.current.duration);
     }
+  };
+
+  const handlePlaybackFailure = () => {
+    setHasError(true);
+    setIsPlaying(false);
+    setProgress(0);
+    setCurrentTime(0);
+    setDuration(0);
+    setPreviewTime(null);
+  };
+
+  // With a decoder for the audio but not the picture, WebKitGTK reports no
+  // error and plays sound over a black frame.
+  const handleLoadedData = () => {
+    if (videoRef.current?.videoWidth === 0) handlePlaybackFailure();
   };
 
   const handleDurationChange = () => {
@@ -354,31 +370,32 @@ export default function NetflixStylePlayer({
         className="absolute inset-0 flex items-center justify-center"
         onClick={togglePlay}
       >
-        <video
-          ref={videoRef}
-          src={resolvedSrc}
-          className="h-full w-full"
-          onTimeUpdate={handleProgress}
-          onLoadedMetadata={handleLoadedMetadata}
-          onDurationChange={handleDurationChange}
-          onPlay={() => setIsPlaying(true)}
-          onPause={() => setIsPlaying(false)}
-          onEnded={() => {
-            setIsPlaying(false);
-            onEnded?.();
-          }}
-          onError={() => setHasError(true)}
-          preload="auto"
-        />
+        {/* Unmounted on failure, so audio cannot play on behind the message */}
+        {!hasError && (
+          <video
+            ref={videoRef}
+            src={videoSrc}
+            className="h-full w-full"
+            onTimeUpdate={handleProgress}
+            onLoadedMetadata={handleLoadedMetadata}
+            onLoadedData={handleLoadedData}
+            onDurationChange={handleDurationChange}
+            onPlay={() => setIsPlaying(true)}
+            onPause={() => setIsPlaying(false)}
+            onEnded={() => {
+              setIsPlaying(false);
+              onEnded?.();
+            }}
+            onError={handlePlaybackFailure}
+            preload="auto"
+          />
+        )}
         {hasError && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/90 text-center">
             <p className="text-lg font-semibold text-white">
               This video cannot be played
             </p>
-            <p className="max-w-md text-sm text-gray-400">
-              The file may use a codec that is not supported by the built-in
-              player.
-            </p>
+            <p className="max-w-md text-sm text-gray-400">{errorDetails}</p>
           </div>
         )}
       </div>
@@ -421,7 +438,7 @@ export default function NetflixStylePlayer({
             >
               <video
                 ref={previewVideoRef}
-                src={resolvedSrc}
+                src={videoSrc}
                 muted
                 playsInline
                 preload="metadata"

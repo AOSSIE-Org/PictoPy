@@ -23,6 +23,8 @@ import { useMemory, useUpdateMemory } from '@/hooks/useMemories';
 import { createImageErrorHandler } from '@/utils/imageFallback';
 import { cn } from '@/lib/utils';
 import { ROUTES } from '@/constants/routes';
+import { BACKEND_URL } from '@/config/Backend';
+import { videosEndpoints } from '@/api/apiEndpoints';
 import type { MemoryCard } from '@/api/api-functions/memories';
 import {
   closeMemory,
@@ -331,7 +333,7 @@ export const MemoryStoryViewer: React.FC<MemoryStoryViewerProps> = ({
               <video
                 key={currentSlide.id}
                 ref={videoRef}
-                src={getMemoryImageUrl(currentSlide.path)}
+                src={`${BACKEND_URL}${videosEndpoints.stream(currentSlide.id)}`}
                 poster={getMemoryImageUrl(
                   currentSlide.thumbnailPath ?? currentSlide.path,
                 )}
