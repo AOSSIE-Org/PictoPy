@@ -85,7 +85,10 @@ export const MemoryStoryViewer: React.FC<MemoryStoryViewerProps> = ({
   const total = slides.length;
   const safeIndex = Math.min(slideIndex, Math.max(total - 1, 0));
   const currentSlide = slides[safeIndex];
-  const isVideoSlide = currentSlide?.kind === 'video';
+  const [failedClipId, setFailedClipId] = useState<string | null>(null);
+  // A clip that cannot play is shown, and timed, like a photo.
+  const isClipSlide =
+    currentSlide?.kind === 'video' && currentSlide.id !== failedClipId;
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -124,10 +127,18 @@ export const MemoryStoryViewer: React.FC<MemoryStoryViewerProps> = ({
     index: safeIndex,
     // A clip runs for its own length; cutting away mid-shot, or holding a
     // frozen last frame, both read as a bug.
-    durationMs: slideDurationMs(currentSlide, photoDurationMs),
+    durationMs:
+      currentSlide?.id === failedClipId
+        ? photoDurationMs
+        : slideDurationMs(currentSlide, photoDurationMs),
     isPlaying: isPlaying && total > 0,
     onComplete: goNext,
   });
+
+  const handleClipFailure = (clipId: string) => {
+    setFailedClipId(clipId);
+    setClipAudible(false);
+  };
 
   // Silence follows the slide, not the story.
   useEffect(() => {
@@ -326,7 +337,7 @@ export const MemoryStoryViewer: React.FC<MemoryStoryViewerProps> = ({
 
         {!isLoading && !isError && currentSlide && (
           <>
-            {currentSlide.kind === 'video' ? (
+            {isClipSlide ? (
               // No controls: a story slide is not a video player, and every
               // gallery treats clips this way. The story's own play/pause and
               // the sound toggle are the whole interface.
@@ -341,13 +352,24 @@ export const MemoryStoryViewer: React.FC<MemoryStoryViewerProps> = ({
                 muted={!isClipAudible}
                 playsInline
                 preload="auto"
+                onError={() => handleClipFailure(currentSlide.id)}
+                // Without a decoder for the picture, WebKitGTK reports no
+                // error and plays on over a black frame.
+                onLoadedData={(event) => {
+                  if (event.currentTarget.videoWidth === 0)
+                    handleClipFailure(currentSlide.id);
+                }}
                 data-testid="memory-story-video"
                 className="h-full w-full object-contain"
               />
             ) : (
               <img
                 key={currentSlide.id}
-                src={getMemoryImageUrl(currentSlide.path)}
+                src={getMemoryImageUrl(
+                  currentSlide.kind === 'video'
+                    ? (currentSlide.thumbnailPath ?? currentSlide.path)
+                    : currentSlide.path,
+                )}
                 alt=""
                 onError={handleImageError}
                 className="h-full w-full object-contain"
@@ -358,7 +380,7 @@ export const MemoryStoryViewer: React.FC<MemoryStoryViewerProps> = ({
                 {formatMemoryDate(currentSlide.captured_at)}
               </p>
             )}
-            {isVideoSlide && (
+            {isClipSlide && (
               <button
                 type="button"
                 onClick={() => setClipAudible((audible) => !audible)}
