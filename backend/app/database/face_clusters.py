@@ -1,6 +1,7 @@
+import json
 import math
 import sqlite3
-from typing import Optional, List, Dict, Tuple, TypedDict, Union
+from typing import Any, Optional, List, Dict, Tuple, TypedDict, Union
 from app.config.settings import DATABASE_PATH
 from app.logging.setup_logging import get_logger
 
@@ -346,6 +347,15 @@ def db_get_all_clusters_with_face_counts() -> (
         conn.close()
 
 
+def _safe_json_loads(raw: Optional[str]) -> Any:
+    if not raw:
+        return None
+    try:
+        return json.loads(raw)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return None
+
+
 def db_get_images_by_cluster_id(
     cluster_id: ClusterId,
 ) -> List[Dict[str, Union[str, int]]]:
@@ -400,13 +410,8 @@ def db_get_images_by_cluster_id(
                 continue
             seen_image_ids.add(image_id)
 
-            import json
-
-            metadata_dict = json.loads(metadata) if metadata else None
-            # Parse bbox JSON if it exists
-            bbox = None
-            if bbox_json:
-                bbox = json.loads(bbox_json)
+            metadata_dict = _safe_json_loads(metadata)
+            bbox = _safe_json_loads(bbox_json)
 
             images.append(
                 {
@@ -487,8 +492,6 @@ def db_get_images_by_face_clusters(
 
     sql = base_sql.format(having=having)
 
-    import json
-
     conn = sqlite3.connect(DATABASE_PATH)
     try:
         cursor = conn.cursor()
@@ -497,7 +500,7 @@ def db_get_images_by_face_clusters(
         results = []
         for row in rows:
             image_id, image_path, thumbnail_path, metadata_raw, match_count = row
-            metadata = json.loads(metadata_raw) if metadata_raw else None
+            metadata = _safe_json_loads(metadata_raw)
             results.append(
                 {
                     "image_id": image_id,
