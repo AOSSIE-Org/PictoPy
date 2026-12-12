@@ -256,6 +256,7 @@ export function MediaView({
             key={currentImageKey}
             ref={imageViewerRef}
             imagePath={currentImagePath}
+            thumbnailPath={currentImage.thumbnailPath}
             alt={currentImageAlt}
             rotation={viewState.rotation}
             resetSignal={resetSignal}

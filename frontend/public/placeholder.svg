@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">
+  <!-- Neutral grey at partial opacity, so it reads on light and dark themes -->
+  <rect width="400" height="400" fill="#808080" fill-opacity="0.15"/>
+  <g fill="none" stroke="#808080" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="120" y="130" width="160" height="130" rx="10"/>
+    <circle cx="165" cy="172" r="14"/>
+    <path d="M120 240 L170 195 L205 225 L235 200 L280 240"/>
+    <path d="M100 110 L300 290"/>
+  </g>
+</svg>
