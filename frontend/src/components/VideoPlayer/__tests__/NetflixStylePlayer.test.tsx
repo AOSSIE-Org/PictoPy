@@ -515,6 +515,39 @@ describe('NetflixStylePlayer', () => {
     expect(screen.getByText('This video cannot be played')).toBeInTheDocument();
   });
 
+  const renderWithPicture = (videoWidth: number) => {
+    render(
+      <NetflixStylePlayer
+        videoSrc="video.mp4"
+        title="Test"
+        description=""
+        errorDetails="Why it failed"
+      />,
+    );
+    const video = document.querySelector('video') as HTMLVideoElement;
+    Object.defineProperty(video, 'videoWidth', { value: videoWidth });
+    fireEvent.loadedData(video);
+  };
+
+  test('treats a video that loads without a picture as a failure', () => {
+    renderWithPicture(0);
+
+    expect(screen.getByText('This video cannot be played')).toBeInTheDocument();
+    expect(screen.getByText('Why it failed')).toBeInTheDocument();
+    // Gone, or its audio would keep playing behind the message.
+    expect(document.querySelector('video')).toBeNull();
+  });
+
+  test('keeps playing a video that has a picture', () => {
+    renderWithPicture(640);
+
+    expect(
+      screen.queryByText('This video cannot be played'),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('Why it failed')).not.toBeInTheDocument();
+    expect(document.querySelector('video')).toBeInTheDocument();
+  });
+
   test('does not autoplay by default', () => {
     jest.useFakeTimers();
     try {

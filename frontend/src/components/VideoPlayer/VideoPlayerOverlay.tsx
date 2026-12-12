@@ -8,6 +8,7 @@ import { videosEndpoints } from '@/api/apiEndpoints';
 import NetflixStylePlayer from './NetflixStylePlayer';
 import { VideoViewerControls } from './VideoViewerControls';
 import { VideoInfoPanel } from './VideoInfoPanel';
+import { VideoErrorDetails } from './VideoErrorDetails';
 import { NavigationButtons } from '@/components/Media/NavigationButtons';
 import { selectCurrentVideoIndex } from '@/features/videoSelectors';
 import { setCurrentViewIndex, closeVideoView } from '@/features/videoSlice';
@@ -120,6 +121,7 @@ export function VideoPlayerOverlay({ videos }: VideoPlayerOverlayProps) {
             description=""
             autoPlay
             onEnded={handleEnded}
+            errorDetails={<VideoErrorDetails videoId={currentVideo.id} />}
           />
         </div>
         {videos.length > 1 && (

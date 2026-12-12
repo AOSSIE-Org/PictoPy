@@ -1542,6 +1542,69 @@
         }
       }
     },
+    "/videos/{video_id}/codec": {
+      "get": {
+        "tags": [
+          "Videos"
+        ],
+        "summary": "Get Video Codec",
+        "description": "Name a video's codec, so a player that cannot decode it can say why.\n\nRead from the file on request: videos indexed earlier have no stored codec.",
+        "operationId": "get_video_codec_videos__video_id__codec_get",
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Video Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoCodecResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/app__schemas__videos__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/app__schemas__videos__ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/videos/{video_id}/stream": {
       "get": {
         "tags": [
@@ -7101,6 +7164,48 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VideoCodecData": {
+        "properties": {
+          "codec": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Codec"
+          }
+        },
+        "type": "object",
+        "required": [
+          "codec"
+        ],
+        "title": "VideoCodecData"
+      },
+      "VideoCodecResponse": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "data": {
+            "$ref": "#/components/schemas/VideoCodecData"
+          }
+        },
+        "type": "object",
+        "required": [
+          "success",
+          "message",
+          "data"
+        ],
+        "title": "VideoCodecResponse"
       },
       "VideoData": {
         "properties": {

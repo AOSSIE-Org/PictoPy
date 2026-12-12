@@ -20,6 +20,8 @@ interface NetflixStylePlayerProps {
   description: string;
   autoPlay?: boolean;
   onEnded?: () => void;
+  /** Shown under the error title; mounted only once playback has failed. */
+  errorDetails?: React.ReactNode;
 }
 
 const CONTROLS_HIDE_DELAY_MS = 3000;
@@ -37,6 +39,7 @@ export default function NetflixStylePlayer({
   description,
   autoPlay = false,
   onEnded,
+  errorDetails = 'The file may use a codec that is not supported by the built-in player.',
 }: NetflixStylePlayerProps) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -204,6 +207,21 @@ export default function NetflixStylePlayer({
     }
   };
 
+  const handlePlaybackFailure = () => {
+    setHasError(true);
+    setIsPlaying(false);
+    setProgress(0);
+    setCurrentTime(0);
+    setDuration(0);
+    setPreviewTime(null);
+  };
+
+  // With a decoder for the audio but not the picture, WebKitGTK reports no
+  // error and plays sound over a black frame.
+  const handleLoadedData = () => {
+    if (videoRef.current?.videoWidth === 0) handlePlaybackFailure();
+  };
+
   const handleDurationChange = () => {
     if (videoRef.current) {
       setDuration(videoRef.current.duration);
@@ -352,31 +370,32 @@ export default function NetflixStylePlayer({
         className="absolute inset-0 flex items-center justify-center"
         onClick={togglePlay}
       >
-        <video
-          ref={videoRef}
-          src={videoSrc}
-          className="h-full w-full"
-          onTimeUpdate={handleProgress}
-          onLoadedMetadata={handleLoadedMetadata}
-          onDurationChange={handleDurationChange}
-          onPlay={() => setIsPlaying(true)}
-          onPause={() => setIsPlaying(false)}
-          onEnded={() => {
-            setIsPlaying(false);
-            onEnded?.();
-          }}
-          onError={() => setHasError(true)}
-          preload="auto"
-        />
+        {/* Unmounted on failure, so audio cannot play on behind the message */}
+        {!hasError && (
+          <video
+            ref={videoRef}
+            src={videoSrc}
+            className="h-full w-full"
+            onTimeUpdate={handleProgress}
+            onLoadedMetadata={handleLoadedMetadata}
+            onLoadedData={handleLoadedData}
+            onDurationChange={handleDurationChange}
+            onPlay={() => setIsPlaying(true)}
+            onPause={() => setIsPlaying(false)}
+            onEnded={() => {
+              setIsPlaying(false);
+              onEnded?.();
+            }}
+            onError={handlePlaybackFailure}
+            preload="auto"
+          />
+        )}
         {hasError && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/90 text-center">
             <p className="text-lg font-semibold text-white">
               This video cannot be played
             </p>
-            <p className="max-w-md text-sm text-gray-400">
-              The file may use a codec that is not supported by the built-in
-              player.
-            </p>
+            <p className="max-w-md text-sm text-gray-400">{errorDetails}</p>
           </div>
         )}
       </div>

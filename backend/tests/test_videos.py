@@ -3,7 +3,7 @@ import os
 import sqlite3
 import tempfile
 import shutil
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import cv2
 import pytest
@@ -740,6 +740,44 @@ class TestVideoStream:
         os.remove(stored_video)
         response = client.get("/videos/vid-1/stream")
         assert response.status_code == 404
+
+
+class TestVideoCodec:
+    def test_names_the_codec(self, client, test_folder_id, real_video_file):
+        db_bulk_insert_videos(
+            [make_video_record("vid-1", real_video_file, test_folder_id)]
+        )
+        response = client.get("/videos/vid-1/codec")
+        assert response.status_code == 200
+        assert response.json()["data"] == {"codec": "mjpg"}
+
+    def test_unreadable_file_has_no_codec(self, client, test_folder_id, temp_media_dir):
+        path = os.path.join(temp_media_dir, "broken.mp4")
+        with open(path, "wb") as f:
+            f.write(b"not a video")
+        db_bulk_insert_videos([make_video_record("vid-1", path, test_folder_id)])
+        response = client.get("/videos/vid-1/codec")
+        assert response.status_code == 200
+        assert response.json()["data"] == {"codec": None}
+
+    def test_missing_file_is_not_found(self, client, test_folder_id, temp_media_dir):
+        path = os.path.join(temp_media_dir, "gone.mp4")
+        db_bulk_insert_videos([make_video_record("vid-1", path, test_folder_id)])
+        assert client.get("/videos/vid-1/codec").status_code == 404
+
+    def test_unknown_video_is_not_found(self, client):
+        assert client.get("/videos/nope/codec").status_code == 404
+
+    def test_read_failure_is_reported(self, client, test_folder_id, real_video_file):
+        db_bulk_insert_videos(
+            [make_video_record("vid-1", real_video_file, test_folder_id)]
+        )
+        with patch(
+            "app.routes.videos.video_util_read_codec", side_effect=RuntimeError("boom")
+        ):
+            response = client.get("/videos/vid-1/codec")
+        assert response.status_code == 500
+        assert response.json()["detail"]["error"] == "Internal server error"
 
 
 # ##############################

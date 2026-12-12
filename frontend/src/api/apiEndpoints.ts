@@ -18,6 +18,7 @@ export const videosEndpoints = {
   faceScanStatus: '/videos/face-scan-status',
   // WebKitGTK cannot play media from asset://, so videos stream from here.
   stream: (videoId: string) => `/videos/${encodeURIComponent(videoId)}/stream`,
+  codec: (videoId: string) => `/videos/${encodeURIComponent(videoId)}/codec`,
 };
 
 export const metadataExportEndpoints = {

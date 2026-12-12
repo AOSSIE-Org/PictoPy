@@ -6,7 +6,7 @@ from concurrent.futures import Future, ProcessPoolExecutor
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from starlette.datastructures import State
-from typing import List, Optional
+from typing import List, Optional, Tuple
 from pydantic import BaseModel
 
 from app.database.video_frames import db_count_video_face_scan_progress
@@ -26,6 +26,7 @@ from app.utils.byte_range import (
 from app.utils.videos import (
     video_util_backfill_video_faces,
     video_util_face_detection_enabled,
+    video_util_read_codec,
     video_util_to_video_data,
 )
 from app.logging.setup_logging import get_logger
@@ -483,6 +484,59 @@ def _video_not_found(video_id: str, reason: str) -> HTTPException:
     )
 
 
+def _require_video_file(video_id: str) -> Tuple[str, int]:
+    """Path and size of a video's file, or a 404."""
+    video = db_get_video_by_id(video_id)
+    if not video:
+        raise _video_not_found(video_id, "does not exist")
+    try:
+        return video["path"], os.path.getsize(video["path"])
+    except OSError:
+        # Moved, or on a drive that is not mounted right now.
+        raise _video_not_found(video_id, "has no file on disk")
+
+
+class VideoCodecData(BaseModel):
+    codec: Optional[str]
+
+
+class VideoCodecResponse(BaseModel):
+    success: bool
+    message: str
+    data: VideoCodecData
+
+
+@router.get(
+    "/{video_id}/codec",
+    response_model=VideoCodecResponse,
+    responses={code: {"model": ErrorResponse} for code in [404, 500]},
+)
+def get_video_codec(video_id: str) -> VideoCodecResponse:
+    """
+    Name a video's codec, so a player that cannot decode it can say why.
+
+    Read from the file on request: videos indexed earlier have no stored codec.
+    """
+    path, _ = _require_video_file(video_id)
+    try:
+        codec = video_util_read_codec(path)
+    except Exception as e:
+        logger.error(f"Error reading codec of video {video_id}: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=ErrorResponse(
+                success=False,
+                error="Internal server error",
+                message=f"Unable to read the video codec: {str(e)}",
+            ).model_dump(),
+        )
+    return VideoCodecResponse(
+        success=True,
+        message="Successfully read the video codec",
+        data=VideoCodecData(codec=codec),
+    )
+
+
 @router.get(
     "/{video_id}/stream",
     response_class=StreamingResponse,
@@ -495,15 +549,7 @@ def stream_video(video_id: str, request: Request) -> Response:
     WebKitGTK cannot play media from Tauri's asset:// scheme, so every platform
     plays videos from here instead.
     """
-    video = db_get_video_by_id(video_id)
-    if not video:
-        raise _video_not_found(video_id, "does not exist")
-    path = video["path"]
-    try:
-        size = os.path.getsize(path)
-    except OSError:
-        # Moved, or on a drive that is not mounted right now.
-        raise _video_not_found(video_id, "has no file on disk")
+    path, size = _require_video_file(video_id)
 
     headers = {"Accept-Ranges": "bytes"}
     try:
