@@ -13,7 +13,8 @@ from concurrent.futures import Future, ProcessPoolExecutor
 
 
 from app.routes.folders import router as folders_router
-from app.routes.folders import _curate_memories
+from app.routes.folders import _curate_memories, post_folder_add_sequence
+from app.utils.folders import folder_util_add_folder_tree
 
 from app.database.folders import (
     db_create_folders_table,
@@ -1361,6 +1362,129 @@ class TestFoldersUnit:
             ("folder-id-1", "/tmp/photos"),
             ("folder-id-2", "/tmp/photos/2024"),
         }
+
+    def test_db_get_folder_ids_by_path_prefix_ignores_siblings_and_wildcards(
+        self, test_db
+    ):
+        conn = sqlite3.connect(test_db)
+        cursor = conn.cursor()
+        cursor.executemany(
+            "INSERT INTO folders (folder_id, folder_path) VALUES (?, ?)",
+            [
+                ("id-root", "/tmp/photos"),
+                ("id-child", "/tmp/photos/2024"),
+                ("id-sibling-1", "/tmp/photos_backup"),
+                ("id-sibling-2", "/tmp/photos2"),
+                ("id-under", "/tmp/trip_1"),
+                ("id-under-match", "/tmp/tripA1"),
+                ("id-pct", "/tmp/100%_raw"),
+            ],
+        )
+        conn.commit()
+        conn.close()
+
+        assert set(db_get_folder_ids_by_path_prefix("/tmp/photos")) == {
+            ("id-root", "/tmp/photos"),
+            ("id-child", "/tmp/photos/2024"),
+        }
+        assert set(db_get_folder_ids_by_path_prefix("/tmp/photos/")) == {
+            ("id-root", "/tmp/photos"),
+            ("id-child", "/tmp/photos/2024"),
+        }
+        assert set(db_get_folder_ids_by_path_prefix("/tmp/trip_1")) == {
+            ("id-under", "/tmp/trip_1"),
+        }
+        assert set(db_get_folder_ids_by_path_prefix("/tmp/100%_raw")) == {
+            ("id-pct", "/tmp/100%_raw"),
+        }
+
+    def test_db_update_parent_ids_for_subtree_enforces_foreign_keys(self, test_db):
+        db_insert_folders_batch(
+            [("child-id", "/tmp/root/child", None, 1693526500, True, False)]
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            db_update_parent_ids_for_subtree(
+                "/tmp/root",
+                {"/tmp/root/child": ("child-id", "nonexistent-parent-id")},
+            )
+
+    def test_folder_util_add_folder_tree_remaps_existing_subfolder_ids(
+        self, test_db, tmp_path
+    ):
+        photos = tmp_path / "photos"
+        holiday = photos / "holiday"
+        holiday.mkdir(parents=True)
+
+        existing_holiday_id, holiday_map = folder_util_add_folder_tree(str(holiday))
+        db_update_parent_ids_for_subtree(str(holiday), holiday_map)
+
+        # Create a nested child under the already-tracked subfolder, then add parent.
+        day1 = holiday / "day1"
+        day1.mkdir()
+
+        root_id, tree_map = folder_util_add_folder_tree(str(photos) + os.sep)
+        db_update_parent_ids_for_subtree(str(photos), tree_map)
+
+        assert tree_map[os.path.abspath(str(holiday))][0] == existing_holiday_id
+        assert tree_map[os.path.abspath(str(day1))][1] == existing_holiday_id
+
+        conn = sqlite3.connect(test_db)
+        rows = dict(
+            conn.execute("SELECT folder_id, parent_folder_id FROM folders").fetchall()
+        )
+        conn.close()
+
+        day1_id = tree_map[os.path.abspath(str(day1))][0]
+        assert rows[existing_holiday_id] == root_id
+        assert rows[day1_id] == existing_holiday_id
+
+    @patch("app.routes.folders._curate_memories")
+    @patch("app.routes.folders.API_util_restart_sync_microservice_watcher")
+    @patch("app.routes.folders.video_util_process_folder_videos")
+    @patch("app.routes.folders.image_util_process_folder_images")
+    def test_post_folder_add_sequence_does_not_retarget_sibling_prefix(
+        self,
+        mock_process_images,
+        mock_process_videos,
+        _mock_restart,
+        _mock_curate,
+        test_db,
+        tmp_path,
+    ):
+        photos = tmp_path / "photos"
+        sibling = tmp_path / "photos_backup"
+        photos.mkdir()
+        sibling.mkdir()
+
+        photos_id = db_insert_folder(str(photos), folder_id="id-photos")
+        sibling_id = db_insert_folder(str(sibling), folder_id="id-sibling")
+        conn = sqlite3.connect(test_db)
+        conn.execute(
+            "UPDATE folders SET indexing_status = 'completed' WHERE folder_id = ?",
+            (sibling_id,),
+        )
+        conn.commit()
+        conn.close()
+
+        assert post_folder_add_sequence(str(photos), photos_id) is True
+        mock_process_images.assert_called_once_with(
+            [(os.path.abspath(str(photos)), photos_id, False)]
+        )
+        mock_process_videos.assert_called_once_with(
+            [(os.path.abspath(str(photos)), photos_id, False)]
+        )
+
+        # Even if indexing fails, unrelated sibling folders stay completed.
+        mock_process_images.side_effect = RuntimeError("scan boom")
+        assert post_folder_add_sequence(str(photos), photos_id) is False
+
+        conn = sqlite3.connect(test_db)
+        statuses = dict(
+            conn.execute("SELECT folder_id, indexing_status FROM folders").fetchall()
+        )
+        conn.close()
+        assert statuses[photos_id] == "interrupted"
+        assert statuses[sibling_id] == "completed"
 
     def test_db_get_folder_ids_by_paths(self, test_db):
         conn = sqlite3.connect(test_db)

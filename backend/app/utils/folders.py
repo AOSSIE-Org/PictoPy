@@ -1,10 +1,12 @@
 import uuid
 import os
-from typing import List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from fastapi import HTTPException, status
 from app.database.folders import (
+    FolderData,
     db_insert_folders_batch,
+    db_get_folder_ids_by_paths,
     db_update_parent_ids_for_subtree,
     db_delete_folders_batch,
 )
@@ -15,22 +17,24 @@ logger = get_logger(__name__)
 
 
 def folder_util_add_folder_tree(
-    root_path, parent_folder_id=None, AI_Tagging=False, taggingCompleted=None
-):
+    root_path: str,
+    parent_folder_id: Optional[str] = None,
+    AI_Tagging: bool = False,
+    taggingCompleted: Optional[bool] = None,
+) -> Tuple[str, Dict[str, Tuple[str, Optional[str]]]]:
     """
     Recursively collect folder data and insert all folders in a single database transaction.
     All folders are initially inserted with NULL parent_id, which is updated after insertion.
     Returns the root folder's UUID and the folder map (containing folder_id and parent_id).
     """
-    folders_data = []
-    folder_map = {}  # Maps path to (folder_id, parent_id)
+    root_path = os.path.abspath(root_path)
+    folders_data: List[FolderData] = []
+    folder_map: Dict[str, Tuple[str, Optional[str]]] = {}
 
     for dirpath, dirnames, _ in os.walk(root_path, topdown=True):
         dirpath = os.path.abspath(dirpath)
-        # Generate a UUID for this folder
         this_folder_id = str(uuid.uuid4())
 
-        # Determine parent ID for the map (not for initial insert)
         if dirpath == root_path:
             parent_id = parent_folder_id
         else:
@@ -39,26 +43,39 @@ def folder_util_add_folder_tree(
                 folder_map[parent_path][0] if parent_path in folder_map else None
             )
 
-        # Store both folder_id and parent_id in the map
         folder_map[dirpath] = (this_folder_id, parent_id)
-
-        # Time is in Unix format
         last_modified_time = int(os.path.getmtime(dirpath))
 
-        # Add to batch data - always set parent_id to NULL initially
         folders_data.append(
             (
                 this_folder_id,
                 dirpath,
-                None,  # parent_folder_id is always NULL initially
+                None,
                 last_modified_time,
                 AI_Tagging,
                 taggingCompleted,
             )
         )
 
-    # Insert all folders in a single database transaction
     db_insert_folders_batch(folders_data)
+
+    # INSERT OR IGNORE preserves the existing folder_id for already-tracked
+    # subfolders, so remap children onto persisted IDs before linking parents.
+    persisted_ids = db_get_folder_ids_by_paths(list(folder_map.keys()))
+    if persisted_ids:
+        for folder_path in list(folder_map.keys()):
+            generated_id, existing_parent = folder_map[folder_path]
+            actual_id = persisted_ids.get(folder_path, generated_id)
+            if folder_path == root_path:
+                actual_parent = existing_parent
+            else:
+                parent_path = os.path.dirname(folder_path)
+                actual_parent = (
+                    folder_map[parent_path][0]
+                    if parent_path in folder_map
+                    else existing_parent
+                )
+            folder_map[folder_path] = (actual_id, actual_parent)
 
     return folder_map[root_path][0], folder_map
 

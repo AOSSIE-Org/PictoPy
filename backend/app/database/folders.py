@@ -276,6 +276,7 @@ def db_update_parent_ids_for_subtree(
     conn = sqlite3.connect(DATABASE_PATH)
     cursor = conn.cursor()
     try:
+        cursor.execute("PRAGMA foreign_keys = ON;")
         for folder_path, (folder_id, parent_id) in folder_map.items():
             if parent_id:
                 cursor.execute(
@@ -287,6 +288,10 @@ def db_update_parent_ids_for_subtree(
                     (parent_id, folder_path),
                 )
         conn.commit()
+    except sqlite3.Error as e:
+        logger.error(f"Error updating parent IDs for subtree: {e}")
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
@@ -383,19 +388,46 @@ def db_disable_ai_tagging_batch(folder_ids: List[FolderId]) -> int:
     return db_update_ai_tagging_batch(folder_ids, False)
 
 
+def _path_prefix_bounds(root_path: str) -> Tuple[str, str, str]:
+    """Return exact root path plus POSIX and Windows child prefixes ending with a separator."""
+    if not (root_path.startswith("/") or (len(root_path) >= 2 and root_path[1] == ":")):
+        root_path = os.path.abspath(root_path)
+    normalized = root_path.rstrip("/\\")
+    if not normalized:
+        root_only = root_path[:1] or os.sep
+        return root_only, root_only, root_only
+    if (
+        len(normalized) == 2
+        and normalized[1] == ":"
+        and root_path.endswith(("/", "\\"))
+    ):
+        return root_path, normalized + "/", normalized + "\\"
+    return normalized, normalized + "/", normalized + "\\"
+
+
 def db_get_folder_ids_by_path_prefix(root_path: str) -> List[FolderIdPath]:
-    """Get all folder IDs and paths whose path starts with the given root path."""
+    """Get all folder IDs and paths equal to or nested beneath root_path."""
+    exact_root, posix_prefix, win_prefix = _path_prefix_bounds(root_path)
     conn = sqlite3.connect(DATABASE_PATH)
     cursor = conn.cursor()
 
     try:
-        # Use path LIKE with wildcard to match all subfolders
+        # Compare with exact separator bounds rather than LIKE so siblings
+        # (/photos vs /photos2) and '%'/'_' characters never match unrelated trees.
         cursor.execute(
             """
-            SELECT folder_id, folder_path FROM folders 
-            WHERE folder_path LIKE ? || '%'
+            SELECT folder_id, folder_path FROM folders
+            WHERE folder_path = ?
+               OR substr(folder_path, 1, ?) = ?
+               OR substr(folder_path, 1, ?) = ?
         """,
-            (root_path,),
+            (
+                exact_root,
+                len(posix_prefix),
+                posix_prefix,
+                len(win_prefix),
+                win_prefix,
+            ),
         )
 
         return cursor.fetchall()
