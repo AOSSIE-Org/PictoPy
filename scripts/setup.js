@@ -49,11 +49,11 @@ const proc = spawn(command, args, { stdio: 'inherit' });
 
 proc.on('error', (err) => {
   console.error(`Failed to start setup: ${err}`);
+  process.exit(1);
 });
 
+// Propagate the script's result so `npm run setup` fails visibly when a step fails.
 proc.on('close', (code) => {
   console.log(`Setup finished with exit code ${code}`);
-  if (code !== 0) {
-    process.exit(code ?? 1);
-  }
+  process.exit(code ?? 1);
 });

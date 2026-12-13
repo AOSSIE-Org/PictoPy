@@ -57,10 +57,8 @@ def test_db(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
         monkeypatch.setattr("app.database.videos.DATABASE_PATH", db_path)
         monkeypatch.setattr("app.database.yolo_mapping.DATABASE_PATH", db_path)
 
-        # Build the real schema rather than a hand-written copy: a divergent
-        # CREATE silently reorders columns and drops the ON DELETE CASCADE.
-        # db_delete_folder turns foreign keys on, so the whole FK chain
-        # (folders <- images <- image_classes -> mappings) has to resolve.
+        # The real schema, since a hand-written CREATE drifts (column order, ON DELETE CASCADE)
+        # and the FK chain folders <- images <- image_classes -> mappings must resolve.
         db_create_YOLO_classes_table()
         db_create_folders_table()
         db_create_images_table()  # db_get_all_folder_details LEFT JOINs it
@@ -243,24 +241,30 @@ class TestFoldersAPI:
         assert data["detail"]["success"] is False
         assert data["detail"]["error"] == "Validation Error"
 
-    # @patch('app.routes.folders.os.access')
-    # def test_add_folder_permission_denied(self, mock_access, client, temp_folder_structure):
-    #     """Test adding folder without read permissions."""
-    #     mock_access.return_value = False  # Simulate no read permission
+    @patch("app.routes.folders.os.access")
+    def test_add_folder_permission_denied(
+        self, mock_access, client, temp_folder_structure
+    ):
+        """A folder the process cannot read and traverse is rejected with 401."""
+        mock_access.return_value = False
 
-    #     folder_path = temp_folder_structure["photos"]
-    #     request_data = {
-    #         "folder_path": folder_path,
-    #         "parent_folder_id": None,
-    #         "taggingCompleted": False
-    #     }
+        folder_path = temp_folder_structure["photos"]
+        request_data = {
+            "folder_path": folder_path,
+            "parent_folder_id": None,
+            "taggingCompleted": False,
+        }
 
-    #     response = client.post("/folders/add-folder", json=request_data)
+        response = client.post("/folders/add-folder", json=request_data)
 
-    #     assert response.status_code == 401
-    #     data = response.json()
-    #     assert data["detail"]["success"] is False
-    #     assert data["detail"]["error"] == "Permission denied"
+        assert response.status_code == 401
+        data = response.json()
+        assert data["detail"]["success"] is False
+        assert data["detail"]["error"] == "Permission denied"
+
+        # The mask matters: os.walk needs X_OK, so R_OK alone would admit a
+        # readable-but-unsearchable folder and index nothing under it.
+        mock_access.assert_called_once_with(folder_path, os.R_OK | os.X_OK)
 
     @patch("app.routes.folders.folder_util_add_folder_tree")
     @patch("app.routes.folders.db_update_parent_ids_for_subtree")
@@ -298,7 +302,7 @@ class TestFoldersAPI:
         assert data["success"] is True
         assert data["data"]["folder_id"] == "child-folder-id"
 
-        # Verify parent lookup was not called since parent_id was provided
+        # parent_id was provided, so no lookup is needed.
         mock_find_parent.assert_not_called()
 
     @patch("app.routes.folders.folder_util_add_folder_tree")
@@ -590,7 +594,7 @@ class TestFoldersAPI:
 
         assert response.status_code == 200
 
-        # Verify NO background processing was triggered (unlike enable)
+        # Unlike enable, disabling queues no background work.
         app_state = client.app.state
         app_state.executor.submit.assert_not_called()
 

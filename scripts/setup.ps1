@@ -15,9 +15,12 @@ function Test-Command($command) {
     try { Get-Command $command -ErrorAction Stop; return $true } catch { return $false }
 }
 
-function Assert-LastExitCode($step) {
+# try/catch does not see a native command's exit code, so turn a non-zero code into an error.
+function Invoke-Native([scriptblock]$Command) {
+    $global:LASTEXITCODE = 0
+    & $Command
     if ($LASTEXITCODE -ne 0) {
-        throw "$step failed with exit code $LASTEXITCODE."
+        throw "'$($Command.ToString().Trim())' failed with exit code $LASTEXITCODE"
     }
 }
 
@@ -69,8 +72,7 @@ if (-not $hasCl -or -not $hasSdk) {
     if ($isArm64) {
         $vsOverride += " --add Microsoft.VisualStudio.Component.VC.Tools.ARM64"
     }
-    winget install Microsoft.VisualStudio.2022.BuildTools --force --override $vsOverride
-    Assert-LastExitCode "Visual Studio Build Tools installation"
+    Invoke-Native { winget install Microsoft.VisualStudio.2022.BuildTools --force --override $vsOverride }
 }
 
 # ---- Check if Visual C++ Build Tools (cl.exe) are available ----
@@ -121,8 +123,7 @@ if (-not (Test-Command rustc)) {
 # ---- Install Node.js if not installed ----
 if (-not (Test-Command node)) {
     Write-Host "Installing Node.js..." -ForegroundColor Yellow
-    choco install nodejs-lts -y
-    Assert-LastExitCode "Node.js installation"
+    Invoke-Native { choco install nodejs-lts -y }
     
     # Refresh PATH for Node.js
     $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
@@ -141,7 +142,7 @@ $pythonExe = if ((Test-Command python) -and ((python --version 2>&1) -match "3\.
 
 if (-not $pythonExe) {
     Write-Host "Installing Python 3.12..." -ForegroundColor Yellow
-    choco install python312 -y
+    Invoke-Native { choco install python312 -y }
     
     # Refresh PATH for Python
     $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
@@ -166,8 +167,7 @@ if (-not $pythonExe) {
 # ---- Install CMake if not installed ----
 if (-not (Test-Command cmake)) {
     Write-Host "Installing CMake..." -ForegroundColor Yellow
-    choco install cmake -y
-    Assert-LastExitCode "CMake installation"
+    Invoke-Native { choco install cmake -y }
     
     # Refresh PATH for CMake
     $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
@@ -179,19 +179,17 @@ if (-not (Test-Command cmake)) {
 Write-Host "Setting up frontend..." -ForegroundColor Yellow
 try {
     Set-Location -LiteralPath (Join-Path $repoRoot "frontend") -ErrorAction Stop
-    npm install
-    Assert-LastExitCode "Frontend npm install"
+    Invoke-Native { npm install }
     
     Set-Location -LiteralPath ".\src-tauri\" -ErrorAction Stop
-    cargo build
-    Assert-LastExitCode "Frontend cargo build"
+    Invoke-Native { cargo build }
     
     Set-Location -LiteralPath $repoRoot -ErrorAction Stop
     Write-Host "Frontend setup completed successfully." -ForegroundColor Green
 } catch {
     Write-Host "Error setting up frontend: $_" -ForegroundColor Red
-    $hasFailure = $true
     Set-Location -LiteralPath $repoRoot -ErrorAction Stop
+    exit 1
 }
 
 # ---- Set up the backend using Python 3.12 ----
@@ -200,15 +198,14 @@ try {
     Set-Location -LiteralPath (Join-Path $repoRoot "backend") -ErrorAction Stop
     
     # Create virtual environment
-    & $pythonExe -m venv .env
-    Assert-LastExitCode "Backend venv creation"
+    Invoke-Native { & $pythonExe -m venv .env }
     
     # Activate virtual environment and install dependencies
     .\.env\Scripts\Activate.ps1
-    python -m pip install --upgrade pip
-    Assert-LastExitCode "Backend pip upgrade"
-    python -m pip install -r requirements.txt
-    Assert-LastExitCode "Backend pip install"
+    Invoke-Native { python -m pip install --upgrade pip }
+    Invoke-Native { python -m pip install -r requirements.txt }
+    # Pinned linters, including mypy, so the pre-commit hooks match CI
+    Invoke-Native { python -m pip install -r requirements-lint.txt }
     deactivate
     
     Set-Location -LiteralPath $repoRoot -ErrorAction Stop
@@ -217,8 +214,8 @@ try {
 } catch {
     Write-Host "Error setting up backend: $_" -ForegroundColor Red
     if (Get-Command deactivate -ErrorAction SilentlyContinue) { deactivate }
-    $hasFailure = $true
     Set-Location -LiteralPath $repoRoot -ErrorAction Stop
+    exit 1
 }
 
 # ---- Set up the sync-microservice using Python 3.12 ----
@@ -227,15 +224,12 @@ try {
     Set-Location -LiteralPath (Join-Path $repoRoot "sync-microservice") -ErrorAction Stop
     
     # Create virtual environment
-    & $pythonExe -m venv .sync-env
-    Assert-LastExitCode "Sync-microservice venv creation"
+    Invoke-Native { & $pythonExe -m venv .sync-env }
     
     # Activate virtual environment and install dependencies
     .\.sync-env\Scripts\Activate.ps1
-    python -m pip install --upgrade pip
-    Assert-LastExitCode "Sync-microservice pip upgrade"
-    python -m pip install -r requirements.txt
-    Assert-LastExitCode "Sync-microservice pip install"
+    Invoke-Native { python -m pip install --upgrade pip }
+    Invoke-Native { python -m pip install -r requirements.txt }
     deactivate
     
     Set-Location -LiteralPath $repoRoot -ErrorAction Stop
@@ -244,8 +238,8 @@ try {
 } catch {
     Write-Host "Error setting up sync-microservice: $_" -ForegroundColor Red
     if (Get-Command deactivate -ErrorAction SilentlyContinue) { deactivate }
-    $hasFailure = $true
     Set-Location -LiteralPath $repoRoot -ErrorAction Stop
+    exit 1
 }
 
 if ($hasFailure) {

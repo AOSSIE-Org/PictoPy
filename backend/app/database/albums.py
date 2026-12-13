@@ -81,10 +81,8 @@ def db_create_albums_table() -> None:
         if "cover_image_path" not in columns:
             cursor.execute("ALTER TABLE albums ADD COLUMN cover_image_path TEXT")
         if "created_at" not in columns:
-            # No default: SQLite rejects a non-constant one on ALTER TABLE, and
-            # stamping every existing album with the upgrade time would be a
-            # date that never happened. They stay NULL and read as oldest,
-            # which their insertion order already reflects.
+            # No default: SQLite rejects a non-constant one and the upgrade time never happened.
+            # NULL reads as oldest, which insertion order already reflects.
             cursor.execute("ALTER TABLE albums ADD COLUMN created_at DATETIME")
         if "updated_at" not in columns:
             cursor.execute("ALTER TABLE albums ADD COLUMN updated_at DATETIME")
@@ -355,7 +353,7 @@ def db_add_images_to_album(album_id: str, image_ids: list[str]):
     if not isinstance(image_ids, list):
         raise ValueError("image_ids must be a list of IDs")
 
-    # Remove integer conversion - keep IDs as strings for UUID support
+    # IDs are UUID strings, so they are never cast to int.
     sanitized_ids = []
     for img_id in image_ids:
         # Basic validation - ensure it's a non-empty string

@@ -99,11 +99,7 @@ export function MediaView({
   const { toggleFavourite } = useToggleFav();
   const { deleteImages } = useDeleteImages();
 
-  /**
-   * Opens the delete dialog — unless "Don't show again" was checked before,
-   * in which case it deletes immediately using the Settings preference,
-   * with no dialog shown at all.
-   */
+  // May delete straight away: "Don't show again" skips the dialog entirely.
   const handleOpenDeleteDialog = useCallback(() => {
     if (getSkipDeleteConfirmationPreference()) {
       if (!currentImage?.id) return;
@@ -158,7 +154,7 @@ export function MediaView({
     setShowInfo((prev) => !prev);
   }, []);
 
-  // Hooks that depend on currentImage but always declared
+  // Declared before the early return below, since hooks cannot be conditional.
   const handleToggleFavourite = useCallback(() => {
     if (currentImage) {
       if (currentImage?.id) {
@@ -211,7 +207,6 @@ export function MediaView({
   // Safe variables
   const currentImagePath = currentImage.path;
   const currentImageKey = currentImage.id || currentImage.path;
-  // console.log(currentImage);
   const currentImageAlt = `image-${currentViewIndex}`;
   return (
     <div className="fixed inset-0 z-50 mt-0 flex flex-col bg-linear-to-b from-white/95 to-white/98 backdrop-blur-lg dark:from-black/95 dark:to-black/98">
