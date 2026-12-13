@@ -6,7 +6,12 @@ import { GlobalLoader } from '@/components/Loader/GlobalLoader';
 import { InfoDialog } from '@/components/Dialog/InfoDialog';
 import Albums from '../Album/Album';
 
-import { getAllAlbums, deleteAlbum, getShares } from '@/api/api-functions';
+import {
+  getAllAlbums,
+  deleteAlbum,
+  getShares,
+  createAlbum,
+} from '@/api/api-functions';
 
 jest.mock('@/api/api-functions', () => ({
   getAllAlbums: jest.fn(),
@@ -23,6 +28,7 @@ jest.mock('@/api/api-functions', () => ({
 const mockGetAllAlbums = getAllAlbums as jest.Mock;
 const mockDeleteAlbum = deleteAlbum as jest.Mock;
 const mockGetShares = getShares as jest.Mock;
+const mockCreateAlbum = createAlbum as jest.Mock;
 
 // Mirrors App.tsx, which renders the page beneath the global loader and dialog.
 const AlbumsWithGlobalOverlays = () => {
@@ -311,5 +317,47 @@ describe('Albums page', () => {
     expect(document.body.style.pointerEvents).not.toBe('none');
     expect(store.getState().albums.albums).toHaveLength(1);
     expect(screen.getByText('Trip')).toBeInTheDocument();
+  }, 30000);
+
+  test('toggles password visibility and requires matching confirm password when creating or editing', async () => {
+    mockCreateAlbum.mockResolvedValue({ success: true });
+    const user = userEvent.setup();
+    render(<AlbumsWithGlobalOverlays />);
+
+    await screen.findByText('Trip');
+    await user.click(screen.getByRole('button', { name: /create album/i }));
+
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByLabelText(/album name/i), 'Secret');
+    await user.click(within(dialog).getByLabelText(/lock album/i));
+
+    const pw = within(dialog).getByLabelText(/^password \*/i);
+    const confirm = within(dialog).getByLabelText(/confirm password \*/i);
+    await user.click(
+      within(dialog).getByRole('button', { name: /show password/i }),
+    );
+    expect(pw).toHaveAttribute('type', 'text');
+
+    await user.type(pw, 'secret123');
+    await user.type(confirm, 'mismatch');
+    await user.click(
+      within(dialog).getByRole('button', { name: /create album/i }),
+    );
+    expect(
+      within(dialog).getByText('Passwords do not match'),
+    ).toBeInTheDocument();
+    expect(mockCreateAlbum).not.toHaveBeenCalled();
+
+    await user.clear(confirm);
+    await user.type(confirm, 'secret123');
+    await user.click(
+      within(dialog).getByRole('button', { name: /create album/i }),
+    );
+    await waitFor(() => expect(mockCreateAlbum).toHaveBeenCalled());
+    expect(mockCreateAlbum.mock.calls[0][0]).toEqual({
+      name: 'Secret',
+      is_locked: true,
+      password: 'secret123',
+    });
   }, 30000);
 });

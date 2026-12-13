@@ -16,6 +16,7 @@ import { EditAlbumDialogProps } from '@/types/Album';
 import { usePictoMutation } from '@/hooks/useQueryExtension';
 import { updateAlbum } from '@/api/api-functions';
 import { useMutationFeedback } from '@/hooks/useMutationFeedback';
+import { Eye, EyeOff } from 'lucide-react';
 
 export const EditAlbumDialog: React.FC<EditAlbumDialogProps> = ({
   album,
@@ -29,6 +30,12 @@ export const EditAlbumDialog: React.FC<EditAlbumDialogProps> = ({
     is_locked: false,
     current_password: '',
     password: '',
+    confirmPassword: '',
+  });
+  const [show, setShow] = useState({
+    current: false,
+    password: false,
+    confirm: false,
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -59,9 +66,12 @@ export const EditAlbumDialog: React.FC<EditAlbumDialogProps> = ({
         is_locked: album.is_locked,
         current_password: '',
         password: '',
+        confirmPassword: '',
       });
+      setShow({ current: false, password: false, confirm: false });
+      setErrors({});
     }
-  }, [album]);
+  }, [album, isOpen]);
 
   const validateForm = (): boolean => {
     const newErrors: Record<string, string> = {};
@@ -77,8 +87,18 @@ export const EditAlbumDialog: React.FC<EditAlbumDialogProps> = ({
     }
 
     // If making album locked (and it wasn't before), require new password
-    if (formData.is_locked && !album?.is_locked && !formData.password.trim()) {
-      newErrors.password = 'Password is required for locked albums';
+    if (formData.is_locked) {
+      if (!album?.is_locked && !formData.password.trim()) {
+        newErrors.password = 'Password is required for locked albums';
+      }
+      if (
+        (!album?.is_locked ||
+          formData.password.trim() ||
+          formData.confirmPassword.trim()) &&
+        formData.password !== formData.confirmPassword
+      ) {
+        newErrors.confirmPassword = 'Passwords do not match';
+      }
     }
 
     setErrors(newErrors);
@@ -120,10 +140,23 @@ export const EditAlbumDialog: React.FC<EditAlbumDialogProps> = ({
       is_locked: false,
       current_password: '',
       password: '',
+      confirmPassword: '',
     });
+    setShow({ current: false, password: false, confirm: false });
     setErrors({});
     onClose();
   };
+
+  const toggleBtn = (key: keyof typeof show, label: string) => (
+    <button
+      type="button"
+      className="text-muted-foreground hover:text-foreground absolute top-0 right-0 flex h-full items-center px-3"
+      onClick={() => setShow({ ...show, [key]: !show[key] })}
+      aria-label={`${show[key] ? 'Hide' : 'Show'} ${label}`}
+    >
+      {show[key] ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+    </button>
+  );
 
   return (
     <Dialog open={isOpen} onOpenChange={handleClose}>
@@ -180,21 +213,26 @@ export const EditAlbumDialog: React.FC<EditAlbumDialogProps> = ({
                 <Label htmlFor="current_password">
                   Current Password <span className="text-destructive">*</span>
                 </Label>
-                <Input
-                  id="current_password"
-                  type="password"
-                  placeholder="Enter current password"
-                  value={formData.current_password}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      current_password: e.target.value,
-                    })
-                  }
-                  className={
-                    errors.current_password ? 'border-destructive' : ''
-                  }
-                />
+                <div className="relative">
+                  <Input
+                    id="current_password"
+                    type={show.current ? 'text' : 'password'}
+                    placeholder="Enter current password"
+                    value={formData.current_password}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        current_password: e.target.value,
+                      })
+                    }
+                    className={
+                      errors.current_password
+                        ? 'border-destructive pr-10'
+                        : 'pr-10'
+                    }
+                  />
+                  {toggleBtn('current', 'current password')}
+                </div>
                 {errors.current_password && (
                   <p className="text-destructive text-sm">
                     {errors.current_password}
@@ -217,39 +255,92 @@ export const EditAlbumDialog: React.FC<EditAlbumDialogProps> = ({
               <Switch
                 id="locked"
                 checked={formData.is_locked}
-                onCheckedChange={(checked) =>
-                  setFormData({ ...formData, is_locked: checked })
-                }
+                onCheckedChange={(checked) => {
+                  setFormData({
+                    ...formData,
+                    is_locked: checked,
+                    ...(!checked && { password: '', confirmPassword: '' }),
+                  });
+                  if (!checked) {
+                    setShow({ ...show, password: false, confirm: false });
+                  }
+                }}
               />
             </div>
 
             {/* New Password Field */}
             {formData.is_locked && (
-              <div className="grid gap-2">
-                <Label htmlFor="password">
-                  {album?.is_locked ? 'New Password (optional)' : 'Password'}
-                  {!album?.is_locked && (
-                    <span className="text-destructive"> *</span>
+              <>
+                <div className="grid gap-2">
+                  <Label htmlFor="password">
+                    {album?.is_locked ? 'New Password (optional)' : 'Password'}
+                    {!album?.is_locked && (
+                      <span className="text-destructive"> *</span>
+                    )}
+                  </Label>
+                  <div className="relative">
+                    <Input
+                      id="password"
+                      type={show.password ? 'text' : 'password'}
+                      placeholder={
+                        album?.is_locked
+                          ? 'Enter new password to change'
+                          : 'Enter password'
+                      }
+                      value={formData.password}
+                      onChange={(e) =>
+                        setFormData({ ...formData, password: e.target.value })
+                      }
+                      className={
+                        errors.password ? 'border-destructive pr-10' : 'pr-10'
+                      }
+                    />
+                    {toggleBtn('password', 'password')}
+                  </div>
+                  {errors.password && (
+                    <p className="text-destructive text-sm">
+                      {errors.password}
+                    </p>
                   )}
-                </Label>
-                <Input
-                  id="password"
-                  type="password"
-                  placeholder={
-                    album?.is_locked
-                      ? 'Enter new password to change'
-                      : 'Enter password'
-                  }
-                  value={formData.password}
-                  onChange={(e) =>
-                    setFormData({ ...formData, password: e.target.value })
-                  }
-                  className={errors.password ? 'border-destructive' : ''}
-                />
-                {errors.password && (
-                  <p className="text-destructive text-sm">{errors.password}</p>
-                )}
-              </div>
+                </div>
+
+                <div className="grid gap-2">
+                  <Label htmlFor="confirm-password">
+                    {album?.is_locked
+                      ? 'Confirm New Password'
+                      : 'Confirm Password'}
+                    {(!album?.is_locked ||
+                      Boolean(formData.password.trim())) && (
+                      <span className="text-destructive"> *</span>
+                    )}
+                  </Label>
+                  <div className="relative">
+                    <Input
+                      id="confirm-password"
+                      type={show.confirm ? 'text' : 'password'}
+                      placeholder="Confirm your password"
+                      value={formData.confirmPassword}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          confirmPassword: e.target.value,
+                        })
+                      }
+                      className={
+                        errors.confirmPassword
+                          ? 'border-destructive pr-10'
+                          : 'pr-10'
+                      }
+                    />
+                    {toggleBtn('confirm', 'confirm password')}
+                  </div>
+                  {errors.confirmPassword && (
+                    <p className="text-destructive text-sm">
+                      {errors.confirmPassword}
+                    </p>
+                  )}
+                </div>
+              </>
             )}
           </div>
 

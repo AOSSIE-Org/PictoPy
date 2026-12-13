@@ -5,6 +5,8 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   Check,
   Copy,
+  Eye,
+  EyeOff,
   Globe,
   Info,
   Loader2,
@@ -77,6 +79,8 @@ export const ShareAlbumDialog: React.FC<ShareAlbumDialogProps> = ({
   const [expiry, setExpiry] = useState<string>('1440');
   const [withPassword, setWithPassword] = useState(false);
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [show, setShow] = useState({ password: false, confirm: false });
   // Kept apart from the password field's own validation message so a failed
   // connection does not put a red border round an unrelated input.
   const [error, setError] = useState('');
@@ -204,6 +208,8 @@ export const ShareAlbumDialog: React.FC<ShareAlbumDialogProps> = ({
     setExpiry('1440');
     setWithPassword(false);
     setPassword('');
+    setConfirmPassword('');
+    setShow({ password: false, confirm: false });
     setError('');
     setTunnelError('');
     setCreatedShare(null);
@@ -227,6 +233,11 @@ export const ShareAlbumDialog: React.FC<ShareAlbumDialogProps> = ({
     // Anyone with the link can open it, and messaging apps fetch links to build
     // previews. Starting protected is the safer default; it stays removable.
     setWithPassword(next === 'internet');
+    if (next !== 'internet') {
+      setPassword('');
+      setConfirmPassword('');
+      setShow({ password: false, confirm: false });
+    }
   };
 
   const handleCreate = (event: React.FormEvent) => {
@@ -234,9 +245,15 @@ export const ShareAlbumDialog: React.FC<ShareAlbumDialogProps> = ({
     if (!album) {
       return;
     }
-    if (withPassword && password.trim().length < MIN_PASSWORD_LENGTH) {
-      setError(`Use at least ${MIN_PASSWORD_LENGTH} characters.`);
-      return;
+    if (withPassword) {
+      if (password.trim().length < MIN_PASSWORD_LENGTH) {
+        setError(`Use at least ${MIN_PASSWORD_LENGTH} characters.`);
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
+      }
     }
     createShareMutation.mutate({
       albumId: album.id,
@@ -550,28 +567,69 @@ export const ShareAlbumDialog: React.FC<ShareAlbumDialogProps> = ({
                   checked={withPassword}
                   onCheckedChange={(checked) => {
                     setWithPassword(checked);
+                    if (!checked) {
+                      setPassword('');
+                      setConfirmPassword('');
+                      setShow({ password: false, confirm: false });
+                    }
                     setError('');
                   }}
                 />
               </div>
 
-              {withPassword && (
-                <div className="grid gap-2">
-                  <Label htmlFor="share-password">Password</Label>
-                  <Input
-                    id="share-password"
-                    type="password"
-                    placeholder="Enter a password"
-                    value={password}
-                    onChange={(event) => {
-                      setPassword(event.target.value);
-                      setError('');
-                    }}
-                    className={error ? 'border-destructive' : ''}
-                  />
-                  {error && <p className="text-destructive text-sm">{error}</p>}
-                </div>
-              )}
+              {withPassword &&
+                (
+                  [
+                    [
+                      'share-password',
+                      'Password',
+                      'Enter a password',
+                      password,
+                      setPassword,
+                      'password',
+                    ],
+                    [
+                      'share-confirm-password',
+                      'Confirm password',
+                      'Confirm your password',
+                      confirmPassword,
+                      setConfirmPassword,
+                      'confirm',
+                    ],
+                  ] as const
+                ).map(([id, label, placeholder, value, onChange, key]) => (
+                  <div key={id} className="grid gap-2">
+                    <Label htmlFor={id}>{label}</Label>
+                    <div className="relative">
+                      <Input
+                        id={id}
+                        type={show[key] ? 'text' : 'password'}
+                        placeholder={placeholder}
+                        value={value}
+                        onChange={(event) => {
+                          onChange(event.target.value);
+                          setError('');
+                        }}
+                        className={error ? 'border-destructive pr-10' : 'pr-10'}
+                      />
+                      <button
+                        type="button"
+                        className="text-muted-foreground hover:text-foreground absolute top-0 right-0 flex h-full items-center px-3"
+                        onClick={() => setShow({ ...show, [key]: !show[key] })}
+                        aria-label={`${show[key] ? 'Hide' : 'Show'} ${label.toLowerCase()}`}
+                      >
+                        {show[key] ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+                    {key === 'confirm' && error && (
+                      <p className="text-destructive text-sm">{error}</p>
+                    )}
+                  </div>
+                ))}
             </div>
 
             {tunnelError && (

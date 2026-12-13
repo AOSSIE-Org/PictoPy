@@ -16,6 +16,7 @@ import { CreateAlbumDialogProps } from '@/types/Album';
 import { usePictoMutation } from '@/hooks/useQueryExtension';
 import { createAlbum } from '@/api/api-functions';
 import { useMutationFeedback } from '@/hooks/useMutationFeedback';
+import { Eye, EyeOff } from 'lucide-react';
 
 export const CreateAlbumDialog: React.FC<CreateAlbumDialogProps> = ({
   isOpen,
@@ -27,7 +28,9 @@ export const CreateAlbumDialog: React.FC<CreateAlbumDialogProps> = ({
     description: '',
     is_locked: false,
     password: '',
+    confirmPassword: '',
   });
+  const [show, setShow] = useState({ password: false, confirm: false });
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const createAlbumMutation = usePictoMutation({
@@ -55,8 +58,13 @@ export const CreateAlbumDialog: React.FC<CreateAlbumDialogProps> = ({
       newErrors.name = 'Album name is required';
     }
 
-    if (formData.is_locked && !formData.password.trim()) {
-      newErrors.password = 'Password is required for locked albums';
+    if (formData.is_locked) {
+      if (!formData.password.trim()) {
+        newErrors.password = 'Password is required for locked albums';
+      }
+      if (formData.password !== formData.confirmPassword) {
+        newErrors.confirmPassword = 'Passwords do not match';
+      }
     }
 
     setErrors(newErrors);
@@ -88,7 +96,9 @@ export const CreateAlbumDialog: React.FC<CreateAlbumDialogProps> = ({
       description: '',
       is_locked: false,
       password: '',
+      confirmPassword: '',
     });
+    setShow({ password: false, confirm: false });
     setErrors({});
     onClose();
   };
@@ -153,33 +163,67 @@ export const CreateAlbumDialog: React.FC<CreateAlbumDialogProps> = ({
               <Switch
                 id="locked"
                 checked={formData.is_locked}
-                onCheckedChange={(checked) =>
-                  setFormData({ ...formData, is_locked: checked })
-                }
+                onCheckedChange={(checked) => {
+                  setFormData({
+                    ...formData,
+                    is_locked: checked,
+                    ...(!checked && { password: '', confirmPassword: '' }),
+                  });
+                  if (!checked) setShow({ password: false, confirm: false });
+                }}
               />
             </div>
 
-            {/* Password Field (shown only if locked) */}
-            {formData.is_locked && (
-              <div className="grid gap-2">
-                <Label htmlFor="password">
-                  Password <span className="text-destructive">*</span>
-                </Label>
-                <Input
-                  id="password"
-                  type="password"
-                  placeholder="Enter a password"
-                  value={formData.password}
-                  onChange={(e) =>
-                    setFormData({ ...formData, password: e.target.value })
-                  }
-                  className={errors.password ? 'border-destructive' : ''}
-                />
-                {errors.password && (
-                  <p className="text-destructive text-sm">{errors.password}</p>
-                )}
-              </div>
-            )}
+            {/* Password Fields (shown only if locked) */}
+            {formData.is_locked &&
+              (
+                [
+                  ['password', 'Password', 'Enter a password', 'password'],
+                  [
+                    'confirmPassword',
+                    'Confirm Password',
+                    'Confirm your password',
+                    'confirm',
+                  ],
+                ] as const
+              ).map(([key, label, placeholder, toggleKey]) => (
+                <div key={key} className="grid gap-2">
+                  <Label htmlFor={key}>
+                    {label} <span className="text-destructive">*</span>
+                  </Label>
+                  <div className="relative">
+                    <Input
+                      id={key}
+                      type={show[toggleKey] ? 'text' : 'password'}
+                      placeholder={placeholder}
+                      value={formData[key]}
+                      onChange={(e) =>
+                        setFormData({ ...formData, [key]: e.target.value })
+                      }
+                      className={
+                        errors[key] ? 'border-destructive pr-10' : 'pr-10'
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="text-muted-foreground hover:text-foreground absolute top-0 right-0 flex h-full items-center px-3"
+                      onClick={() =>
+                        setShow({ ...show, [toggleKey]: !show[toggleKey] })
+                      }
+                      aria-label={`${show[toggleKey] ? 'Hide' : 'Show'} ${label.toLowerCase()}`}
+                    >
+                      {show[toggleKey] ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                  {errors[key] && (
+                    <p className="text-destructive text-sm">{errors[key]}</p>
+                  )}
+                </div>
+              ))}
           </div>
 
           <DialogFooter>
