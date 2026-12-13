@@ -48,9 +48,6 @@ export const AddImagesToAlbumDialog: React.FC<AddImagesToAlbumDialogProps> = ({
   const addImagesMutation = usePictoMutation({
     mutationFn: (data: { image_ids: string[] }) =>
       addImagesToAlbum(albumId, data),
-    // The list page shows a photo count per album, so it is stale after adding.
-    // The detail keys are invalidated in onSuccess, which runs even if this
-    // dialog unmounts before the request settles.
     autoInvalidateTags: ['albums'],
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['album', albumId] });
