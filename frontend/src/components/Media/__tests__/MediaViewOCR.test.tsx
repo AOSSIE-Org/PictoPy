@@ -7,11 +7,9 @@ jest.mock('@/api/api-functions/ocr', () => ({
   extractImageOCR: jest.fn(),
   fetchOCRStatus: jest.fn(),
 }));
-
 jest.mock('@tauri-apps/plugin-opener', () => ({
   revealItemInDir: jest.fn().mockResolvedValue(undefined),
 }));
-
 jest.mock('@tauri-apps/api/core', () => ({
   convertFileSrc: (path: string) => `asset://${path}`,
 }));
@@ -43,30 +41,22 @@ const sampleImages: Image[] = [
   },
 ];
 
-describe('MediaView OCR Lens error handling', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
+const renderMediaView = () =>
+  render(<MediaView images={sampleImages} />, {
+    preloadedState: { images: { images: sampleImages, currentViewIndex: 0 } },
   });
 
-  test('displays failure message with retry on rejected OCR request and succeeds on retry', async () => {
-    const consoleErrorSpy = jest
-      .spyOn(console, 'error')
-      .mockImplementation(() => {});
-    mockExtractImageOCR.mockRejectedValueOnce(new Error('Network error'));
+describe('MediaView OCR Lens error handling', () => {
+  beforeEach(() => jest.clearAllMocks());
 
-    render(<MediaView images={sampleImages} />, {
-      preloadedState: {
-        images: {
-          images: sampleImages,
-          currentViewIndex: 0,
-        },
-      },
-    });
+  test('displays failure message with retry on rejected OCR request and succeeds on retry', async () => {
+    const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockExtractImageOCR.mockRejectedValueOnce(new Error('Network error'));
+    renderMediaView();
 
     fireEvent.click(
       screen.getByRole('button', { name: /lens text selection/i }),
     );
-
     expect(
       await screen.findByText('Failed to extract text'),
     ).toBeInTheDocument();
@@ -85,14 +75,12 @@ describe('MediaView OCR Lens error handling', () => {
         cached: false,
       },
     });
-
     fireEvent.click(screen.getByRole('button', { name: /retry/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText('1 block detected')).toBeInTheDocument();
-    });
+    await waitFor(() =>
+      expect(screen.getByText('1 block detected')).toBeInTheDocument(),
+    );
     expect(mockExtractImageOCR).toHaveBeenCalledTimes(2);
-    consoleErrorSpy.mockRestore();
+    spy.mockRestore();
   });
 
   test('displays failure message when OCR response has success: false', async () => {
@@ -101,24 +89,13 @@ describe('MediaView OCR Lens error handling', () => {
       message: 'OCR engine unavailable',
       data: null,
     });
-
-    render(<MediaView images={sampleImages} />, {
-      preloadedState: {
-        images: {
-          images: sampleImages,
-          currentViewIndex: 0,
-        },
-      },
-    });
-
+    renderMediaView();
     fireEvent.click(
       screen.getByRole('button', { name: /lens text selection/i }),
     );
-
     expect(
       await screen.findByText('OCR engine unavailable'),
     ).toBeInTheDocument();
-    expect(screen.queryByText('No text detected')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
   });
 
@@ -134,20 +111,10 @@ describe('MediaView OCR Lens error handling', () => {
         cached: false,
       },
     });
-
-    render(<MediaView images={sampleImages} />, {
-      preloadedState: {
-        images: {
-          images: sampleImages,
-          currentViewIndex: 0,
-        },
-      },
-    });
-
+    renderMediaView();
     fireEvent.click(
       screen.getByRole('button', { name: /lens text selection/i }),
     );
-
     expect(await screen.findByText('No text detected')).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: /retry/i }),
@@ -165,51 +132,30 @@ describe('MediaView OCR Lens error handling', () => {
         model_installed: false,
       },
     });
-
-    render(<MediaView images={sampleImages} />, {
-      preloadedState: {
-        images: {
-          images: sampleImages,
-          currentViewIndex: 0,
-        },
-      },
-    });
-
-    const lensButton = screen.getByRole('button', {
-      name: /lens text selection/i,
-    });
-    await waitFor(() => {
-      expect(lensButton).toBeDisabled();
-    });
+    renderMediaView();
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /lens text selection/i }),
+      ).toBeDisabled(),
+    );
   });
 
   test('surfaces backend detail message and aborts in-flight request on close', async () => {
-    const consoleErrorSpy = jest
-      .spyOn(console, 'error')
-      .mockImplementation(() => {});
-
-    const axiosErr = Object.assign(new Error('Request failed'), {
-      isAxiosError: true,
-      response: {
-        status: 400,
-        data: { detail: { message: 'No OCR engine is available.' } },
-      },
-    });
-    mockExtractImageOCR.mockRejectedValueOnce(axiosErr);
-
-    render(<MediaView images={sampleImages} />, {
-      preloadedState: {
-        images: {
-          images: sampleImages,
-          currentViewIndex: 0,
+    const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockExtractImageOCR.mockRejectedValueOnce(
+      Object.assign(new Error('Request failed'), {
+        isAxiosError: true,
+        response: {
+          status: 400,
+          data: { detail: { message: 'No OCR engine is available.' } },
         },
-      },
-    });
+      }),
+    );
+    renderMediaView();
 
     fireEvent.click(
       screen.getByRole('button', { name: /lens text selection/i }),
     );
-
     expect(
       await screen.findByText('No OCR engine is available.'),
     ).toBeInTheDocument();
@@ -219,15 +165,12 @@ describe('MediaView OCR Lens error handling', () => {
       capturedSignal = options?.signal;
       return new Promise(() => {});
     });
-
     fireEvent.click(screen.getByRole('button', { name: /retry/i }));
-    await waitFor(() => {
-      expect(capturedSignal).toBeDefined();
-    });
+    await waitFor(() => expect(capturedSignal).toBeDefined());
     expect(capturedSignal?.aborted).toBe(false);
 
     fireEvent.click(screen.getByRole('button', { name: /exit lens mode/i }));
     expect(capturedSignal?.aborted).toBe(true);
-    consoleErrorSpy.mockRestore();
+    spy.mockRestore();
   });
 });

@@ -47,15 +47,7 @@
 
 ### On-Device Optical Character Recognition (OCR) Lens
 
-Extract, select, and copy text directly from photos within the full-screen media viewer:
-
-- **Interactive Text Selection**: Point, click, and drag across detected text blocks with continuous highlight rendering (similar to Apple Live Text or Google Lens).
-- **Quick Copy**: One-click contextual copy button positioned directly at your pointer, along with a floating toolbar to copy all detected text at once.
-- **Native OS Acceleration**: Leverages the operating system's built-in text recognition capabilities:
-  - **macOS**: Apple Vision Framework (`VNRecognizeTextRequest`) with hardware Neural Engine acceleration.
-  - **Windows**: Windows Media OCR (`Windows.Media.Ocr.OcrEngine`) using native language profiles.
-  - **Linux / Debian**: On-device ONNX extraction with RapidOCR (`_extract_rapidocr` via `rapidocr-onnxruntime`), which also acts as an automatic fallback when native engines fail on macOS or Windows; availability is inspected via `GET /ocr/status` without external network calls.
-- **No External Model Downloads & Zero Database Persistence**: Purely on-demand in-memory processing with no external model downloads required at runtime and no extracted text stored in the database.
+Extract, select, and copy text directly from photos in the media viewer with interactive highlight rendering, pointer copy, and a floating Copy All toolbar. Runs locally via Apple Vision on macOS, Windows Media OCR on Windows, and RapidOCR (`rapidocr-onnxruntime`) on Linux/fallback, with zero database persistence.
 
 ### Memories Feature
 
@@ -112,22 +104,22 @@ Automatically creates meaningful photo collections inspired by Google Photos:
 
 ## Technical Stack
 
-| Component         | Technology                      |
-| ----------------- | ------------------------------- |
-| Frontend          | React                           |
-| Desktop Framework | Tauri                           |
-| Rust Backend      | Rust                            |
-| Python Backend    | Python                          |
-| Database          | SQLite                          |
-| Image Processing  | OpenCV, ONNX Runtime            |
-| Object Detection  | YOLOv11                         |
-| Face Recognition  | FaceNet                         |
-| Semantic Search   | SigLIP2                         |
-| OCR (Text Lens)   | Apple Vision, Windows Media OCR, RapidOCR (`rapidocr-onnxruntime`) |
-| API Framework     | FastAPI                         |
-| State Management  | Redux Toolkit                   |
-| Styling           | Tailwind CSS                    |
-| Routing           | React Router                    |
-| UI Components     | ShadCN                          |
-| Build Tool        | Vite                            |
-| Type Checking     | TypeScript                      |
+| Component         | Technology           |
+| ----------------- | -------------------- |
+| Frontend          | React                |
+| Desktop Framework | Tauri                |
+| Rust Backend      | Rust                 |
+| Python Backend    | Python               |
+| Database          | SQLite               |
+| Image Processing  | OpenCV, ONNX Runtime |
+| Object Detection  | YOLOv11              |
+| Face Recognition  | FaceNet              |
+| Semantic Search   | SigLIP2              |
+| OCR (Text Lens)   | Apple Vision, Windows Media OCR, RapidOCR |
+| API Framework     | FastAPI              |
+| State Management  | Redux Toolkit        |
+| Styling           | Tailwind CSS         |
+| Routing           | React Router         |
+| UI Components     | ShadCN               |
+| Build Tool        | Vite                 |
+| Type Checking     | TypeScript           |

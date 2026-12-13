@@ -26,14 +26,28 @@ interface FloatingButtonState {
 let measurementCanvas: HTMLCanvasElement | null = null;
 let measurementCtx: CanvasRenderingContext2D | null = null;
 
-function estimateTextWidthFallback(text: string, fontSize: number): number {
+function getTextWidth(text: string, fontSize: number): number {
+  const isJSDOM =
+    typeof navigator !== 'undefined' && navigator.userAgent?.includes('jsdom');
+  if (typeof document !== 'undefined' && !isJSDOM) {
+    try {
+      if (!measurementCanvas) {
+        measurementCanvas = document.createElement('canvas');
+        measurementCtx = measurementCanvas.getContext('2d');
+      }
+      if (measurementCtx) {
+        measurementCtx.font = `${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+        const measured = measurementCtx.measureText(text).width;
+        if (measured > 0) return measured;
+      }
+    } catch {
+      // Fallback to character estimation
+    }
+  }
   let width = 0;
-  const narrow = "il1|.,;:!I'`";
-  const wide = 'WMmw@#%&';
   for (const ch of text) {
-    if (ch === ' ') width += 0.28;
-    else if (narrow.includes(ch)) width += 0.28;
-    else if (wide.includes(ch)) width += 0.75;
+    if (" il1|.,;:!I'`".includes(ch)) width += 0.28;
+    else if ('WMmw@#%&'.includes(ch)) width += 0.75;
     else if (ch >= 'A' && ch <= 'Z') width += 0.58;
     else if (ch >= '0' && ch <= '9') width += 0.5;
     else width += 0.44;
@@ -41,37 +55,11 @@ function estimateTextWidthFallback(text: string, fontSize: number): number {
   return width * fontSize;
 }
 
-function getTextWidth(text: string, fontSize: number): number {
-  if (typeof document !== 'undefined') {
-    try {
-      const isJSDOM =
-        typeof navigator !== 'undefined' &&
-        navigator.userAgent?.includes('jsdom');
-      if (!isJSDOM) {
-        if (!measurementCanvas) {
-          measurementCanvas = document.createElement('canvas');
-          measurementCtx = measurementCanvas.getContext('2d');
-        }
-        if (measurementCtx) {
-          measurementCtx.font = `${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-          const measured = measurementCtx.measureText(text).width;
-          if (measured > 0) return measured;
-        }
-      }
-    } catch {
-      // Fallback
-    }
-  }
-  return estimateTextWidthFallback(text, fontSize);
-}
-
 function isSelectionInsideOverlay(
   selection: Selection | null,
   overlayEl: HTMLElement | null,
 ): boolean {
-  if (!selection || !overlayEl || selection.rangeCount === 0) {
-    return false;
-  }
+  if (!selection || !overlayEl || selection.rangeCount === 0) return false;
   const { anchorNode, focusNode } = selection;
   if (anchorNode && focusNode) {
     return overlayEl.contains(anchorNode) && overlayEl.contains(focusNode);
@@ -99,9 +87,9 @@ function getSelectionSnapshot(
   selection: Selection | null,
   text: string,
 ): SelectionSnapshot {
-  if (selection && selection.rangeCount > 0) {
-    try {
-      const range = selection.getRangeAt(0);
+  try {
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    if (range) {
       return {
         text,
         startContainer: range.startContainer,
@@ -109,9 +97,9 @@ function getSelectionSnapshot(
         endContainer: range.endContainer,
         endOffset: range.endOffset,
       };
-    } catch {
-      // Fall back to text-only snapshot
     }
+  } catch {
+    // Fall back to text-only snapshot
   }
   return {
     text,
@@ -122,72 +110,38 @@ function getSelectionSnapshot(
   };
 }
 
-function isSameSelectionSnapshot(
-  a: SelectionSnapshot | null,
-  b: SelectionSnapshot,
-): boolean {
-  if (!a) return false;
-  return (
-    a.text === b.text &&
-    a.startContainer === b.startContainer &&
-    a.startOffset === b.startOffset &&
-    a.endContainer === b.endContainer &&
-    a.endOffset === b.endOffset
-  );
-}
-
-interface SpotlightBox {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  rx: number;
-}
-
 function computeSpotlightBoxes(
   lines: OCRTextLine[],
   imageDimensions: { width: number; height: number },
-): SpotlightBox[] {
-  if (imageDimensions.width <= 0 || imageDimensions.height <= 0) {
-    return [];
-  }
-
-  const boxes: SpotlightBox[] = [];
-  for (const line of lines) {
-    if (!line.box || line.box.length < 4) {
-      continue;
-    }
-    const [rawX, rawY, rawWidth, rawHeight] = line.box;
+) {
+  if (imageDimensions.width <= 0 || imageDimensions.height <= 0) return [];
+  return lines.flatMap((line) => {
+    if (!line.box || line.box.length < 4) return [];
+    const [rawX, rawY, rawW, rawH] = line.box;
     if (
-      !Number.isFinite(rawX) ||
-      !Number.isFinite(rawY) ||
-      !Number.isFinite(rawWidth) ||
-      !Number.isFinite(rawHeight) ||
-      rawWidth <= 0 ||
-      rawHeight <= 0
+      ![rawX, rawY, rawW, rawH].every(Number.isFinite) ||
+      rawW <= 0 ||
+      rawH <= 0
     ) {
-      continue;
+      return [];
     }
-
-    // Pad each cutout slightly so text glyphs remain clear of the dimmed edge
-    const padX = Math.min(8, Math.max(2, Math.round(rawHeight * 0.1)));
-    const padY = Math.min(6, Math.max(1, Math.round(rawHeight * 0.08)));
-
+    const padX = Math.min(8, Math.max(2, Math.round(rawH * 0.1)));
+    const padY = Math.min(6, Math.max(1, Math.round(rawH * 0.08)));
     const x = Math.max(0, rawX - padX);
     const y = Math.max(0, rawY - padY);
-    const right = Math.min(imageDimensions.width, rawX + rawWidth + padX);
-    const bottom = Math.min(imageDimensions.height, rawY + rawHeight + padY);
-    const width = right - x;
-    const height = bottom - y;
-
-    if (width <= 0 || height <= 0) {
-      continue;
-    }
-
-    const rx = Math.min(6, Math.max(2, Math.round(rawHeight * 0.15)));
-    boxes.push({ x, y, width, height, rx });
-  }
-  return boxes;
+    const width = Math.min(imageDimensions.width, rawX + rawW + padX) - x;
+    const height = Math.min(imageDimensions.height, rawY + rawH + padY) - y;
+    if (width <= 0 || height <= 0) return [];
+    return [
+      {
+        x,
+        y,
+        width,
+        height,
+        rx: Math.min(6, Math.max(2, Math.round(rawH * 0.15))),
+      },
+    ];
+  });
 }
 
 export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
@@ -233,46 +187,46 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
     setIsCopied(copied);
   }, []);
 
-  useEffect(() => {
-    if (!isActive) {
+  const resetSelectionState = useCallback(
+    (resetCopied: boolean) => {
       clearCopyTimer();
       selectionGenRef.current += 1;
       copiedGenRef.current = null;
       lastSelectionRef.current = null;
-      setCopiedState(false);
+      if (resetCopied) setCopiedState(false);
       setFloatingButton(null);
       setCopyError(false);
-    }
-  }, [isActive, clearCopyTimer, setCopiedState]);
+    },
+    [clearCopyTimer, setCopiedState],
+  );
+
+  useEffect(() => {
+    if (!isActive) resetSelectionState(true);
+  }, [isActive, resetSelectionState]);
 
   const handleSelectionUpdate = useCallback(
     (clientX?: number, clientY?: number) => {
       const selection = window.getSelection();
-      const text = selection?.toString() || '';
-      const trimmed = text.trim();
+      const trimmed = selection?.toString().trim() || '';
 
       if (
         !trimmed ||
         !isSelectionInsideOverlay(selection, overlayRef.current)
       ) {
-        if (!isCopiedRef.current) {
-          clearCopyTimer();
-          selectionGenRef.current += 1;
-          copiedGenRef.current = null;
-          lastSelectionRef.current = null;
-          setFloatingButton(null);
-          setCopyError(false);
-        }
+        if (!isCopiedRef.current) resetSelectionState(false);
         return;
       }
 
       const snapshot = getSelectionSnapshot(selection, trimmed);
-      const selectionChanged = !isSameSelectionSnapshot(
-        lastSelectionRef.current,
-        snapshot,
-      );
+      const prev = lastSelectionRef.current;
+      const selectionChanged =
+        !prev ||
+        prev.text !== snapshot.text ||
+        prev.startContainer !== snapshot.startContainer ||
+        prev.startOffset !== snapshot.startOffset ||
+        prev.endContainer !== snapshot.endContainer ||
+        prev.endOffset !== snapshot.endOffset;
 
-      // Retain timed dismissal and "Copied!" state when the copied selection has not changed
       if (
         !selectionChanged &&
         isCopiedRef.current &&
@@ -283,26 +237,22 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
 
       let posX = clientX;
       let posY = clientY;
-
-      // Fallback coordinates if clientX/clientY are not available (e.g. keyboard selection)
-      if (posX === undefined || posY === undefined) {
-        if (selection && selection.rangeCount > 0) {
-          try {
-            const range = selection.getRangeAt(0);
-            const rect =
-              typeof range.getBoundingClientRect === 'function'
-                ? range.getBoundingClientRect()
-                : (range.commonAncestorContainer instanceof Element
-                    ? range.commonAncestorContainer
-                    : range.commonAncestorContainer.parentElement
-                  )?.getBoundingClientRect();
-            if (rect) {
-              posX = rect.right;
-              posY = rect.top;
-            }
-          } catch {
-            // Ignore range calculation errors
+      if ((posX === undefined || posY === undefined) && selection?.rangeCount) {
+        try {
+          const range = selection.getRangeAt(0);
+          const rect =
+            typeof range.getBoundingClientRect === 'function'
+              ? range.getBoundingClientRect()
+              : (range.commonAncestorContainer instanceof Element
+                  ? range.commonAncestorContainer
+                  : range.commonAncestorContainer.parentElement
+                )?.getBoundingClientRect();
+          if (rect) {
+            posX = rect.right;
+            posY = rect.top;
           }
+        } catch {
+          // Ignore range calculation errors
         }
       }
 
@@ -312,7 +262,6 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
           48,
           Math.min(posY - 12, window.innerHeight - 40),
         );
-
         if (selectionChanged) {
           clearCopyTimer();
           selectionGenRef.current += 1;
@@ -321,39 +270,26 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
           setCopiedState(false);
           setCopyError(false);
         }
-
-        setFloatingButton({
-          x: clampedX,
-          y: clampedY,
-          text: trimmed,
-        });
+        setFloatingButton({ x: clampedX, y: clampedY, text: trimmed });
       }
     },
-    [clearCopyTimer, setCopiedState],
+    [clearCopyTimer, resetSelectionState, setCopiedState],
   );
 
   useEffect(() => {
-    const handleDocumentSelectionChange = () => {
+    const onSelectionChange = () => {
       const selection = window.getSelection();
       const trimmed = selection?.toString().trim() || '';
       if (
         !trimmed ||
         !isSelectionInsideOverlay(selection, overlayRef.current)
       ) {
-        if (!isCopiedRef.current) {
-          clearCopyTimer();
-          selectionGenRef.current += 1;
-          copiedGenRef.current = null;
-          lastSelectionRef.current = null;
-          setFloatingButton(null);
-          setCopyError(false);
-        }
+        if (!isCopiedRef.current) resetSelectionState(false);
         return;
       }
       handleSelectionUpdate();
     };
-
-    const handleDocumentMouseUp = (e: MouseEvent) => {
+    const onMouseUp = (e: MouseEvent) => {
       if (
         e.target instanceof Node &&
         copyButtonRef.current?.contains(e.target)
@@ -362,17 +298,13 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
       }
       handleSelectionUpdate(e.clientX, e.clientY);
     };
-
-    document.addEventListener('selectionchange', handleDocumentSelectionChange);
-    document.addEventListener('mouseup', handleDocumentMouseUp);
+    document.addEventListener('selectionchange', onSelectionChange);
+    document.addEventListener('mouseup', onMouseUp);
     return () => {
-      document.removeEventListener(
-        'selectionchange',
-        handleDocumentSelectionChange,
-      );
-      document.removeEventListener('mouseup', handleDocumentMouseUp);
+      document.removeEventListener('selectionchange', onSelectionChange);
+      document.removeEventListener('mouseup', onMouseUp);
     };
-  }, [handleSelectionUpdate, clearCopyTimer]);
+  }, [handleSelectionUpdate, resetSelectionState]);
 
   if (!isActive || !lines || lines.length === 0) {
     return null;
