@@ -20,7 +20,7 @@ import { useImageViewControls } from '@/hooks/useImageViewControls';
 import { useSlideshow } from '@/hooks/useSlideshow';
 import { useKeyboardNavigation } from '@/hooks/useKeyboardNavigation';
 import { useToggleFav } from '../../hooks/useToggleFav';
-import { useDeleteImages } from '@/hooks/usedeleteimg&video';
+import { useDeleteImages } from '@/hooks/useDeleteImagesAndVideos';
 import {
   getDeleteFromComputerPreference,
   setDeleteFromComputerPreference,
