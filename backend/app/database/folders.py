@@ -298,7 +298,7 @@ def db_update_ai_tagging_batch(
 
         cursor.execute(
             f"UPDATE folders SET AI_Tagging = ? WHERE folder_id IN ({placeholders})",
-            [ai_tagging_enabled] + folder_ids,
+            (ai_tagging_enabled, *folder_ids),
         )
 
         updated_count = cursor.rowcount
