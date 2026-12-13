@@ -113,7 +113,7 @@ def _release_run_if_the_worker_died(run_date: str, future: "Future[int]") -> Non
 
     def on_done(done: "Future[int]") -> None:
         try:
-            error = done.exception()
+            error: BaseException | str | None = done.exception()
         except CancelledError:
             error = "the run was cancelled"
         if error is not None:
