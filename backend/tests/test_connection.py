@@ -88,7 +88,7 @@ class TestConnectionPragmas:
         with get_db_connection() as conn:
             assert conn.execute(f"PRAGMA {pragma}").fetchone()[0] == expected
 
-    def test_like_is_case_insensitive(self, test_db):
+    def test_like_is_case_insensitive(self, test_db: str) -> None:
         # case_sensitive_like can't be read back, so check LIKE itself (#1346)
         with get_db_connection() as conn:
             conn.execute("CREATE TABLE test (id INTEGER PRIMARY KEY, name TEXT)")
