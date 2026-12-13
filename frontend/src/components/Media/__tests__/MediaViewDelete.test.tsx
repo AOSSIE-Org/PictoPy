@@ -11,7 +11,7 @@ import { Image } from '@/types/Media';
 import { MediaView } from '../MediaView';
 
 const mockDeleteImages = jest.fn();
-jest.mock('@/hooks/useDeleteImages', () => ({
+jest.mock('@/hooks/useDeleteImagesAndVideos', () => ({
   useDeleteImages: () => ({ deleteImages: mockDeleteImages }),
 }));
 jest.mock('@/hooks/useToggleFav', () => ({
