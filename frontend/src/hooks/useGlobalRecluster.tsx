@@ -71,8 +71,9 @@ export function useGlobalRecluster(): UseGlobalReclusterResult {
     // A settled result never changes, and refetching it after the backend
     // reaps it would turn a finished run into a 404.
     staleTime: Infinity,
-    // With no data, a failed first poll is stale and focus would refetch it.
+    // With no data, a failed first poll is stale and focus or reconnect would refetch it.
     refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     // A failed poll keeps the last 'running' data, so stop on the error itself.
     refetchInterval: (query) =>
       query.state.status !== 'error' &&

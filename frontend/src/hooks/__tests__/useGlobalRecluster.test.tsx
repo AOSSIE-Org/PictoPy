@@ -211,6 +211,30 @@ describe('useGlobalRecluster', () => {
     expect(mockStatus).toHaveBeenCalledTimes(1);
   });
 
+  test('does not refetch a failed first poll on reconnect', async () => {
+    mockStart.mockResolvedValue(startOk);
+    mockStatus.mockRejectedValue(new Error('network down'));
+
+    const { result } = setup();
+    act(() => {
+      result.current.trigger();
+    });
+    await flush();
+    expect(result.current.isError).toBe(true);
+    expect(mockStatus).toHaveBeenCalledTimes(1);
+
+    // Coming back online refetches stale queries, and this one has no data.
+    act(() => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    await flush(POLL_INTERVAL_MS);
+
+    expect(mockStatus).toHaveBeenCalledTimes(1);
+    expect(result.current.isError).toBe(true);
+    expect(result.current.isPending).toBe(false);
+  });
+
   test('a retry polls the same task again after a failed poll', async () => {
     // The backend hands back the still-running task on the second start.
     mockStart.mockResolvedValue(startOk);
