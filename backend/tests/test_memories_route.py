@@ -496,13 +496,16 @@ class TestListMemories:
             include_dismissed=True,
         )
 
-    def test_prefers_the_live_image_count(self, client: TestClient):
-        """Deleted photos shrink a memory; the card must not overstate it."""
-        row = make_memory_row(image_count=10, live_image_count=2)
+    def test_prefers_live_media_counts(self, client: TestClient):
+        row = make_memory_row(
+            image_count=10, live_image_count=2, video_count=1, live_video_count=0
+        )
         with patch.object(memories_route, "db_list_memories", return_value=([row], 1)):
             response = client.get("/memories")
 
-        assert response.json()["data"]["memories"][0]["image_count"] == 2
+        card = response.json()["data"]["memories"][0]
+        assert card["image_count"] == 2
+        assert card["video_count"] == 0
 
     @pytest.mark.parametrize("params", [{"limit": 0}, {"limit": 500}, {"offset": -1}])
     def test_rejects_out_of_range_pagination(

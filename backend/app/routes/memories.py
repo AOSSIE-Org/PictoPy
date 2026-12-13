@@ -122,23 +122,24 @@ def _release_run_if_the_worker_died(run_date: str, future: "Future[int]") -> Non
     future.add_done_callback(on_done)
 
 
-def _with_live_count(row: Dict[str, Any]) -> Dict[str, Any]:
-    """Copy a memories row, preferring the live image count to the stored one."""
+def _with_live_counts(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Copy a memories row, preferring live counts to stored counts."""
     data = dict(row)
-    live_count = data.pop("live_image_count", None)
-    if live_count is not None:
-        data["image_count"] = live_count
+    for count_key in ("image_count", "video_count"):
+        live_count = data.pop(f"live_{count_key}", None)
+        if live_count is not None:
+            data[count_key] = live_count
     return data
 
 
 def _to_card(row: Dict[str, Any]) -> MemoryCard:
     """Map a memories row to a card."""
-    return MemoryCard.model_validate(_with_live_count(row))
+    return MemoryCard.model_validate(_with_live_counts(row))
 
 
 def _to_story(row: Dict[str, Any]) -> MemoryStory:
     """Map a memories row plus its images to a full story payload."""
-    data = _with_live_count(row)
+    data = _with_live_counts(row)
     images = db_get_memory_images(data["memory_id"])
     videos = db_get_memory_videos(data["memory_id"])
     data["images"] = [MemoryImageItem.model_validate(image) for image in images]

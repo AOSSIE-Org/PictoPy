@@ -7,7 +7,7 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 import pytest
 
 from app.database.folders import db_create_folders_table
-from app.database.videos import db_create_videos_table
+from app.database.videos import db_create_videos_table, db_delete_videos
 from app.database.images import db_create_images_table, db_delete_images_by_ids
 from app.database.memories import (
     db_count_unviewed_memories,
@@ -303,6 +303,26 @@ class TestCascades:
         # The stored count is a generation-time snapshot; the live count is not.
         assert stored["image_count"] == 3
         assert stored["live_image_count"] == 1
+
+    def test_live_video_count_reflects_deletions(
+        self, images: List[str], videos: List[str]
+    ):
+        memory_id = db_upsert_memory(
+            make_memory("k", video_count=1), entries(images), entries(videos[:1])
+        )
+
+        assert db_delete_videos(videos[:1]) is not None
+
+        [card], total = db_list_memories()
+        assert total == 1
+        for row in (
+            db_get_memory(memory_id),
+            card,
+            db_get_surfaceable_memory("2026-12-13"),
+        ):
+            assert row is not None
+            assert row["video_count"] == 1
+            assert row["live_video_count"] == 0
 
 
 # ##############################
