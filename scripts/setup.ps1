@@ -15,12 +15,15 @@ function Test-Command($command) {
     try { Get-Command $command -ErrorAction Stop; return $true } catch { return $false }
 }
 
-# try/catch does not see a native command's exit code, so turn a non-zero code into an error.
-function Invoke-Native([scriptblock]$Command) {
+# try/catch does not see a native command's exit code, so turn unexpected non-zero codes into an error.
+function Invoke-Native([scriptblock]$Command, [int[]]$AllowedExitCodes = @(0)) {
     $global:LASTEXITCODE = 0
     & $Command
-    if ($LASTEXITCODE -ne 0) {
+    if ($AllowedExitCodes -notcontains $LASTEXITCODE) {
         throw "'$($Command.ToString().Trim())' failed with exit code $LASTEXITCODE"
+    }
+    if ($LASTEXITCODE -eq 3010) {
+        Write-Host "Installation succeeded; a system reboot may be required (exit code 3010)." -ForegroundColor Yellow
     }
 }
 
@@ -72,7 +75,7 @@ if (-not $hasCl -or -not $hasSdk) {
     if ($isArm64) {
         $vsOverride += " --add Microsoft.VisualStudio.Component.VC.Tools.ARM64"
     }
-    Invoke-Native { winget install Microsoft.VisualStudio.2022.BuildTools --force --override $vsOverride }
+    Invoke-Native { winget install Microsoft.VisualStudio.2022.BuildTools --force --override $vsOverride } @(0, 3010)
 }
 
 # ---- Check if Visual C++ Build Tools (cl.exe) are available ----
@@ -123,7 +126,7 @@ if (-not (Test-Command rustc)) {
 # ---- Install Node.js if not installed ----
 if (-not (Test-Command node)) {
     Write-Host "Installing Node.js..." -ForegroundColor Yellow
-    Invoke-Native { choco install nodejs-lts -y }
+    Invoke-Native { choco install nodejs-lts -y } @(0, 3010)
     
     # Refresh PATH for Node.js
     $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
@@ -142,7 +145,7 @@ $pythonExe = if ((Test-Command python) -and ((python --version 2>&1) -match "3\.
 
 if (-not $pythonExe) {
     Write-Host "Installing Python 3.12..." -ForegroundColor Yellow
-    Invoke-Native { choco install python312 -y }
+    Invoke-Native { choco install python312 -y } @(0, 3010)
     
     # Refresh PATH for Python
     $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
@@ -167,7 +170,7 @@ if (-not $pythonExe) {
 # ---- Install CMake if not installed ----
 if (-not (Test-Command cmake)) {
     Write-Host "Installing CMake..." -ForegroundColor Yellow
-    Invoke-Native { choco install cmake -y }
+    Invoke-Native { choco install cmake -y } @(0, 3010)
     
     # Refresh PATH for CMake
     $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")

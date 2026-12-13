@@ -43,6 +43,8 @@ Use this if your operating system provides Python 3.12:
 | macOS (Homebrew) | `brew install python@3.12` | `python3.12` |
 | Windows | `winget install Python.Python.3.12`, or the installer from [python.org](https://www.python.org/downloads/) | `py -3.12` |
 
+> **Windows ARM64 (Snapdragon):** Install the **x64 (64-bit)** Python 3.12 build (for example, `winget install Python.Python.3.12 --architecture x64`) rather than a native `arm64` Python build. Windows 11 runs x64 Python cleanly via emulation, whereas several pinned dependencies (such as `bcrypt==3.2.0` and `httptools==0.6.4`) do not publish `win_arm64` wheels yet.
+
 #### Option B: Python 3.12 through uv
 
 Use this if your system does not provide Python 3.12, for example Debian 12 or 13, Ubuntu 26.04, or Arch Linux. [uv](https://docs.astral.sh/uv/) downloads a standalone Python 3.12 without changing your system Python.
@@ -70,6 +72,8 @@ uv --version
 ## Tauri Frontend Setup
 
 1. **Install Tauri prerequisites based on your OS using this** [guide](https://tauri.app/start/prerequisites/).
+
+   > **Windows ARM64 (Snapdragon):** In Visual Studio Build Tools, include the **C++ ARM64 build tools** (`Microsoft.VisualStudio.Component.VC.Tools.ARM64`) alongside **Desktop development with C++** and the Windows 11 SDK, and make sure your Rust toolchain (`aarch64-pc-windows-msvc` or `x86_64-pc-windows-msvc`) has its matching MSVC compiler tools installed.
 
 2. **Navigate to the Frontend Directory:** Open your terminal and use `cd` to change directories:
 
@@ -287,4 +291,4 @@ Keep the backend virtual environment activated when you run `git commit`, so the
 
     For other systems, consult your distribution's documentation.
 
-3. **Dependency installation fails with compiler errors:** `pip` is trying to build packages from source, which usually means the virtual environment uses a Python version newer than 3.12. Check with `python --version` inside the activated environment. If it is not 3.12, delete the environment folder and recreate it using one of the Python 3.12 options above.
+3. **Dependency installation fails with compiler errors:** `pip` is trying to build packages from source, which usually means the virtual environment uses a Python version newer than 3.12 (or, on Windows ARM64, a native `arm64` Python build instead of `x64`). Check with `python --version` (and `python -c "import platform; print(platform.machine())"` on Windows ARM64) inside the activated environment. If it is not `AMD64` (`x64`) Python 3.12, delete the environment folder and recreate it using an x64 Python 3.12 build from the options above.
