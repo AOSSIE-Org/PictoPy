@@ -99,9 +99,6 @@ export const AlbumDetail = () => {
       albumId: string;
       imageIds: string[];
     }) => removeMultipleImagesFromAlbum(albumId, { image_ids: imageIds }),
-    // Both the list page and the detail header show a photo count. 'albums' is
-    // covered by autoInvalidateTags; the detail keys are invalidated in onSuccess,
-    // which runs even if this page unmounts before the removal settles.
     autoInvalidateTags: ['albums'],
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({
