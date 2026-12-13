@@ -15,6 +15,29 @@ function Test-Command($command) {
     try { Get-Command $command -ErrorAction Stop; return $true } catch { return $false }
 }
 
+function Find-SupportedPython312 {
+    $candidates = @()
+    $candidates += Get-Command python -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }
+    $candidates += "C:\Python312\python.exe"
+
+    foreach ($candidate in ($candidates | Select-Object -Unique)) {
+        if (-not $candidate -or -not (Test-Path -LiteralPath $candidate)) {
+            continue
+        }
+        $info = & $candidate -c "import sys, sysconfig; print(f'{sys.version_info[0]}.{sys.version_info[1]}|{sysconfig.get_platform()}')" 2>$null
+        if ($LASTEXITCODE -ne 0 -or -not $info) {
+            continue
+        }
+        $parts = ($info | Out-String).Trim().Split("|")
+        # Pinned backend wheels currently publish win-amd64 binaries, not win-arm64.
+        if ($parts[0] -eq "3.12" -and (-not $isArm64 -or $parts[1] -eq "win-amd64")) {
+            return $candidate
+        }
+    }
+
+    return $null
+}
+
 # try/catch does not see a native command's exit code, so turn unexpected non-zero codes into an error.
 function Invoke-Native([scriptblock]$Command, [int[]]$AllowedExitCodes = @(0)) {
     $global:LASTEXITCODE = 0
@@ -135,13 +158,7 @@ if (-not (Test-Command node)) {
 }
 
 # ---- Install Python 3.12 directly (without pyenv) ----
-$pythonExe = if ((Test-Command python) -and ((python --version 2>&1) -match "3\.12")) {
-    (Get-Command python).Source
-} elseif (Test-Path "C:\Python312\python.exe") {
-    "C:\Python312\python.exe"
-} else {
-    $null
-}
+$pythonExe = Find-SupportedPython312
 
 if (-not $pythonExe) {
     Write-Host "Installing Python 3.12..." -ForegroundColor Yellow
@@ -151,16 +168,16 @@ if (-not $pythonExe) {
     $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
     
     # Verify Python installation
-    if ((Test-Command python) -and ((python --version 2>&1) -match "3\.12")) {
-        $pythonExe = (Get-Command python).Source
-    } elseif (Test-Path "C:\Python312\python.exe") {
-        $pythonExe = "C:\Python312\python.exe"
-    }
+    $pythonExe = Find-SupportedPython312
 
     if ($pythonExe) {
         Write-Host "Python 3.12 is installed. Version: $(& $pythonExe --version)" -ForegroundColor Green
     } else {
-        Write-Host "Failed to install Python 3.12. Please check your installation." -ForegroundColor Red
+        if ($isArm64) {
+            Write-Host "Failed to locate an x64 (win-amd64) Python 3.12 installation. Please install x64 Python 3.12." -ForegroundColor Red
+        } else {
+            Write-Host "Failed to install Python 3.12. Please check your installation." -ForegroundColor Red
+        }
         exit 1
     }
 } else {

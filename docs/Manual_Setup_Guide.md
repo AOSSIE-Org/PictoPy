@@ -69,6 +69,8 @@ Open a new terminal afterwards, then check that it works:
 uv --version
 ```
 
+> **Windows ARM64 (Snapdragon):** Use `--python cpython-3.12-windows-x86_64` when creating virtual environments with `uv` below so it uses the x64 Python 3.12 interpreter instead of native `win_arm64`.
+
 ## Tauri Frontend Setup
 
 1. **Install Tauri prerequisites based on your OS using this** [guide](https://tauri.app/start/prerequisites/).
@@ -121,6 +123,12 @@ uv --version
 
      ```bash
      uv venv --seed --python 3.12 .env
+     ```
+
+   - **Option B (uv), Windows ARM64 (Snapdragon):**
+
+     ```powershell
+     uv venv --seed --python cpython-3.12-windows-x86_64 .env
      ```
 
 3. **Activate the Virtual Environment:**
@@ -185,6 +193,12 @@ uv --version
 
      ```bash
      uv venv --seed --python 3.12 .sync-env
+     ```
+
+   - **Option B (uv), Windows ARM64 (Snapdragon):**
+
+     ```powershell
+     uv venv --seed --python cpython-3.12-windows-x86_64 .sync-env
      ```
 
 3. **Activate the Virtual Environment:**
@@ -291,4 +305,4 @@ Keep the backend virtual environment activated when you run `git commit`, so the
 
     For other systems, consult your distribution's documentation.
 
-3. **Dependency installation fails with compiler errors:** `pip` is trying to build packages from source, which usually means the virtual environment uses a Python version newer than 3.12 (or, on Windows ARM64, a native `arm64` Python build instead of `x64`). Check with `python --version` (and `python -c "import platform; print(platform.machine())"` on Windows ARM64) inside the activated environment. If it is not `AMD64` (`x64`) Python 3.12, delete the environment folder and recreate it using an x64 Python 3.12 build from the options above.
+3. **Dependency installation fails with compiler errors:** `pip` is trying to build packages from source, which usually means the virtual environment uses a Python version newer than 3.12 (or, on Windows ARM64, a native `win-arm64` Python build instead of `win-amd64`). Check with `python --version` (and `python -c "import sysconfig; print(sysconfig.get_platform())"` on Windows ARM64) inside the activated environment. If it is not Python 3.12 (or does not print `win-amd64` on Windows ARM64), delete the environment folder and recreate it using an x64 Python 3.12 build (`winget install Python.Python.3.12 --architecture x64` with `py -3.12`, or `uv venv --seed --python cpython-3.12-windows-x86_64 .env` / `.sync-env`).
