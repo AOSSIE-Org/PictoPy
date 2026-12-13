@@ -350,9 +350,8 @@ const UserPreferencesCard: React.FC = () => {
               Delete From Computer
             </Label>
             <p className="text-muted-foreground text-xs">
-              When on, deleting a photo also removes the original file from this
-              device by default. You can still override this per photo when
-              deleting.
+              When on, deleting a photo or video also removes the original file
+              from this device by default. You can override this when deleting.
             </p>
           </div>
           <div className="flex items-center gap-2">

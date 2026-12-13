@@ -347,6 +347,45 @@ class TestVideoFacePass:
 
         assert _rows(test_db, "SELECT frame_id FROM faces") == [("vid-1-f0-again",)]
 
+    def test_video_deleted_before_frame_insert_cleans_up_sample(
+        self, test_db, run_pass, tmp_path
+    ) -> None:
+        from app.database.video_frames import db_get_untagged_videos
+
+        _add_video(test_db, "vid-gone")
+        _add_video(test_db, "vid-kept")
+        queued_videos = sorted(db_get_untagged_videos(), key=lambda video: video["id"])
+        with closing(sqlite3.connect(test_db)) as conn:
+            conn.execute("DELETE FROM videos WHERE id = 'vid-gone'")
+            conn.commit()
+
+        frames = {}
+        for video_id in ("vid-gone", "vid-kept"):
+            frame_dir = tmp_path / video_id
+            frame_dir.mkdir()
+            frames[video_id] = _frames(video_id, 1)
+            frames[video_id][0]["frame_path"] = _jpeg(
+                str(frame_dir / "frame_0000.jpg"), (8, 8)
+            )
+        kept_path = frames["vid-kept"][0]["frame_path"]
+
+        with (
+            patch(
+                "app.database.video_frames.db_get_untagged_videos",
+                return_value=queued_videos,
+            ),
+            patch("app.utils.videos.VIDEO_FRAMES_PATH", str(tmp_path)),
+        ):
+            run = run_pass(frames, {kept_path: [0]}, {kept_path: _result((A, 0.9))})
+
+        assert run.ok
+        assert not (tmp_path / "vid-gone").exists()
+        assert os.path.isfile(kept_path)
+        run.classifier.get_classes.assert_called_once_with(kept_path)
+        run.detector.detect_faces.assert_called_once_with(kept_path)
+        assert _rows(test_db, "SELECT video_id FROM video_frames") == [("vid-kept",)]
+        assert _rows(test_db, "SELECT id, isTagged FROM videos") == [("vid-kept", 1)]
+
     def test_video_deleted_mid_pass_does_not_stop_the_rest(self, test_db, run_pass):
         """Inference is slow, so a folder can be removed while its videos are
         being tagged; the next video must still get its faces."""

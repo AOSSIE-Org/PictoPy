@@ -22,6 +22,7 @@ import {
 import {
   selectCurrentVideoIndex,
   selectIsVideoViewOpen,
+  selectVideos,
 } from '@/features/videoSelectors';
 import { MediaView } from './MediaView';
 import { VideoPlayerOverlay } from '@/components/VideoPlayer/VideoPlayerOverlay';
@@ -62,6 +63,7 @@ export const ChronologicalFavoritesGallery = ({
   const isVideoViewOpen = useSelector(selectIsVideoViewOpen);
   const currentImageIndex = useSelector(selectCurrentViewIndex);
   const currentVideoIndex = useSelector(selectCurrentVideoIndex);
+  const libraryVideos = useSelector(selectVideos);
   const previousImageIdsRef = useRef<string[]>([]);
   const previousVideoIdsRef = useRef<string[]>([]);
 
@@ -165,12 +167,21 @@ export const ChronologicalFavoritesGallery = ({
       isVideoViewOpen &&
       currentVideoIndex >= 0 &&
       currentVideoIndex < previousIds.length &&
-      !currentIds.includes(previousIds[currentVideoIndex])
+      !currentIds.includes(previousIds[currentVideoIndex]) &&
+      // Un-favouriting keeps the video in the library. Deletion lets the
+      // viewer advance to another video instead of closing it here.
+      libraryVideos.some((video) => video.id === previousIds[currentVideoIndex])
     ) {
       dispatch(closeVideoView());
     }
     previousVideoIdsRef.current = currentIds;
-  }, [orderedVideos, isVideoViewOpen, currentVideoIndex, dispatch]);
+  }, [
+    orderedVideos,
+    isVideoViewOpen,
+    currentVideoIndex,
+    libraryVideos,
+    dispatch,
+  ]);
 
   const renderCard = useCallback(
     (item: FavoriteMediaItem) =>
