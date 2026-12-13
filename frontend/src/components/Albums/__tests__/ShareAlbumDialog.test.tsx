@@ -326,6 +326,7 @@ describe('ShareAlbumDialog', () => {
       screen.getByRole('switch', { name: /require a password/i }),
     );
     await user.type(screen.getByLabelText('Password'), 'beach-house');
+    await user.type(screen.getByLabelText('Confirm password'), 'beach-house');
     await user.click(screen.getByRole('button', { name: /start sharing/i }));
 
     await waitFor(() => expect(mockCreateShare).toHaveBeenCalled());
@@ -333,6 +334,26 @@ describe('ShareAlbumDialog', () => {
       expires_in_minutes: 1440,
       password: 'beach-house',
     });
+  });
+
+  it('refuses mismatched passwords and toggles visibility', async () => {
+    const user = userEvent.setup();
+    renderDialog();
+
+    await user.click(
+      screen.getByRole('switch', { name: /require a password/i }),
+    );
+    await user.click(screen.getByRole('button', { name: /show password/i }));
+    expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'text');
+
+    await user.type(screen.getByLabelText('Password'), 'beach-house');
+    await user.type(screen.getByLabelText('Confirm password'), 'other-house');
+    await user.click(screen.getByRole('button', { name: /start sharing/i }));
+
+    expect(
+      await screen.findByText(/passwords do not match/i),
+    ).toBeInTheDocument();
+    expect(mockCreateShare).not.toHaveBeenCalled();
   });
 
   it('refuses a password the backend would reject', async () => {
