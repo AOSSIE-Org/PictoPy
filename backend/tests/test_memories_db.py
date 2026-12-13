@@ -2,7 +2,7 @@ import os
 import sqlite3
 import tempfile
 import uuid
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Dict, Iterator, List, Literal, Optional, Sequence, Tuple, cast
 
 import pytest
 
@@ -140,10 +140,23 @@ def upsert_memory(
     return memory_id
 
 
-def get_memory(memory_id: str) -> Dict[str, Any]:
+class MemoryRow(MemoryRecord):
+    """Fields returned by db_get_memory in addition to the upsert fields."""
+
+    viewed_at: Optional[str]
+    notified_at: Optional[str]
+    dismissed: bool
+    created_at: Optional[str]
+    updated_at: Optional[str]
+    live_image_count: int
+    live_video_count: int
+    cover_thumbnail_path: Optional[str]
+
+
+def get_memory(memory_id: str) -> MemoryRow:
     memory = db_get_memory(memory_id)
     assert memory is not None
-    return memory
+    return cast(MemoryRow, memory)
 
 
 def set_started_at(db_path: str, run_date: str, expression: str) -> None:
@@ -325,7 +338,7 @@ class TestCascades:
 
     def test_live_video_count_reflects_deletions(
         self, images: List[str], videos: List[str]
-    ):
+    ) -> None:
         memory_id = upsert_memory(
             make_memory("k", {"video_count": 1}), entries(images), entries(videos[:1])
         )
@@ -358,7 +371,10 @@ class TestMarkAndPrune:
         ],
     )
     def test_marks_timestamps_independently(
-        self, images: List[str], kwargs: Dict[str, bool], column: str
+        self,
+        images: List[str],
+        kwargs: Dict[str, bool],
+        column: Literal["viewed_at", "notified_at"],
     ):
         memory_id = upsert_memory(make_memory("k"), entries(images[:2]))
 
@@ -366,7 +382,9 @@ class TestMarkAndPrune:
 
         stored = get_memory(memory_id)
         assert stored[column] is not None
-        other = "notified_at" if column == "viewed_at" else "viewed_at"
+        other: Literal["viewed_at", "notified_at"] = (
+            "notified_at" if column == "viewed_at" else "viewed_at"
+        )
         assert stored[other] is None
 
     def test_marking_false_clears_the_timestamp(self, images: List[str]):
