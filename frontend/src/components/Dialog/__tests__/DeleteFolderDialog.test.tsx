@@ -8,7 +8,7 @@ const renderDialog = (
     <DeleteFolderDialog
       open
       onOpenChange={jest.fn()}
-      folderPath="/home/user/Photos"
+      folderPaths={['/home/user/Photos']}
       subfolderCount={3}
       onConfirm={jest.fn()}
       {...props}
@@ -24,10 +24,42 @@ describe('DeleteFolderDialog', () => {
   });
 
   test('handles Windows paths and a single subfolder', () => {
-    renderDialog({ folderPath: 'C:\\Users\\me\\Pictures', subfolderCount: 1 });
+    renderDialog({
+      folderPaths: ['C:\\Users\\me\\Pictures'],
+      subfolderCount: 1,
+    });
 
     expect(screen.getByText(/"Pictures"/)).toBeInTheDocument();
     expect(screen.getByText('Also delete 1 subfolder')).toBeInTheDocument();
+  });
+
+  test('names a bulk delete and shows its subfolder scope', () => {
+    renderDialog({
+      folderPaths: ['/home/user/Photos', '/home/user/Videos'],
+      subfolderCount: 4,
+    });
+
+    expect(screen.getByText('Delete folders')).toBeInTheDocument();
+    expect(screen.getByText(/Remove 2 folders/)).toBeInTheDocument();
+    expect(screen.getByText('Also delete 4 subfolders')).toBeInTheDocument();
+  });
+
+  test('confirms a bulk delete of leaves without a subfolder choice', async () => {
+    const onConfirm = jest.fn();
+    renderDialog({
+      folderPaths: ['/home/user/Photos', '/home/user/Videos'],
+      subfolderCount: 0,
+      onConfirm,
+    });
+
+    expect(screen.queryByLabelText(/Also delete/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Don't show again")).not.toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    });
+
+    expect(onConfirm).toHaveBeenCalledWith(false, false);
   });
 
   test('keeps subfolders by default', async () => {

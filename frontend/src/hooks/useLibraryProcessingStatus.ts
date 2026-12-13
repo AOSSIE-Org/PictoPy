@@ -18,14 +18,15 @@ export interface LibraryProcessingStatus {
   totalItems: number;
   taggedItems: number;
   embeddedItems: number;
+  taggingStatus: Record<string, FolderTaggingInfo>;
 }
 
-const aggregate = (data: APIResponse | undefined) => {
+const parseFolders = (data: APIResponse | undefined): FolderTaggingInfo[] => {
   const rawFolders = data?.data;
-  const folders = Array.isArray(rawFolders)
-    ? (rawFolders as FolderTaggingInfo[])
-    : [];
+  return Array.isArray(rawFolders) ? (rawFolders as FolderTaggingInfo[]) : [];
+};
 
+const aggregate = (folders: FolderTaggingInfo[]) => {
   let totalItems = 0;
   let taggedItems = 0;
   let embeddedItems = 0;
@@ -59,7 +60,7 @@ export const useLibraryProcessingStatus = (): LibraryProcessingStatus => {
     staleTime: 1000,
     refetchInterval: (query) => {
       const { totalItems, taggedItems, embeddedItems } = aggregate(
-        query.state.data,
+        parseFolders(query.state.data),
       );
       const busy =
         taggedItems < totalItems ||
@@ -72,8 +73,12 @@ export const useLibraryProcessingStatus = (): LibraryProcessingStatus => {
     refetchOnWindowFocus: false,
   });
 
-  const { totalItems, taggedItems, embeddedItems } = aggregate(
-    taggingStatusQuery.data,
+  const folders = parseFolders(taggingStatusQuery.data);
+  const { totalItems, taggedItems, embeddedItems } = aggregate(folders);
+  const taggingStatus: Record<string, FolderTaggingInfo> = Object.fromEntries(
+    folders
+      .filter((folder) => Boolean(folder?.folder_id))
+      .map((folder) => [folder.folder_id, folder]),
   );
 
   let phase: LibraryProcessingPhase = 'idle';
@@ -97,5 +102,6 @@ export const useLibraryProcessingStatus = (): LibraryProcessingStatus => {
     totalItems,
     taggedItems,
     embeddedItems,
+    taggingStatus,
   };
 };

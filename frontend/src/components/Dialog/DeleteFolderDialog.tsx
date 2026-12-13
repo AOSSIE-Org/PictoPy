@@ -4,11 +4,12 @@ import { ConfirmDialog } from '@/components/Dialog/ConfirmDialog';
 export interface DeleteFolderDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  folderPath: string;
+  /** One folder for a single delete, several for a bulk delete. */
+  folderPaths: string[];
   subfolderCount: number;
   /** Starting state of the "Also delete subfolders" checkbox. */
   defaultDeleteSubfolders?: boolean;
-  /** deleteSubfolders=false means only this folder goes; its subfolders stay. */
+  /** deleteSubfolders=false means only the listed folders go; subfolders stay. */
   onConfirm: (
     deleteSubfolders: boolean,
     dontShowAgain: boolean,
@@ -22,7 +23,7 @@ const folderName = (path: string) =>
 export const DeleteFolderDialog: React.FC<DeleteFolderDialogProps> = ({
   open,
   onOpenChange,
-  folderPath,
+  folderPaths,
   subfolderCount,
   defaultDeleteSubfolders = false,
   onConfirm,
@@ -33,6 +34,10 @@ export const DeleteFolderDialog: React.FC<DeleteFolderDialogProps> = ({
   );
   const [dontShowAgain, setDontShowAgain] = useState(false);
   const plural = subfolderCount === 1 ? 'subfolder' : 'subfolders';
+  const isBulk = folderPaths.length !== 1;
+  const subject = isBulk
+    ? `${folderPaths.length} folders`
+    : `"${folderName(folderPaths[0] ?? '')}"`;
 
   const handleOpenChange = (next: boolean) => {
     if (!next) {
@@ -46,11 +51,15 @@ export const DeleteFolderDialog: React.FC<DeleteFolderDialogProps> = ({
     <ConfirmDialog
       open={open}
       onOpenChange={handleOpenChange}
-      title="Delete folder"
-      description={`Remove "${folderName(folderPath)}" and its photos and videos from PictoPy. Files on your computer are not touched.`}
+      title={isBulk ? 'Delete folders' : 'Delete folder'}
+      description={`Remove ${subject} and ${isBulk ? 'their' : 'its'} photos and videos from PictoPy. Files on your computer are not touched.`}
       confirmLabel="Delete"
       onConfirm={() => onConfirm(deleteSubfolders, dontShowAgain)}
-      checkboxLabel={`Also delete ${subfolderCount} ${plural}`}
+      checkboxLabel={
+        subfolderCount > 0
+          ? `Also delete ${subfolderCount} ${plural}`
+          : undefined
+      }
       checkboxChecked={deleteSubfolders}
       onCheckboxChange={setDeleteSubfolders}
       checkboxHint={
@@ -60,7 +69,7 @@ export const DeleteFolderDialog: React.FC<DeleteFolderDialogProps> = ({
       }
       checkboxHintDestructive={deleteSubfolders}
       dontShowAgainChecked={dontShowAgain}
-      onDontShowAgainChange={setDontShowAgain}
+      onDontShowAgainChange={subfolderCount > 0 ? setDontShowAgain : undefined}
     />
   );
 };

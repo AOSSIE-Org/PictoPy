@@ -1,10 +1,14 @@
 import uuid
 import os
-from typing import List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from fastapi import HTTPException, status
 from app.database.folders import (
+    FolderData,
+    FolderMap,
+    db_get_folder_ids_by_path_prefix,
     db_insert_folders_batch,
+    db_update_folder_parent_ids,
     db_update_parent_ids_for_subtree,
     db_delete_folders_batch,
 )
@@ -15,31 +19,46 @@ logger = get_logger(__name__)
 
 
 def folder_util_add_folder_tree(
-    root_path, parent_folder_id=None, AI_Tagging=False, taggingCompleted=None
-):
+    root_path: str,
+    parent_folder_id: Optional[str] = None,
+    AI_Tagging: bool = False,
+    taggingCompleted: Optional[bool] = None,
+) -> Tuple[str, FolderMap]:
     """
-    Recursively collect folder data and insert all folders in a single database transaction.
-    All folders are initially inserted with NULL parent_id, which is updated after insertion.
-    Returns the root folder's UUID and the folder map (containing folder_id and parent_id).
+    Recursively collect folder data and insert new folders in a single database transaction.
+    Existing registered folders in the subtree are preserved with their existing IDs and
+    settings, and re-linked to their immediate parent.
+    Returns the root folder's UUID and the folder map of newly added folders.
     """
-    folders_data = []
-    folder_map = {}  # Maps path to (folder_id, parent_id)
+    abs_root_path = os.path.abspath(root_path)
+    existing_by_path: Dict[str, str] = {
+        folder_path: folder_id
+        for folder_id, folder_path in db_get_folder_ids_by_path_prefix(abs_root_path)
+    }
 
-    for dirpath, dirnames, _ in os.walk(root_path, topdown=True):
+    folders_data: List[FolderData] = []
+    folder_map: FolderMap = {}  # Maps newly added path to (folder_id, parent_id)
+    resolved_ids: Dict[str, str] = {}
+    reparent_updates: List[Tuple[str, Optional[str]]] = []
+
+    for dirpath, _, _ in os.walk(abs_root_path, topdown=True):
         dirpath = os.path.abspath(dirpath)
-        # Generate a UUID for this folder
-        this_folder_id = str(uuid.uuid4())
 
-        # Determine parent ID for the map (not for initial insert)
-        if dirpath == root_path:
+        if dirpath == abs_root_path:
             parent_id = parent_folder_id
         else:
             parent_path = os.path.dirname(dirpath)
-            parent_id = (
-                folder_map[parent_path][0] if parent_path in folder_map else None
-            )
+            parent_id = resolved_ids.get(parent_path)
 
-        # Store both folder_id and parent_id in the map
+        existing_id = existing_by_path.get(dirpath)
+        if existing_id is not None:
+            resolved_ids[dirpath] = existing_id
+            if parent_id is not None:
+                reparent_updates.append((existing_id, parent_id))
+            continue
+
+        this_folder_id = str(uuid.uuid4())
+        resolved_ids[dirpath] = this_folder_id
         folder_map[dirpath] = (this_folder_id, parent_id)
 
         # Time is in Unix format
@@ -57,10 +76,13 @@ def folder_util_add_folder_tree(
             )
         )
 
-    # Insert all folders in a single database transaction
-    db_insert_folders_batch(folders_data)
+    if folders_data:
+        db_insert_folders_batch(folders_data)
 
-    return folder_map[root_path][0], folder_map
+    if reparent_updates:
+        db_update_folder_parent_ids(reparent_updates)
+
+    return resolved_ids[abs_root_path], folder_map
 
 
 def folder_util_get_filesystem_direct_child_folders(folder_path: str) -> List[str]:
@@ -119,18 +141,21 @@ def folder_util_delete_obsolete_folders(
     if not folders_to_delete:
         return 0, []
 
-    # Get the folder IDs for the folders to delete
-    folder_ids_to_delete = [
-        folder_id
+    # Never delete a registered folder whose path still exists on disk
+    # (e.g. a deeper descendant linked via nearest-ancestor lookup).
+    obsolete_folders = [
+        (folder_id, folder_path)
         for folder_id, folder_path in db_child_folders
-        if folder_path in folders_to_delete
+        if folder_path in folders_to_delete and not os.path.isdir(folder_path)
     ]
 
-    if folder_ids_to_delete:
-        deleted_count = db_delete_folders_batch(folder_ids_to_delete)
-        return deleted_count, list(folders_to_delete)
+    if not obsolete_folders:
+        return 0, []
 
-    return 0, []
+    folder_ids_to_delete = [folder_id for folder_id, _ in obsolete_folders]
+    deleted_paths = [folder_path for _, folder_path in obsolete_folders]
+    deleted_count = db_delete_folders_batch(folder_ids_to_delete)
+    return deleted_count, deleted_paths
 
 
 def folder_util_add_multiple_folder_trees(

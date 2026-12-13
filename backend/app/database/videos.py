@@ -69,6 +69,9 @@ def db_create_videos_table() -> None:
     cursor.execute(
         "CREATE INDEX IF NOT EXISTS ix_videos_captured_at ON videos(captured_at)"
     )
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS ix_videos_folder_id ON videos(folder_id)"
+    )
 
     # Guarded ALTERs because shipped databases predate these columns and
     # CREATE IF NOT EXISTS won't add them.
