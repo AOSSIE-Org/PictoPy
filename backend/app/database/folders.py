@@ -30,6 +30,13 @@ INDEXING_STATUSES = (
 )
 
 
+def _connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(DATABASE_PATH)
+    # Enforce foreign-key constraints on the connection before any transaction starts.
+    conn.execute("PRAGMA foreign_keys = ON;")
+    return conn
+
+
 def db_create_folders_table() -> None:
     conn = None
     try:
@@ -299,10 +306,9 @@ def db_update_parent_ids_for_subtree(
     Only updates folders whose parent_folder_id is NULL.
     folder_map: dict mapping folder_path to tuple of (folder_id, parent_id)
     """
-    conn = sqlite3.connect(DATABASE_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     try:
-        cursor.execute("PRAGMA foreign_keys = ON;")
         db_apply_parent_ids_for_subtree(cursor, folder_map)
         conn.commit()
     except sqlite3.Error as e:
@@ -320,10 +326,9 @@ def db_insert_folder_tree(
 ) -> Tuple[FolderId, FolderMap]:
     """Atomically insert folder rows, resolve persisted IDs, and link parents."""
     abs_root = os.path.abspath(root_path)
-    conn = sqlite3.connect(DATABASE_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     try:
-        cursor.execute("PRAGMA foreign_keys = ON;")
         db_insert_folders_rows(cursor, folders_data)
 
         # INSERT OR IGNORE keeps existing folder_ids for already-tracked subfolders;
@@ -482,7 +487,7 @@ def db_path_prefix_bounds(root_path: str) -> Tuple[str, str, str]:
 def db_get_folder_ids_by_path_prefix(root_path: str) -> List[FolderIdPath]:
     """Get all folder IDs and paths equal to or nested beneath root_path."""
     exact_root, posix_prefix, win_prefix = db_path_prefix_bounds(root_path)
-    conn = sqlite3.connect(DATABASE_PATH)
+    conn = _connect()
     cursor = conn.cursor()
 
     try:
@@ -544,7 +549,7 @@ def db_get_folder_ids_by_paths(
     if not folder_paths:
         return {}
 
-    conn = sqlite3.connect(DATABASE_PATH)
+    conn = _connect()
     cursor = conn.cursor()
 
     try:
