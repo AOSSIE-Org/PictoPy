@@ -207,6 +207,7 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
   const [floatingButton, setFloatingButton] =
     useState<FloatingButtonState | null>(null);
   const [isCopied, setIsCopied] = useState(false);
+  const isCopiedRef = useRef(false);
   const [copyError, setCopyError] = useState(false);
 
   const spotlightBoxes = useMemo(
@@ -227,17 +228,22 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
     };
   }, [clearCopyTimer]);
 
+  const setCopiedState = useCallback((copied: boolean) => {
+    isCopiedRef.current = copied;
+    setIsCopied(copied);
+  }, []);
+
   useEffect(() => {
     if (!isActive) {
       clearCopyTimer();
       selectionGenRef.current += 1;
       copiedGenRef.current = null;
       lastSelectionRef.current = null;
+      setCopiedState(false);
       setFloatingButton(null);
-      setIsCopied(false);
       setCopyError(false);
     }
-  }, [isActive, clearCopyTimer]);
+  }, [isActive, clearCopyTimer, setCopiedState]);
 
   const handleSelectionUpdate = useCallback(
     (clientX?: number, clientY?: number) => {
@@ -249,7 +255,7 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
         !trimmed ||
         !isSelectionInsideOverlay(selection, overlayRef.current)
       ) {
-        if (!isCopied) {
+        if (!isCopiedRef.current) {
           clearCopyTimer();
           selectionGenRef.current += 1;
           copiedGenRef.current = null;
@@ -269,7 +275,7 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
       // Retain timed dismissal and "Copied!" state when the copied selection has not changed
       if (
         !selectionChanged &&
-        isCopied &&
+        isCopiedRef.current &&
         copiedGenRef.current === selectionGenRef.current
       ) {
         return;
@@ -312,7 +318,7 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
           selectionGenRef.current += 1;
           copiedGenRef.current = null;
           lastSelectionRef.current = snapshot;
-          setIsCopied(false);
+          setCopiedState(false);
           setCopyError(false);
         }
 
@@ -323,7 +329,7 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
         });
       }
     },
-    [isCopied, clearCopyTimer],
+    [clearCopyTimer, setCopiedState],
   );
 
   useEffect(() => {
@@ -334,7 +340,7 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
         !trimmed ||
         !isSelectionInsideOverlay(selection, overlayRef.current)
       ) {
-        if (!isCopied) {
+        if (!isCopiedRef.current) {
           clearCopyTimer();
           selectionGenRef.current += 1;
           copiedGenRef.current = null;
@@ -366,7 +372,7 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
       );
       document.removeEventListener('mouseup', handleDocumentMouseUp);
     };
-  }, [isCopied, handleSelectionUpdate, clearCopyTimer]);
+  }, [handleSelectionUpdate, clearCopyTimer]);
 
   if (!isActive || !lines || lines.length === 0) {
     return null;
@@ -402,7 +408,7 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
         return;
       }
       copiedGenRef.current = copyGeneration;
-      setIsCopied(true);
+      setCopiedState(true);
       if (onCopyLine) {
         onCopyLine(textToCopy);
       }
@@ -412,7 +418,7 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
         }
         copyTimerRef.current = null;
         copiedGenRef.current = null;
-        setIsCopied(false);
+        setCopiedState(false);
         setFloatingButton(null);
       }, 1500);
     } catch (err) {
@@ -420,7 +426,7 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
       if (selectionGenRef.current !== copyGeneration) {
         return;
       }
-      setIsCopied(false);
+      setCopiedState(false);
       setCopyError(true);
     }
   };
@@ -489,7 +495,7 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
         }
 
         const [x, y, width, height] = line.box;
-        const targetWidth = Math.max(width, 12);
+        const targetWidth = Math.max(width, 1);
         let fontSize = Math.max(10, Math.min(Math.round(height * 0.85), 52));
 
         let measuredWidth = getTextWidth(line.text, fontSize);

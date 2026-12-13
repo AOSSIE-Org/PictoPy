@@ -16,10 +16,12 @@ export const fetchOCRStatus = async (): Promise<OCRStatusResponse> => {
 /** Extract text from an image by image_id or filesystem path in real-time. */
 export const extractImageOCR = async (
   params: ExtractImageOCRParams,
+  options?: { signal?: AbortSignal },
 ): Promise<OCRExtractResponse> => {
   const response = await apiClient.post<OCRExtractResponse>(
     ocrEndpoints.extract,
     params,
+    { signal: options?.signal },
   );
   return response.data;
 };

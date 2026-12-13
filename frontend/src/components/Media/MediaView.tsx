@@ -1,4 +1,5 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
+import axios from 'axios';
 import { useSelector, useDispatch } from 'react-redux';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { MediaViewProps } from '@/types/Media';
@@ -17,7 +18,7 @@ import { OCRLensOverlay } from './OCRLensOverlay';
 import { OCRLensToolbar } from './OCRLensToolbar';
 import type { ImageViewerRef } from './ImageViewer';
 import type { OverlayRenderProps } from './ZoomableImage';
-import { extractImageOCR } from '@/api/api-functions/ocr';
+import { extractImageOCR, fetchOCRStatus } from '@/api/api-functions/ocr';
 import { OCRExtractData } from '@/types/ocr';
 
 // Custom hooks
@@ -34,6 +35,37 @@ import {
 } from '@/hooks/useDeleteUserPreference';
 import { useLocation } from 'react-router';
 import { ROUTES } from '@/constants/routes';
+
+function isAbortError(err: unknown): boolean {
+  if (typeof axios.isCancel === 'function' && axios.isCancel(err)) return true;
+  if (err && typeof err === 'object') {
+    const obj = err as { name?: unknown; code?: unknown; __CANCEL__?: unknown };
+    if (obj.__CANCEL__ === true || obj.code === 'ERR_CANCELED') return true;
+    return obj.name === 'AbortError' || obj.name === 'CanceledError';
+  }
+  return false;
+}
+
+function getOCRErrorMessage(err: unknown): string {
+  const isAxios =
+    (typeof axios.isAxiosError === 'function' && axios.isAxiosError(err)) ||
+    Boolean(
+      err &&
+        typeof err === 'object' &&
+        (err as { isAxiosError?: unknown }).isAxiosError,
+    );
+  if (isAxios && err && typeof err === 'object') {
+    const response = (err as { response?: { data?: unknown } }).response;
+    const data = response?.data as
+      | { detail?: { message?: string }; message?: string }
+      | undefined;
+    const msg = data?.detail?.message || data?.message;
+    if (typeof msg === 'string' && msg.trim()) {
+      return msg;
+    }
+  }
+  return 'Failed to extract text';
+}
 
 export function MediaView({
   onClose,
@@ -68,11 +100,39 @@ export function MediaView({
   const [isLensLoading, setIsLensLoading] = useState(false);
   const [lensData, setLensData] = useState<OCRExtractData | null>(null);
   const [lensError, setLensError] = useState<string | null>(null);
+  const [isOCRAvailable, setIsOCRAvailable] = useState(true);
   const activeImageIdRef = useRef<string | null>(null);
   const requestIdRef = useRef(0);
+  const ocrAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (type !== 'image') return;
+    let cancelled = false;
+    Promise.resolve(fetchOCRStatus())
+      .then((resp) => {
+        if (!cancelled && resp?.data && resp.data.available === false) {
+          setIsOCRAvailable(false);
+        }
+      })
+      .catch(() => {
+        // Keep Lens enabled if status check fails transiently
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [type]);
+
+  useEffect(() => {
+    return () => {
+      ocrAbortRef.current?.abort();
+      ocrAbortRef.current = null;
+    };
+  }, []);
 
   // Turn off lens and clear OCR state
   const turnOffLens = useCallback(() => {
+    ocrAbortRef.current?.abort();
+    ocrAbortRef.current = null;
     setIsLensActive(false);
     setLensData(null);
     setLensError(null);
@@ -83,6 +143,10 @@ export function MediaView({
 
   const fetchLensOCR = useCallback(async (imgId?: string, imgPath?: string) => {
     if (!imgId && !imgPath) return;
+    ocrAbortRef.current?.abort();
+    const controller = new AbortController();
+    ocrAbortRef.current = controller;
+
     const fetchTargetKey = imgId || imgPath || '';
     activeImageIdRef.current = fetchTargetKey;
     const currentRequestId = ++requestIdRef.current;
@@ -90,10 +154,13 @@ export function MediaView({
     setLensError(null);
     setIsLensLoading(true);
     try {
-      const resp = await extractImageOCR({
-        image_id: imgId,
-        image_path: imgPath,
-      });
+      const resp = await extractImageOCR(
+        {
+          image_id: imgId,
+          image_path: imgPath,
+        },
+        { signal: controller.signal },
+      );
       // Guard against race conditions: only update if this is still the active image and request
       if (
         activeImageIdRef.current === fetchTargetKey &&
@@ -106,12 +173,15 @@ export function MediaView({
         }
       }
     } catch (err) {
+      if (isAbortError(err)) {
+        return;
+      }
       console.error('Failed to extract text for Lens:', err);
       if (
         activeImageIdRef.current === fetchTargetKey &&
         requestIdRef.current === currentRequestId
       ) {
-        setLensError('Failed to extract text');
+        setLensError(getOCRErrorMessage(err));
       }
     } finally {
       if (
@@ -132,22 +202,22 @@ export function MediaView({
   const handleToggleLens = useCallback(() => {
     if (isLensActive) {
       turnOffLens();
-    } else {
+    } else if (isOCRAvailable) {
       setIsLensActive(true);
       if (currentImage) {
         fetchLensOCR(currentImage.id, currentImage.path);
       }
     }
-  }, [isLensActive, currentImage, fetchLensOCR, turnOffLens]);
+  }, [isLensActive, isOCRAvailable, currentImage, fetchLensOCR, turnOffLens]);
 
   const handleOpenLens = useCallback(() => {
-    if (!isLensActive) {
+    if (!isLensActive && isOCRAvailable) {
       setIsLensActive(true);
       if (currentImage) {
         fetchLensOCR(currentImage.id, currentImage.path);
       }
     }
-  }, [isLensActive, currentImage, fetchLensOCR]);
+  }, [isLensActive, isOCRAvailable, currentImage, fetchLensOCR]);
 
   // Track active image key to deactivate lens when switching images
   const currentImageKey = currentImage
@@ -346,6 +416,8 @@ export function MediaView({
         type={type}
         onOpenOCR={type === 'image' ? handleToggleLens : undefined}
         isLensActive={isLensActive}
+        isOCRDisabled={!isOCRAvailable}
+        ocrUnavailableReason="OCR engine is unavailable on this system"
       />
 
       <ConfirmDialog
@@ -468,6 +540,8 @@ export function MediaView({
         currentIndex={currentViewIndex}
         totalImages={totalImages}
         onOpenOCR={type === 'image' ? handleOpenLens : undefined}
+        isOCRDisabled={!isOCRAvailable}
+        ocrUnavailableReason="OCR engine is unavailable on this system"
       />
     </div>
   );

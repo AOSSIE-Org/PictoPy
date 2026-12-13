@@ -133,7 +133,7 @@ PictoPy includes an interactive on-device Optical Character Recognition (OCR) Le
 Unlike heavy deep-learning workflows that require downloading hundreds of megabytes of neural network weights, PictoPy's OCR architecture leverages built-in, hardware-accelerated text recognition engines already shipped with the user's operating system:
 
 - **macOS**: Built-in **Apple Vision Framework** (`Vision.VNRecognizeTextRequest`), utilizing the Apple Neural Engine and GPU for offline, on-device text recognition.
-- **Windows**: Built-in **Windows Media OCR** (`winsdk.windows.media.ocr.OcrEngine`), using the user's active system language packs.
+- **Windows**: Built-in **Windows Media OCR** (`Windows.Media.Ocr.OcrEngine` invoked via Windows PowerShell), using the user's active system language packs with no extra Python packages.
 - **Debian / Linux**: Runs on-device ONNX extraction via **RapidOCR** (`_extract_rapidocr`, using the `rapidocr-onnxruntime` dependency), which also serves as an automatic fallback when native engines fail on macOS or Windows. Engine availability is managed through a modular engine status inspector (`GET /ocr/status`), enabling graceful feature availability without external network dependencies.
 
 ### Ephemeral In-Memory Execution

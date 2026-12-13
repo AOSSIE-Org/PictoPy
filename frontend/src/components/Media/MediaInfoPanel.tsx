@@ -23,6 +23,8 @@ interface MediaInfoPanelProps {
   currentIndex: number;
   totalImages: number;
   onOpenOCR?: () => void;
+  isOCRDisabled?: boolean;
+  ocrUnavailableReason?: string;
 }
 
 export const MediaInfoPanel: React.FC<MediaInfoPanelProps> = ({
@@ -32,6 +34,8 @@ export const MediaInfoPanel: React.FC<MediaInfoPanelProps> = ({
   currentIndex,
   totalImages,
   onOpenOCR,
+  isOCRDisabled = false,
+  ocrUnavailableReason,
 }) => {
   const [showAllTags, setShowAllTags] = React.useState(false);
 
@@ -226,9 +230,23 @@ export const MediaInfoPanel: React.FC<MediaInfoPanelProps> = ({
                   <button
                     type="button"
                     onClick={onOpenOCR}
-                    className="mt-0.5 flex cursor-pointer items-center gap-1 text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                    disabled={isOCRDisabled}
+                    title={
+                      isOCRDisabled
+                        ? ocrUnavailableReason || 'OCR is unavailable'
+                        : undefined
+                    }
+                    className={`mt-0.5 flex items-center gap-1 text-xs font-medium ${
+                      isOCRDisabled
+                        ? 'cursor-not-allowed text-gray-400 dark:text-white/40'
+                        : 'cursor-pointer text-indigo-600 hover:underline dark:text-indigo-400'
+                    }`}
                   >
-                    <span>Extract & copy text</span>
+                    <span>
+                      {isOCRDisabled
+                        ? ocrUnavailableReason || 'OCR unavailable'
+                        : 'Extract & copy text'}
+                    </span>
                   </button>
                 </div>
               </div>

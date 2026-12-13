@@ -223,51 +223,46 @@ def test_rapidocr_engine_integration():
 
 
 def test_apple_vision_detection_and_extraction(temp_image):
-    """Test macOS Apple Vision availability check and text extraction."""
+    """Test macOS Apple Vision availability check and osascript extraction."""
     from unittest.mock import MagicMock, patch
     from app.utils.ocr import _extract_apple_vision, is_apple_vision_available
 
-    with patch("sys.platform", "darwin"), patch(
-        "importlib.util.find_spec", return_value=True
+    with (
+        patch("sys.platform", "darwin"),
+        patch(
+            "app.utils.ocr._get_macos_osascript_path",
+            return_value="/usr/bin/osascript",
+        ),
     ):
         assert is_apple_vision_available() is True
+
+    with (
+        patch("sys.platform", "darwin"),
+        patch("app.utils.ocr._get_macos_osascript_path", return_value=None),
+    ):
+        assert is_apple_vision_available() is False
 
     with patch("sys.platform", "linux"):
         assert is_apple_vision_available() is False
 
-    mock_candidate = MagicMock()
-    mock_candidate.string.return_value = "Apple Vision Text"
-    mock_candidate.confidence.return_value = 0.99
-
-    mock_obs = MagicMock()
-    mock_obs.topCandidates_.return_value = [mock_candidate]
-    mock_bbox = MagicMock()
-    mock_bbox.origin.x = 0.1
-    mock_bbox.origin.y = 0.2
-    mock_bbox.size.width = 0.5
-    mock_bbox.size.height = 0.3
-    mock_obs.boundingBox.return_value = mock_bbox
-
-    mock_request = MagicMock()
-    mock_request.results.return_value = [mock_obs]
-
-    mock_vision = MagicMock()
-    mock_vision.VNRecognizeTextRequest.alloc().init.return_value = mock_request
-
-    mock_handler = MagicMock()
-    mock_handler.performRequests_error_.return_value = (True, None)
-    mock_vision.VNImageRequestHandler.alloc().initWithURL_options_.return_value = (
-        mock_handler
-    )
-
-    mock_foundation = MagicMock()
-
-    modules = {
-        "Vision": mock_vision,
-        "Foundation": mock_foundation,
+    payload = {
+        "lines": [
+            {
+                "text": "Apple Vision Text",
+                "confidence": 0.99,
+                "bbox": {"x": 0.1, "y": 0.2, "width": 0.5, "height": 0.3},
+            }
+        ]
     }
+    mock_proc = MagicMock(returncode=0, stdout=json.dumps(payload), stderr="")
 
-    with patch.dict("sys.modules", modules):
+    with (
+        patch(
+            "app.utils.ocr._get_macos_osascript_path",
+            return_value="/usr/bin/osascript",
+        ),
+        patch("app.utils.ocr.subprocess.run", return_value=mock_proc) as mock_run,
+    ):
         text, lines = _extract_apple_vision(temp_image)
         assert text == "Apple Vision Text"
         assert len(lines) == 1
@@ -276,7 +271,13 @@ def test_apple_vision_detection_and_extraction(temp_image):
         assert lines[0]["box"] is not None
         assert len(lines[0]["box"]) == 4
 
-        mock_handler.performRequests_error_.return_value = (False, "Vision NSError")
+        run_kwargs = mock_run.call_args.kwargs
+        assert run_kwargs["env"]["PICTOPY_OCR_IMAGE_PATH"] == os.path.normpath(
+            os.path.abspath(temp_image)
+        )
+
+        mock_fail = MagicMock(returncode=1, stdout="", stderr="Vision NSError")
+        mock_run.return_value = mock_fail
         with pytest.raises(RuntimeError, match="Vision NSError"):
             _extract_apple_vision(temp_image)
 
@@ -357,67 +358,71 @@ def test_rapidocr_preprocessing_bgr_transparency_and_grayscale():
 
 
 def test_windows_ocr_detection_and_extraction(temp_image):
-    """Test Windows Media OCR availability check and text extraction."""
-    from unittest.mock import AsyncMock, MagicMock, patch
+    """Test Windows Media OCR availability check and PowerShell extraction."""
+    import base64
+    from unittest.mock import MagicMock, patch
     from app.utils.ocr import _extract_windows_ocr, is_windows_ocr_available
 
-    with patch("sys.platform", "win32"), patch(
-        "importlib.util.find_spec", return_value=True
+    ps_path = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+    with (
+        patch("sys.platform", "win32"),
+        patch("app.utils.ocr._get_windows_powershell_path", return_value=ps_path),
     ):
         assert is_windows_ocr_available() is True
+
+    with (
+        patch("sys.platform", "win32"),
+        patch("app.utils.ocr._get_windows_powershell_path", return_value=None),
+    ):
+        assert is_windows_ocr_available() is False
 
     with patch("sys.platform", "linux"):
         assert is_windows_ocr_available() is False
 
-    mock_word = MagicMock()
-    mock_word.bounding_rect.x = 10
-    mock_word.bounding_rect.y = 20
-    mock_word.bounding_rect.width = 100
-    mock_word.bounding_rect.height = 30
-
-    mock_line = MagicMock()
-    mock_line.text = "Windows Recognized Text"
-    mock_line.words = [mock_word]
-    mock_result = MagicMock()
-    mock_result.lines = [mock_line]
-
-    mock_ocr_instance = MagicMock()
-    mock_ocr_instance.recognize_async = AsyncMock(return_value=mock_result)
-
-    mock_ocr_mod = MagicMock()
-    mock_ocr_mod.OcrEngine.try_create_from_user_profile_languages.return_value = (
-        mock_ocr_instance
-    )
-
-    mock_file = MagicMock()
-    mock_file.open_async = AsyncMock(return_value=MagicMock())
-    mock_storage = MagicMock()
-    mock_storage.StorageFile.get_file_from_path_async = AsyncMock(
-        return_value=mock_file
-    )
-
-    mock_decoder = MagicMock()
-    mock_decoder.get_software_bitmap_async = AsyncMock(return_value=MagicMock())
-    mock_imaging = MagicMock()
-    mock_imaging.BitmapDecoder.create_async = AsyncMock(return_value=mock_decoder)
-
-    modules = {
-        "winsdk": MagicMock(),
-        "winsdk.windows": MagicMock(),
-        "winsdk.windows.graphics": MagicMock(),
-        "winsdk.windows.graphics.imaging": mock_imaging,
-        "winsdk.windows.media": MagicMock(),
-        "winsdk.windows.media.ocr": mock_ocr_mod,
-        "winsdk.windows.storage": mock_storage,
+    payload = {
+        "lines": [
+            {
+                "text": "Windows Recognized Text",
+                "bounds": {"min_x": 10.0, "min_y": 20.0, "max_x": 110.0, "max_y": 50.0},
+            }
+        ]
     }
+    mock_proc = MagicMock(returncode=0, stdout=json.dumps(payload), stderr="")
 
-    with patch.dict("sys.modules", modules):
+    with (
+        patch("app.utils.ocr._get_windows_powershell_path", return_value=ps_path),
+        patch("app.utils.ocr.subprocess.run", return_value=mock_proc) as mock_run,
+    ):
         text, lines = _extract_windows_ocr(temp_image)
         assert text == "Windows Recognized Text"
         assert len(lines) == 1
         assert lines[0]["text"] == "Windows Recognized Text"
         assert lines[0]["confidence"] == 1.0
         assert lines[0]["box"] == [10, 20, 100, 30]
+
+        cmd = mock_run.call_args.args[0]
+        assert cmd[0] == ps_path
+        assert "-EncodedCommand" in cmd
+        encoded = cmd[cmd.index("-EncodedCommand") + 1]
+        decoded_script = base64.b64decode(encoded).decode("utf-16-le")
+        assert "Windows.Media.Ocr.OcrEngine" in decoded_script
+
+        # PowerShell ConvertTo-Json can serialize a 1-element array as a single dict
+        single_dict_payload = {"lines": payload["lines"][0]}
+        mock_run.return_value = MagicMock(
+            returncode=0, stdout=json.dumps(single_dict_payload), stderr=""
+        )
+        single_text, single_lines = _extract_windows_ocr(temp_image)
+        assert single_text == "Windows Recognized Text"
+        assert len(single_lines) == 1
+
+        mock_run.return_value = MagicMock(
+            returncode=2,
+            stdout="",
+            stderr="No user profile OCR languages available in Windows",
+        )
+        with pytest.raises(RuntimeError, match="No user profile OCR languages"):
+            _extract_windows_ocr(temp_image)
 
 
 def test_native_engine_fallback_to_rapidocr(temp_image):
@@ -493,3 +498,110 @@ def test_extract_with_image_id_only(temp_image):
     data = response.json()
     assert data["success"] is True
     assert data["data"]["image_id"] == test_image_id
+
+
+def test_rapidocr_unavailable_when_models_missing(tmp_path):
+    """is_rapidocr_available must return False if config.yaml or .onnx models are absent."""
+    from unittest.mock import MagicMock, patch
+
+    from app.utils.ocr import is_rapidocr_available
+
+    empty_pkg = tmp_path / "rapidocr_onnxruntime"
+    empty_pkg.mkdir()
+    mock_spec = MagicMock(submodule_search_locations=[str(empty_pkg)], origin=None)
+
+    with (
+        patch("importlib.util.find_spec", return_value=mock_spec),
+        patch("app.utils.ocr.USER_DATA_MODELS", str(tmp_path / "user_models")),
+    ):
+        assert is_rapidocr_available() is False
+
+        (empty_pkg / "config.yaml").write_text("Global: {}", encoding="utf-8")
+        assert is_rapidocr_available() is False
+
+
+def test_windows_ocr_script_handles_max_dimension_and_pixel_format():
+    """Windows PowerShell OCR script must scale oversized images and enforce Bgra8."""
+    from app.utils.ocr import _WINDOWS_OCR_SCRIPT
+
+    assert "MaxImageDimension" in _WINDOWS_OCR_SCRIPT
+    assert "BitmapTransform" in _WINDOWS_OCR_SCRIPT
+    assert "BitmapPixelFormat]::Bgra8" in _WINDOWS_OCR_SCRIPT
+    assert "$decoder.PixelWidth" in _WINDOWS_OCR_SCRIPT
+    assert "$decoder.OrientedPixelWidth" in _WINDOWS_OCR_SCRIPT
+
+
+def test_native_ocr_subprocess_timeout_and_invalid_json(temp_image):
+    """Subprocess timeouts and malformed JSON raise descriptive RuntimeErrors."""
+    import subprocess
+    from unittest.mock import MagicMock, patch
+
+    from app.utils.ocr import _run_native_ocr_subprocess
+
+    with (
+        patch(
+            "app.utils.ocr.subprocess.run",
+            side_effect=subprocess.TimeoutExpired(cmd=["test"], timeout=60),
+        ),
+        pytest.raises(RuntimeError, match="timed out"),
+    ):
+        _run_native_ocr_subprocess(["test"], temp_image)
+
+    with (
+        patch(
+            "app.utils.ocr.subprocess.run",
+            return_value=MagicMock(returncode=0, stdout="not-json", stderr=""),
+        ),
+        pytest.raises(RuntimeError, match="Invalid JSON"),
+    ):
+        _run_native_ocr_subprocess(["test"], temp_image)
+
+
+def test_extract_text_in_memory_cache(temp_image):
+    """Repeated extraction on an unchanged image reuses the in-memory LRU cache."""
+    from unittest.mock import patch
+
+    from app.utils.ocr import _ocr_result_cache, extract_text_from_image
+
+    _ocr_result_cache.clear()
+    with (
+        patch(
+            "app.utils.ocr.get_ocr_engine_status",
+            return_value={"active_engine": "rapid_ocr"},
+        ),
+        patch(
+            "app.utils.ocr._extract_rapidocr",
+            return_value=(
+                "Cached Text",
+                [{"text": "Cached Text", "confidence": 0.9, "box": [0, 0, 10, 10]}],
+            ),
+        ) as mock_extract,
+    ):
+        first = extract_text_from_image(temp_image)
+        second = extract_text_from_image(temp_image)
+
+    assert mock_extract.call_count == 1
+    assert first == second
+
+
+def test_live_native_os_ocr_smoke(temp_image):
+    """Exercise native OS OCR scripts on real Windows or macOS hosts."""
+    import sys
+
+    from app.utils.ocr import _extract_apple_vision, _extract_windows_ocr
+
+    if sys.platform == "win32":
+        try:
+            text, lines = _extract_windows_ocr(temp_image)
+        except RuntimeError as exc:
+            if "No user profile OCR languages available" in str(exc):
+                pytest.skip("No Windows OCR language pack installed on runner")
+            raise
+        assert isinstance(text, str)
+        assert isinstance(lines, list)
+    elif sys.platform == "darwin":
+        text, lines = _extract_apple_vision(temp_image)
+        assert isinstance(text, str)
+        assert isinstance(lines, list)
+    else:
+        pytest.skip("Native OS OCR smoke test applies only to Windows and macOS")

@@ -24,6 +24,8 @@ interface MediaViewControlsProps {
   type?: string;
   onOpenOCR?: () => void;
   isLensActive?: boolean;
+  isOCRDisabled?: boolean;
+  ocrUnavailableReason?: string;
 }
 
 /** Control buttons for the full-screen media viewer. */
@@ -40,6 +42,8 @@ export const MediaViewControls: React.FC<MediaViewControlsProps> = ({
   type = 'image',
   onOpenOCR,
   isLensActive = false,
+  isOCRDisabled = false,
+  ocrUnavailableReason,
 }) => {
   return (
     <div className="absolute top-4 right-4 z-50 flex items-center gap-3">
@@ -79,13 +83,22 @@ export const MediaViewControls: React.FC<MediaViewControlsProps> = ({
       {type === 'image' && onOpenOCR && (
         <button
           onClick={onOpenOCR}
-          className={`cursor-pointer rounded-full p-2.5 transition-all duration-200 ${
-            isLensActive
-              ? 'bg-sky-500 text-white shadow-lg ring-2 ring-sky-400 hover:bg-sky-600'
-              : 'bg-white/80 text-gray-700 shadow-md hover:bg-white hover:text-black dark:bg-black/50 dark:text-white/90 dark:shadow-none dark:hover:bg-black/20 dark:hover:text-white'
+          disabled={isOCRDisabled}
+          className={`rounded-full p-2.5 transition-all duration-200 ${
+            isOCRDisabled
+              ? 'cursor-not-allowed bg-white/40 text-gray-400 opacity-60 dark:bg-black/30 dark:text-white/40'
+              : isLensActive
+                ? 'cursor-pointer bg-sky-500 text-white shadow-lg ring-2 ring-sky-400 hover:bg-sky-600'
+                : 'cursor-pointer bg-white/80 text-gray-700 shadow-md hover:bg-white hover:text-black dark:bg-black/50 dark:text-white/90 dark:shadow-none dark:hover:bg-black/20 dark:hover:text-white'
           }`}
           aria-label={isLensActive ? 'Close Lens' : 'Lens Text Selection'}
-          title={isLensActive ? 'Close Lens' : 'Lens Text Selection'}
+          title={
+            isOCRDisabled
+              ? ocrUnavailableReason || 'OCR is unavailable'
+              : isLensActive
+                ? 'Close Lens'
+                : 'Lens Text Selection'
+          }
         >
           <ScanText className="h-5 w-5" />
         </button>
