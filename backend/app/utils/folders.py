@@ -5,9 +5,7 @@ from typing import Dict, List, Optional, Tuple
 from fastapi import HTTPException, status
 from app.database.folders import (
     FolderData,
-    db_insert_folders_batch,
-    db_get_folder_ids_by_paths,
-    db_update_parent_ids_for_subtree,
+    db_insert_folder_tree,
     db_delete_folders_batch,
 )
 from app.schemas.folders import ErrorResponse
@@ -23,9 +21,9 @@ def folder_util_add_folder_tree(
     taggingCompleted: Optional[bool] = None,
 ) -> Tuple[str, Dict[str, Tuple[str, Optional[str]]]]:
     """
-    Recursively collect folder data and insert all folders in a single database transaction.
-    All folders are initially inserted with NULL parent_id, which is updated after insertion.
-    Returns the root folder's UUID and the folder map (containing folder_id and parent_id).
+    Recursively collect folder data beneath root_path and atomically insert rows
+    and parent links in a single transaction.
+    Returns the root folder's persisted UUID and the remapped folder map.
     """
     root_path = os.path.abspath(root_path)
     folders_data: List[FolderData] = []
@@ -57,27 +55,7 @@ def folder_util_add_folder_tree(
             )
         )
 
-    db_insert_folders_batch(folders_data)
-
-    # INSERT OR IGNORE preserves the existing folder_id for already-tracked
-    # subfolders, so remap children onto persisted IDs before linking parents.
-    persisted_ids = db_get_folder_ids_by_paths(list(folder_map.keys()))
-    if persisted_ids:
-        for folder_path in list(folder_map.keys()):
-            generated_id, existing_parent = folder_map[folder_path]
-            actual_id = persisted_ids.get(folder_path, generated_id)
-            if folder_path == root_path:
-                actual_parent = existing_parent
-            else:
-                parent_path = os.path.dirname(folder_path)
-                actual_parent = (
-                    folder_map[parent_path][0]
-                    if parent_path in folder_map
-                    else existing_parent
-                )
-            folder_map[folder_path] = (actual_id, actual_parent)
-
-    return folder_map[root_path][0], folder_map
+    return db_insert_folder_tree(root_path, folders_data, folder_map)
 
 
 def folder_util_get_filesystem_direct_child_folders(folder_path: str) -> List[str]:
@@ -171,16 +149,13 @@ def folder_util_add_multiple_folder_trees(
 
     for folder_path in folders_to_add:
         try:
-            # Add each new folder tree (including its subdirectories)
+            # Atomically insert folder tree and link parent IDs
             root_folder_id, folder_map = folder_util_add_folder_tree(
                 root_path=folder_path,
                 parent_folder_id=parent_folder_id,
                 AI_Tagging=False,  # Default to False for new folders
                 taggingCompleted=False,
             )
-
-            # Update parent IDs for the new folder tree
-            db_update_parent_ids_for_subtree(folder_path, folder_map)
 
             # Add all folders from the folder_map as (folder_id, folder_path) tuples
             for folder_path_in_map, (folder_id_in_map, _) in folder_map.items():

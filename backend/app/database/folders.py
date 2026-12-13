@@ -3,6 +3,7 @@ import os
 import uuid
 from typing import List, Tuple, Dict, Optional
 from app.config.settings import DATABASE_PATH
+from app.database.images import SQLITE_ID_CHUNK
 from app.logging.setup_logging import get_logger
 
 # Initialize logger
@@ -54,6 +55,18 @@ def db_create_folders_table() -> None:
             conn.close()
 
 
+def db_insert_folders_rows(
+    cursor: sqlite3.Cursor, folders_data: List[FolderData]
+) -> None:
+    """Insert folder rows using INSERT OR IGNORE on an existing cursor."""
+    if not folders_data:
+        return
+    cursor.executemany(
+        """INSERT OR IGNORE INTO folders (folder_id, folder_path, parent_folder_id, last_modified_time, AI_Tagging, taggingCompleted) VALUES (?, ?, ?, ?, ?, ?)""",
+        folders_data,
+    )
+
+
 def db_insert_folders_batch(folders_data: List[FolderData]) -> None:
     """
     Insert multiple folders in a single database transaction.
@@ -64,10 +77,7 @@ def db_insert_folders_batch(folders_data: List[FolderData]) -> None:
     cursor = conn.cursor()
 
     try:
-        cursor.executemany(
-            """INSERT OR IGNORE INTO folders (folder_id, folder_path, parent_folder_id, last_modified_time, AI_Tagging, taggingCompleted) VALUES (?, ?, ?, ?, ?, ?)""",
-            folders_data,
-        )
+        db_insert_folders_rows(cursor, folders_data)
         conn.commit()
     except sqlite3.Error as e:
         logger.error(f"Error inserting folders batch: {e}")
@@ -265,6 +275,22 @@ def db_delete_folder(folder_path: FolderPath) -> None:
         conn.close()
 
 
+def db_apply_parent_ids_for_subtree(
+    cursor: sqlite3.Cursor, folder_map: FolderMap
+) -> None:
+    """Set parent_folder_id for mapped rows whose parent_folder_id is still NULL."""
+    for folder_path, (_folder_id, parent_id) in folder_map.items():
+        if parent_id:
+            cursor.execute(
+                """
+                UPDATE folders
+                SET parent_folder_id = ?
+                WHERE folder_path = ? AND parent_folder_id IS NULL
+                """,
+                (parent_id, folder_path),
+            )
+
+
 def db_update_parent_ids_for_subtree(
     root_folder_path: FolderPath, folder_map: FolderMap
 ) -> None:
@@ -277,19 +303,51 @@ def db_update_parent_ids_for_subtree(
     cursor = conn.cursor()
     try:
         cursor.execute("PRAGMA foreign_keys = ON;")
-        for folder_path, (folder_id, parent_id) in folder_map.items():
-            if parent_id:
-                cursor.execute(
-                    """
-                    UPDATE folders
-                    SET parent_folder_id = ?
-                    WHERE folder_path = ? AND parent_folder_id IS NULL
-                    """,
-                    (parent_id, folder_path),
-                )
+        db_apply_parent_ids_for_subtree(cursor, folder_map)
         conn.commit()
     except sqlite3.Error as e:
         logger.error(f"Error updating parent IDs for subtree: {e}")
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def db_insert_folder_tree(
+    root_path: FolderPath,
+    folders_data: List[FolderData],
+    folder_map: FolderMap,
+) -> Tuple[FolderId, FolderMap]:
+    """Atomically insert folder rows, resolve persisted IDs, and link parents."""
+    abs_root = os.path.abspath(root_path)
+    conn = sqlite3.connect(DATABASE_PATH)
+    cursor = conn.cursor()
+    try:
+        cursor.execute("PRAGMA foreign_keys = ON;")
+        db_insert_folders_rows(cursor, folders_data)
+
+        # INSERT OR IGNORE keeps existing folder_ids for already-tracked subfolders;
+        # resolve persisted IDs on the same connection before updating parent links.
+        persisted_ids = db_fetch_folder_ids_by_paths(cursor, list(folder_map.keys()))
+        remapped_map: FolderMap = {}
+        for folder_path, (generated_id, existing_parent) in folder_map.items():
+            actual_id = persisted_ids.get(folder_path, generated_id)
+            if folder_path == abs_root:
+                actual_parent = existing_parent
+            else:
+                parent_path = os.path.dirname(folder_path)
+                actual_parent = (
+                    remapped_map[parent_path][0]
+                    if parent_path in remapped_map
+                    else existing_parent
+                )
+            remapped_map[folder_path] = (actual_id, actual_parent)
+
+        db_apply_parent_ids_for_subtree(cursor, remapped_map)
+        conn.commit()
+        return remapped_map[abs_root][0], remapped_map
+    except (sqlite3.Error, KeyError) as e:
+        logger.error(f"Error inserting folder tree: {e}")
         conn.rollback()
         raise
     finally:
@@ -388,26 +446,42 @@ def db_disable_ai_tagging_batch(folder_ids: List[FolderId]) -> int:
     return db_update_ai_tagging_batch(folder_ids, False)
 
 
-def _path_prefix_bounds(root_path: str) -> Tuple[str, str, str]:
-    """Return exact root path plus POSIX and Windows child prefixes ending with a separator."""
-    if not (root_path.startswith("/") or (len(root_path) >= 2 and root_path[1] == ":")):
+def db_path_prefix_bounds(root_path: str) -> Tuple[str, str, str]:
+    """Return exact root path plus separator-bounded child prefixes."""
+    is_drive_path = (
+        len(root_path) >= 2
+        and root_path[0].isalpha()
+        and root_path[1] == ":"
+        and (len(root_path) == 2 or root_path[2] in ("/", "\\"))
+    )
+    is_windows = os.name == "nt" or is_drive_path
+    if not (root_path.startswith("/") or is_drive_path):
         root_path = os.path.abspath(root_path)
-    normalized = root_path.rstrip("/\\")
+
+    if is_windows:
+        normalized = root_path.rstrip("/\\")
+        if not normalized:
+            root_only = root_path[:1] or os.sep
+            return root_only, root_only, root_only
+        if (
+            len(normalized) == 2
+            and normalized[1] == ":"
+            and root_path.endswith(("/", "\\"))
+        ):
+            return root_path, normalized + "/", normalized + "\\"
+        return normalized, normalized + "/", normalized + "\\"
+
+    # On POSIX, backslash is a literal filename character, so strip only '/'.
+    normalized = root_path.rstrip("/")
     if not normalized:
-        root_only = root_path[:1] or os.sep
-        return root_only, root_only, root_only
-    if (
-        len(normalized) == 2
-        and normalized[1] == ":"
-        and root_path.endswith(("/", "\\"))
-    ):
-        return root_path, normalized + "/", normalized + "\\"
-    return normalized, normalized + "/", normalized + "\\"
+        return "/", "/", "/"
+    posix_prefix = normalized + "/"
+    return normalized, posix_prefix, posix_prefix
 
 
 def db_get_folder_ids_by_path_prefix(root_path: str) -> List[FolderIdPath]:
     """Get all folder IDs and paths equal to or nested beneath root_path."""
-    exact_root, posix_prefix, win_prefix = _path_prefix_bounds(root_path)
+    exact_root, posix_prefix, win_prefix = db_path_prefix_bounds(root_path)
     conn = sqlite3.connect(DATABASE_PATH)
     cursor = conn.cursor()
 
@@ -435,11 +509,31 @@ def db_get_folder_ids_by_path_prefix(root_path: str) -> List[FolderIdPath]:
         conn.close()
 
 
+def db_fetch_folder_ids_by_paths(
+    cursor: sqlite3.Cursor, folder_paths: List[FolderPath]
+) -> Dict[FolderPath, FolderId]:
+    """Fetch folder_path -> folder_id mappings in chunks bounded by SQLITE_ID_CHUNK."""
+    if not folder_paths:
+        return {}
+
+    abs_paths = list(dict.fromkeys(os.path.abspath(path) for path in folder_paths))
+    path_to_id: Dict[FolderPath, FolderId] = {}
+    for start in range(0, len(abs_paths), SQLITE_ID_CHUNK):
+        chunk = abs_paths[start : start + SQLITE_ID_CHUNK]
+        placeholders = ",".join("?" * len(chunk))
+        cursor.execute(
+            f"SELECT folder_path, folder_id FROM folders WHERE folder_path IN ({placeholders})",
+            chunk,
+        )
+        path_to_id.update(dict(cursor.fetchall()))
+    return path_to_id
+
+
 def db_get_folder_ids_by_paths(
     folder_paths: List[FolderPath],
 ) -> Dict[FolderPath, FolderId]:
     """
-    Get folder IDs for multiple folder paths in a single database query.
+    Get folder IDs for multiple folder paths in chunked database queries.
 
     Args:
         folder_paths: List of folder paths to look up
@@ -454,23 +548,7 @@ def db_get_folder_ids_by_paths(
     cursor = conn.cursor()
 
     try:
-        # Convert all paths to absolute paths
-        abs_paths = [os.path.abspath(path) for path in folder_paths]
-
-        # Create placeholders for the IN clause
-        placeholders = ",".join("?" * len(abs_paths))
-
-        cursor.execute(
-            f"SELECT folder_path, folder_id FROM folders WHERE folder_path IN ({placeholders})",
-            abs_paths,
-        )
-
-        results = cursor.fetchall()
-
-        # Create a mapping from folder_path to folder_id
-        path_to_id = {folder_path: folder_id for folder_path, folder_id in results}
-
-        return path_to_id
+        return db_fetch_folder_ids_by_paths(cursor, folder_paths)
     finally:
         conn.close()
 
