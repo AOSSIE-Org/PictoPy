@@ -424,6 +424,14 @@ def image_util_prepare_image_records(
     return image_records
 
 
+def _is_within_folder(file_path: str, folder_real: str) -> bool:
+    try:
+        file_real = os.path.realpath(file_path)
+        return os.path.commonpath([folder_real, file_real]) == folder_real
+    except (ValueError, OSError):
+        return False
+
+
 def image_util_get_images_from_folder(
     folder_path: str, recursive: bool = True
 ) -> List[str]:
@@ -437,20 +445,25 @@ def image_util_get_images_from_folder(
         List of image file paths
     """
     image_files = []
+    folder_real = os.path.realpath(folder_path)
 
     if recursive:
         # Recursive scan using os.walk
-        for root, _, files in os.walk(folder_path):
+        for root, _, files in os.walk(folder_real):
             for file in files:
                 file_path = os.path.join(root, file)
-                if image_util_is_valid_image(file_path):
+                if _is_within_folder(file_path, folder_real) and image_util_is_valid_image(file_path):
                     image_files.append(file_path)
     else:
         # Non-recursive scan, only direct children
         try:
-            for file in os.listdir(folder_path):
-                file_path = os.path.join(folder_path, file)
-                if os.path.isfile(file_path) and image_util_is_valid_image(file_path):
+            for file in os.listdir(folder_real):
+                file_path = os.path.join(folder_real, file)
+                if (
+                    _is_within_folder(file_path, folder_real)
+                    and os.path.isfile(file_path)
+                    and image_util_is_valid_image(file_path)
+                ):
                     image_files.append(file_path)
         except OSError as e:
             logger.error(f"Error reading folder {folder_path}: {e}")
