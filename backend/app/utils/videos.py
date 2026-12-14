@@ -315,6 +315,14 @@ def video_util_prepare_video_records(
     return video_records
 
 
+def _is_within_folder(file_path: str, folder_real: str) -> bool:
+    try:
+        file_real = os.path.realpath(file_path)
+        return os.path.commonpath([folder_real, file_real]) == folder_real
+    except (ValueError, OSError):
+        return False
+
+
 def video_util_get_videos_from_folder(
     folder_path: str, recursive: bool = True
 ) -> List[str]:
@@ -328,18 +336,23 @@ def video_util_get_videos_from_folder(
         List of video file paths
     """
     video_files = []
+    folder_real = os.path.realpath(folder_path)
 
     if recursive:
-        for root, _, files in os.walk(folder_path):
+        for root, _, files in os.walk(folder_real):
             for file in files:
                 file_path = os.path.join(root, file)
-                if video_util_is_valid_video(file_path):
+                if _is_within_folder(file_path, folder_real) and video_util_is_valid_video(file_path):
                     video_files.append(file_path)
     else:
         try:
-            for file in os.listdir(folder_path):
-                file_path = os.path.join(folder_path, file)
-                if os.path.isfile(file_path) and video_util_is_valid_video(file_path):
+            for file in os.listdir(folder_real):
+                file_path = os.path.join(folder_real, file)
+                if (
+                    _is_within_folder(file_path, folder_real)
+                    and os.path.isfile(file_path)
+                    and video_util_is_valid_video(file_path)
+                ):
                     video_files.append(file_path)
         except OSError as e:
             logger.error(f"Error reading folder {folder_path}: {e}")
