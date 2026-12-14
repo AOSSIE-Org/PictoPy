@@ -162,7 +162,7 @@ const FolderManagementCard: React.FC = () => {
     null,
   );
 
-  // --- NEW: Force data refresh when window regains focus or visibility ---
+  // Refresh when the window regains focus or becomes visible again.
   useEffect(() => {
     const handleFocus = () => {
       // Invalidating targeted queries forces useLibraryProcessingStatus() and folder hooks

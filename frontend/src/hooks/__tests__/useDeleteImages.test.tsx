@@ -4,7 +4,7 @@ import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { rootReducer } from '@/app/store';
-import { useDeleteImages } from '@/hooks/useDeleteImages';
+import { useDeleteImages } from '@/hooks/useDeleteImagesAndVideos';
 import * as imagesApi from '@/api/api-functions/images';
 import { MEMORIES_QUERY_KEY } from '@/hooks/useMemories';
 

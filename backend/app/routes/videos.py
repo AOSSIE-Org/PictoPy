@@ -17,6 +17,7 @@ from app.routes.dependencies import get_state
 from app.schemas.videos import ErrorResponse, VideoData
 from app.utils.videos import (
     video_util_backfill_video_faces,
+    video_util_delete_videos,
     video_util_face_detection_enabled,
     video_util_to_video_data,
 )
@@ -401,6 +402,60 @@ def purge_frame_cache():
                 message=f"Unable to purge video frame cache: {str(e)}",
             ).model_dump(),
         )
+
+
+class DeleteVideosRequest(BaseModel):
+    video_ids: List[str]
+    delete_from_device: bool = False
+
+
+class DeleteVideosData(BaseModel):
+    deleted_ids: List[str]
+    failed_paths: List[str]
+
+
+class DeleteVideosResponse(BaseModel):
+    success: bool
+    message: str
+    data: DeleteVideosData
+
+
+@router.delete(
+    "/delete-videos",
+    response_model=DeleteVideosResponse,
+    responses={400: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
+)
+def delete_videos(request: DeleteVideosRequest) -> DeleteVideosResponse:
+    if not request.video_ids:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=ErrorResponse(
+                success=False,
+                error="Validation Error",
+                message="No video IDs provided",
+            ).model_dump(),
+        )
+
+    try:
+        result = video_util_delete_videos(request.video_ids, request.delete_from_device)
+        if not request.delete_from_device and result["failed_paths"]:
+            raise RuntimeError("Gallery-only delete rolled back; no videos removed")
+
+        return DeleteVideosResponse(
+            success=True,
+            message=f"Successfully deleted {len(result['deleted_ids'])} video(s)",
+            data=DeleteVideosData(**result),
+        )
+    except Exception as e:
+        logger.error(f"Error deleting videos: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=ErrorResponse(
+                success=False,
+                error="Internal server error",
+                message="Unable to delete videos.",
+            ).model_dump(),
+        ) from e
 
 
 class ToggleFavouriteRequest(BaseModel):

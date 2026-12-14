@@ -4,11 +4,13 @@ import { Video } from '@/types/Media';
 interface VideoState {
   videos: Video[];
   currentViewIndex: number;
+  viewRevision: number;
 }
 
 const initialState: VideoState = {
   videos: [],
   currentViewIndex: -1,
+  viewRevision: 0,
 };
 
 const videoSlice = createSlice({
@@ -24,6 +26,7 @@ const videoSlice = createSlice({
       const index = action.payload;
       if (index >= -1 && index < videoList.length) {
         state.currentViewIndex = index;
+        state.viewRevision += 1;
       } else {
         console.warn(
           `Invalid video index: ${index}. Valid range: -1 to ${
@@ -34,6 +37,7 @@ const videoSlice = createSlice({
     },
     closeVideoView(state) {
       state.currentViewIndex = -1;
+      state.viewRevision += 1;
     },
 
     updateVideoFavoriteStatus(state, action: PayloadAction<string>) {
@@ -44,9 +48,44 @@ const videoSlice = createSlice({
       }
     },
 
+    removeVideos(
+      state,
+      action: PayloadAction<{
+        ids: string[];
+        remainingVisibleCount: number;
+        viewRevision: number;
+      }>,
+    ) {
+      const { ids, remainingVisibleCount, viewRevision } = action.payload;
+      const removed = new Set(ids);
+      const { currentViewIndex } = state;
+      let removedBeforeSelection = 0;
+      state.videos = state.videos.filter((video, index) => {
+        const isRemoved = removed.has(video.id);
+        if (isRemoved && index < currentViewIndex) removedBeforeSelection += 1;
+        return !isRemoved;
+      });
+      if (!state.videos.length) {
+        state.currentViewIndex = -1;
+      } else if (viewRevision === state.viewRevision) {
+        // The original viewer may show only a subset of the library.
+        state.currentViewIndex = Math.min(
+          state.currentViewIndex,
+          remainingVisibleCount - 1,
+          state.videos.length - 1,
+        );
+      } else {
+        state.currentViewIndex = Math.min(
+          Math.max(-1, currentViewIndex - removedBeforeSelection),
+          state.videos.length - 1,
+        );
+      }
+    },
+
     clearVideos(state) {
       state.videos = [];
       state.currentViewIndex = -1;
+      state.viewRevision += 1;
     },
   },
 });
@@ -56,6 +95,7 @@ export const {
   setCurrentViewIndex,
   closeVideoView,
   updateVideoFavoriteStatus,
+  removeVideos,
   clearVideos,
 } = videoSlice.actions;
 

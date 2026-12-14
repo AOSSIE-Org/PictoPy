@@ -124,7 +124,7 @@ def _queue_post_index_tagging_sweep(index_future: Future, app_state: State) -> N
         logger.error(f"Failed to queue post-index tagging sweep: {e}")
 
 
-def post_folder_add_sequence(folder_path: str, folder_id: int):
+def post_folder_add_sequence(folder_path: str, folder_id: str):
     """
     Post-addition sequence for a folder.
     This function is called after a folder is successfully added.
@@ -136,7 +136,7 @@ def post_folder_add_sequence(folder_path: str, folder_id: int):
         folder_data = []
         folder_ids_and_paths = db_get_folder_ids_by_path_prefix(folder_path)
 
-        # Set all folders to non-recursive (False)
+        # recursive=False: the prefix match already lists every subfolder.
         for folder_id_from_db, folder_path_from_db in folder_ids_and_paths:
             folder_data.append((folder_path_from_db, folder_id_from_db, False))
 
@@ -266,18 +266,15 @@ def add_folder(request: AddFolderRequest, app_state: State = Depends(get_state))
                 f"Error: '{request.folder_path}' is not a valid directory."
             )
 
-        if (
-            not os.access(request.folder_path, os.R_OK)
-            # Uncomment the following lines if you want to check for write and execute permissions
-            # or not os.access(request.folder_path, os.W_OK)
-            # or not os.access(request.folder_path, os.X_OK)
-        ):
+        # Traversal as well as read: indexing walks the tree, and a directory
+        # that is readable but not searchable lists names and descends nowhere.
+        if not os.access(request.folder_path, os.R_OK | os.X_OK):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail=ErrorResponse(
                     success=False,
                     error="Permission denied",
-                    message="The app does not have read permission for the specified folder",
+                    message="The app does not have read and traversal permission for the specified folder",
                 ).model_dump(),
             )
 
@@ -316,10 +313,8 @@ def add_folder(request: AddFolderRequest, app_state: State = Depends(get_state))
         index_future = indexing_executor.submit(
             post_folder_add_sequence, request.folder_path, root_folder_id
         )
-        # Also queue a catch-up tagging sweep for once indexing lands. Needed
-        # because indexing and tagging are now on separate pools: if the AI
-        # pool is free, a sweep can start (and finish, finding nothing) before
-        # this folder's images are even in the DB - see the callback docstring.
+        # Indexing and tagging use separate pools, so a sweep can finish before these images
+        # reach the DB. Queue a catch-up sweep for once indexing lands.
         index_future.add_done_callback(
             lambda future: _queue_post_index_tagging_sweep(future, app_state)
         )

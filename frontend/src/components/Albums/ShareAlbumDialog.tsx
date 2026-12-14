@@ -58,6 +58,9 @@ const EXPIRY_OPTIONS = [
 
 // The backend hashes with bcrypt and refuses anything shorter.
 const MIN_PASSWORD_LENGTH = 4;
+// One year, the backend's ceiling. "Until I stop it" sends no expiry at all,
+// so it is never measured against this.
+const EXPIRES_IN_MINUTES_MAX = 525600;
 const hasNonAscii = (value: string): boolean =>
   Array.from(value).some((char) => (char.codePointAt(0) ?? 0) > 0x7f);
 const DOCS_URL =
@@ -90,6 +93,8 @@ export const ShareAlbumDialog: React.FC<ShareAlbumDialogProps> = ({
   const [selectedUrl, setSelectedUrl] = useState('');
   const [copied, setCopied] = useState(false);
   const hasNonAsciiPassword = withPassword && hasNonAscii(password);
+  const isExpiryTooLong =
+    expiry !== 'never' && Number(expiry) > EXPIRES_IN_MINUTES_MAX;
   const tunnel = useShareTunnel();
   const { url: tunnelUrl, isConnecting } = tunnel;
 
@@ -236,10 +241,8 @@ export const ShareAlbumDialog: React.FC<ShareAlbumDialogProps> = ({
     // Shares can expire while nothing is looking, so the list handed in may
     // still hold one that is gone.
     onChanged();
-    // A share made earlier is still served by whatever tunnel is up, so ask
-    // rather than assume it was a local one. The mode follows the answer:
-    // showing an internet link while the help button explains local sharing
-    // would describe the wrong thing.
+    // An earlier share is served by whatever tunnel is up, so ask instead of
+    // assuming local.
     tunnel.refresh().then((current) => {
       if (current) {
         setMode('internet');
@@ -265,13 +268,16 @@ export const ShareAlbumDialog: React.FC<ShareAlbumDialogProps> = ({
       setError('Password must contain only standard ASCII characters.');
       return;
     }
+    if (isExpiryTooLong) {
+      return;
+    }
     if (withPassword && password.trim().length < MIN_PASSWORD_LENGTH) {
       setError(`Use at least ${MIN_PASSWORD_LENGTH} characters.`);
       return;
     }
     createShareMutation.mutate({
       albumId: album.id,
-      ...(withPassword && { password: password.trim() }),
+      ...(withPassword && { password }),
     });
   };
 
@@ -562,6 +568,12 @@ export const ShareAlbumDialog: React.FC<ShareAlbumDialogProps> = ({
                     </div>
                   ))}
                 </RadioGroup>
+                {isExpiryTooLong && (
+                  <p className="text-destructive text-sm" role="alert">
+                    A share can last at most one year. Choose a shorter time, or
+                    keep sharing until you stop it.
+                  </p>
+                )}
                 <p className="text-muted-foreground text-xs">
                   Sharing always stops when PictoPy closes.
                 </p>
@@ -626,7 +638,11 @@ export const ShareAlbumDialog: React.FC<ShareAlbumDialogProps> = ({
               </Button>
               <Button
                 type="submit"
-                disabled={createShareMutation.isPending || hasNonAsciiPassword}
+                disabled={
+                  createShareMutation.isPending ||
+                  hasNonAsciiPassword ||
+                  isExpiryTooLong
+                }
               >
                 <Share2 className="mr-2 h-4 w-4" />
                 Start sharing
