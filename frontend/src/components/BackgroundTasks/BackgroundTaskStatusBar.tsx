@@ -9,10 +9,11 @@ import {
 } from '@/components/ui/tooltip';
 import { useLibraryProcessingStatus } from '@/hooks/useLibraryProcessingStatus';
 
+
 // Shown in the sidebar across routes while library tagging or indexing is active.
 export const BackgroundTaskStatusBar: React.FC = () => {
   const { phase, percentage, semanticAvailable } = useLibraryProcessingStatus();
-  const { state } = useSidebar();
+  const { state,isMobile } = useSidebar();
 
   if (phase === 'idle') return null;
 
@@ -23,7 +24,7 @@ export const BackgroundTaskStatusBar: React.FC = () => {
       : 'Step 2 of 2: Indexing folders...';
   const roundedPercentage = Math.floor(percentage);
 
-  if (state === 'collapsed') {
+  if (state === 'collapsed' && !isMobile) {
     return (
       <Tooltip>
         <TooltipTrigger asChild>
@@ -31,6 +32,7 @@ export const BackgroundTaskStatusBar: React.FC = () => {
             role="status"
             aria-live="polite"
             aria-label={`${label} ${roundedPercentage}%`}
+            tabIndex={0}
             className="bg-muted mx-auto flex size-8 flex-col items-center justify-center rounded-md p-1"
           >
             <Loader2 className="text-primary h-3.5 w-3.5 shrink-0 animate-spin" />
