@@ -368,6 +368,79 @@ describe('OCRLensOverlay and Toolbar', () => {
       fireEvent.wheel(screen.getByTestId('ocr-lens-overlay'), { deltaY: -100 });
       expect(onParentWheel).toHaveBeenCalledTimes(1);
     });
+
+    test('stops pointerdown propagation on floating Copy button while still copying selection', async () => {
+      const onParentPointerDown = jest.fn();
+      const mockCopyLine = jest.fn();
+
+      render(
+        <div
+          data-testid="zoom-viewport-mock"
+          onPointerDown={onParentPointerDown}
+        >
+          <OCRLensOverlay
+            lines={mockLines}
+            imageDimensions={{ width: 1000, height: 800 }}
+            isActive={true}
+            onCopyLine={mockCopyLine}
+          />
+        </div>,
+      );
+
+      selectTextRange(screen.getByText('Total: $42.50').firstChild!);
+      fireEvent.mouseUp(screen.getByTestId('ocr-lens-overlay'), {
+        clientX: 200,
+        clientY: 150,
+      });
+
+      const btn = await screen.findByTestId('ocr-pointer-copy-btn');
+      fireEvent.pointerDown(btn);
+      expect(onParentPointerDown).not.toHaveBeenCalled();
+
+      fireEvent.click(btn);
+      await waitFor(() =>
+        expect(mockWriteText).toHaveBeenCalledWith('Total: $42.50'),
+      );
+      expect(mockCopyLine).toHaveBeenCalledWith('Total: $42.50');
+    });
+
+    test('measures text width using Inter 500 font matching the rendered span', () => {
+      const originalCreateElement = document.createElement.bind(document);
+      const mockCtx = {
+        font: '',
+        measureText: jest.fn(() => ({ width: 120 })),
+      };
+      const uaSpy = jest
+        .spyOn(navigator, 'userAgent', 'get')
+        .mockReturnValue('Mozilla/5.0 Chrome/120.0');
+      const createSpy = jest
+        .spyOn(document, 'createElement')
+        .mockImplementation(((tagName: string) => {
+          if (tagName === 'canvas') {
+            return {
+              getContext: () => mockCtx,
+            } as unknown as HTMLCanvasElement;
+          }
+          return originalCreateElement(tagName);
+        }) as typeof document.createElement);
+
+      try {
+        renderOverlay({
+          lines: [
+            {
+              text: 'Measured Line',
+              confidence: 0.99,
+              box: [10, 20, 240, 20],
+            },
+          ],
+        });
+        expect(mockCtx.font).toBe('500 17px Inter, sans-serif');
+        expect(mockCtx.measureText).toHaveBeenCalledWith('Measured Line');
+      } finally {
+        uaSpy.mockRestore();
+        createSpy.mockRestore();
+      }
+    });
   });
 
   describe('OCRLensToolbar', () => {

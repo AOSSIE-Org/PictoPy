@@ -36,7 +36,7 @@ function getTextWidth(text: string, fontSize: number): number {
         measurementCtx = measurementCanvas.getContext('2d');
       }
       if (measurementCtx) {
-        measurementCtx.font = `${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+        measurementCtx.font = `500 ${fontSize}px Inter, sans-serif`;
         const measured = measurementCtx.measureText(text).width;
         if (measured > 0) return measured;
       }
@@ -491,6 +491,10 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
               left: `${floatingButton.x}px`,
               top: `${floatingButton.y}px`,
               transform: 'translate(-50%, -100%)',
+            }}
+            onPointerDown={(e) => {
+              // Prevent the zoomable viewport from capturing the pointer on overflowed images
+              e.stopPropagation();
             }}
             onMouseDown={(e) => {
               // Prevent clearing text selection when pressing the copy button

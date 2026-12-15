@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
@@ -62,17 +63,30 @@ def _error_detail(error: str, message: str) -> dict[str, Any]:
 
 def _is_path_in_indexed_folders(image_path: str) -> bool:
     """Verify the resolved target path resides inside an indexed folder."""
-    real_target = os.path.normcase(os.path.realpath(image_path))
+    try:
+        resolved_target = Path(os.path.realpath(image_path))
+    except (ValueError, OSError):
+        return False
+
     for folder_path in db_get_all_folders():
-        real_folder = os.path.normcase(os.path.realpath(folder_path))
         try:
-            if (
-                os.path.commonpath([real_target, real_folder]) == real_folder
-                and real_target != real_folder
+            resolved_folder = Path(os.path.realpath(folder_path))
+        except (ValueError, OSError):
+            continue
+        try:
+            folder_stat = os.stat(resolved_folder)
+        except OSError:
+            if resolved_target != resolved_folder and resolved_target.is_relative_to(
+                resolved_folder
             ):
                 return True
-        except ValueError:
             continue
+        for ancestor in resolved_target.parents:
+            try:
+                if os.path.samestat(os.stat(ancestor), folder_stat):
+                    return True
+            except OSError:
+                continue
     return False
 
 
@@ -139,9 +153,37 @@ def extract_ocr_text(request: OCRExtractRequest) -> OCRExtractResponse:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=_error_detail("Not found", "Image not found"),
             )
-        image_path = os.path.realpath(image["path"])
-    elif image_path:
-        image_path = os.path.realpath(image_path)
+        raw_stored_path = image["path"]
+        if not isinstance(raw_stored_path, str) or not raw_stored_path.strip():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=_error_detail("Not found", "Image not found"),
+            )
+        try:
+            image_path = os.path.realpath(raw_stored_path)
+        except (ValueError, OSError) as e:
+            logger.error(
+                f"Malformed stored path for image '{image_id}': {type(e).__name__}"
+            )
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=_error_detail(
+                    "Internal server error", "Failed to verify image path"
+                ),
+            )
+    elif image_path is not None:
+        if not image_path.strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=_error_detail("Bad request", "Invalid image path"),
+            )
+        try:
+            image_path = os.path.realpath(image_path)
+        except (ValueError, OSError):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=_error_detail("Bad request", "Invalid image path"),
+            )
     else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

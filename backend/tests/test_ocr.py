@@ -174,17 +174,33 @@ def test_extract_text_success_and_cache(temp_image: str) -> None:
     image_id = f"test-image-ocr-{uuid.uuid4().hex[:8]}"
     insert_test_image(image_id, temp_image)
     payload = {"image_id": image_id, "image_path": temp_image}
-    with patch(
-        "app.routes.ocr.db_get_all_folders",
-        return_value=[os.path.dirname(temp_image)],
+    stub_lines = [
+        {"text": "HELLO PICTOPY", "confidence": 0.99, "box": [20, 30, 120, 20]}
+    ]
+    with (
+        patch(
+            "app.routes.ocr.db_get_all_folders",
+            return_value=[os.path.dirname(temp_image)],
+        ),
+        patch(
+            "app.utils.ocr.get_ocr_engine_status",
+            return_value={"active_engine": "rapid_ocr"},
+        ),
+        patch("app.utils.ocr.is_rapidocr_available", return_value=True),
+        patch(
+            "app.utils.ocr._extract_rapidocr",
+            return_value=("HELLO PICTOPY", stub_lines),
+        ) as mock_extract,
     ):
         first = client.post("/ocr/extract", json=payload).json()
         repeat = client.post("/ocr/extract", json=payload).json()
     assert first["success"] is True and first["data"]["cached"] is False
-    assert first["data"]["text"] != "" and len(first["data"]["lines"]) > 0
+    assert first["data"]["text"] == "HELLO PICTOPY"
+    assert first["data"]["lines"] == stub_lines
     assert repeat["success"] is True and repeat["data"]["cached"] is True
     assert repeat["data"]["text"] == first["data"]["text"]
-    assert len(repeat["data"]["lines"]) == len(first["data"]["lines"])
+    assert repeat["data"]["lines"] == first["data"]["lines"]
+    assert mock_extract.call_count == 1
 
 
 def test_rapidocr_engine_integration(temp_image: str) -> None:
@@ -384,14 +400,85 @@ def test_native_engine_fallback_to_rapidocr(
 
 
 def test_extract_with_image_id_only(temp_image: str) -> None:
+    ocr_utils._ocr_result_cache.clear()
     image_id = f"test-image-ocr-{uuid.uuid4().hex[:8]}"
     insert_test_image(image_id, temp_image)
-    with patch(
-        "app.routes.ocr.db_get_all_folders",
-        return_value=[os.path.dirname(temp_image)],
+    stub_lines = [{"text": "ID Routed", "confidence": 0.98, "box": [10, 10, 80, 20]}]
+    with (
+        patch(
+            "app.routes.ocr.db_get_all_folders",
+            return_value=[os.path.dirname(temp_image)],
+        ),
+        patch(
+            "app.utils.ocr.get_ocr_engine_status",
+            return_value={"active_engine": "rapid_ocr"},
+        ),
+        patch("app.utils.ocr.is_rapidocr_available", return_value=True),
+        patch(
+            "app.utils.ocr._extract_rapidocr",
+            return_value=("ID Routed", stub_lines),
+        ),
     ):
         res = client.post("/ocr/extract", json={"image_id": image_id})
-    assert res.status_code == 200 and res.json()["data"]["image_id"] == image_id
+    assert res.status_code == 200
+    body = res.json()["data"]
+    assert body["image_id"] == image_id
+    assert body["text"] == "ID Routed"
+    assert body["lines"] == stub_lines
+
+
+def test_extract_handles_malformed_request_and_stored_paths(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    res_null = client.post("/ocr/extract", json={"image_path": "bad\x00path.png"})
+    assert res_null.status_code == 400
+    assert res_null.json()["detail"] == {
+        "success": False,
+        "error": "Bad request",
+        "message": "Invalid image path",
+    }
+
+    res_blank = client.post("/ocr/extract", json={"image_path": "   "})
+    assert res_blank.status_code == 400
+    assert res_blank.json()["detail"]["message"] == "Invalid image path"
+
+    malformed_stored = "stored\x00secret_path.png"
+    with patch(
+        "app.routes.ocr.db_get_image_by_id",
+        return_value={"id": "bad-db-row", "path": malformed_stored},
+    ):
+        res_stored = client.post("/ocr/extract", json={"image_id": "bad-db-row"})
+    assert res_stored.status_code == 500
+    detail = res_stored.json()["detail"]
+    assert detail == {
+        "success": False,
+        "error": "Internal server error",
+        "message": "Failed to verify image path",
+    }
+    assert malformed_stored not in detail["message"]
+    assert malformed_stored not in caplog.text
+
+
+def test_folder_containment_compares_resolved_ancestor_identities(
+    tmp_path: Path,
+) -> None:
+    from app.routes.ocr import _is_path_in_indexed_folders
+
+    real_root = tmp_path / "Photos"
+    sub_dir = real_root / "Trip"
+    sub_dir.mkdir(parents=True)
+    img_file = sub_dir / "pic.png"
+    Image.new("RGB", (10, 10), (255, 255, 255)).save(img_file)
+
+    alias_root = tmp_path / "PhotosAlias"
+    try:
+        os.symlink(real_root, alias_root)
+    except OSError:
+        pytest.skip("Symlinks are not supported in this environment")
+
+    with patch("app.routes.ocr.db_get_all_folders", return_value=[str(alias_root)]):
+        assert _is_path_in_indexed_folders(str(img_file)) is True
+        assert _is_path_in_indexed_folders(str(real_root)) is False
 
 
 def test_extract_rejects_unindexed_id_and_symlink_escapes(tmp_path: Path) -> None:
@@ -1039,6 +1126,149 @@ def test_ocr_cache_invalidates_on_same_size_and_mtime_replacement(
         replaced = ocr_utils.extract_text_from_image(str(target))
     assert replaced["cached"] is False
     assert replaced["text"] == "Second"
+    assert mock_extract.call_count == 2
+
+
+def test_ensure_rapidocr_models_resumes_partial_download(tmp_path: Path) -> None:
+    pkg_dir = tmp_path / "rapidocr_onnxruntime"
+    pkg_dir.mkdir()
+    (pkg_dir / "config.yaml").write_text("Global: {}", encoding="utf-8")
+    user_models = tmp_path / "user_models"
+
+    payload_by_url: dict[str, bytes] = {}
+    patched_models: dict[str, dict[str, str]] = {}
+    for key, spec in ocr_utils._RAPIDOCR_MODELS.items():
+        data = f"full-onnx-payload-{key}-0123456789".encode()
+        url = f"https://example.com/{spec['filename']}"
+        payload_by_url[url] = data
+        patched_models[key] = {
+            "filename": spec["filename"],
+            "url": url,
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+
+    rec_url = patched_models["rec_model_path"]["url"]
+    rec_data = payload_by_url[rec_url]
+    split_at = len(rec_data) // 2
+    observed_ranges: list[str | None] = []
+    call_phase = {"resuming": False}
+
+    class _PartialStreamResp:
+        def __init__(
+            self,
+            chunks: list[bytes],
+            *,
+            status_code: int = 200,
+            headers: dict[str, str] | None = None,
+            raise_timeout_after_first: bool = False,
+        ) -> None:
+            self._chunks = chunks
+            self.status_code = status_code
+            self.headers = headers or {}
+            self._raise_timeout_after_first = raise_timeout_after_first
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_args: object) -> bool:
+            return False
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def iter_bytes(self, chunk_size: int = 65536) -> Iterator[bytes]:
+            for idx, chunk in enumerate(self._chunks):
+                yield chunk
+                if self._raise_timeout_after_first and idx == 0:
+                    raise TimeoutError("Simulated mid-stream deadline")
+
+    class _ResumeClient:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_args: object) -> bool:
+            return False
+
+        def stream(
+            self, _method: str, url: str, headers: dict[str, str] | None = None
+        ) -> _PartialStreamResp:
+            if url == rec_url:
+                range_hdr = (headers or {}).get("Range")
+                observed_ranges.append(range_hdr)
+                if not call_phase["resuming"]:
+                    return _PartialStreamResp(
+                        [rec_data[:split_at], rec_data[split_at:]],
+                        raise_timeout_after_first=True,
+                    )
+                assert range_hdr == f"bytes={split_at}-"
+                return _PartialStreamResp(
+                    [rec_data[split_at:]],
+                    status_code=206,
+                    headers={
+                        "Content-Range": f"bytes {split_at}-{len(rec_data) - 1}/{len(rec_data)}"
+                    },
+                )
+            return _PartialStreamResp([payload_by_url[url]])
+
+    with (
+        patch("app.utils.ocr._find_rapidocr_pkg_dir", return_value=str(pkg_dir)),
+        patch("app.utils.ocr.USER_DATA_MODELS", str(user_models)),
+        patch("app.utils.ocr._RAPIDOCR_MODELS", patched_models),
+        patch("app.utils.ocr.httpx.Client", _ResumeClient),
+    ):
+        assert ocr_utils._ensure_rapidocr_models() is False
+        rec_part = user_models / f"{patched_models['rec_model_path']['filename']}.part"
+        assert rec_part.is_file() and rec_part.read_bytes() == rec_data[:split_at]
+
+        call_phase["resuming"] = True
+        assert ocr_utils._ensure_rapidocr_models() is True
+
+    assert observed_ranges == [None, f"bytes={split_at}-"]
+    assert (
+        user_models / patched_models["rec_model_path"]["filename"]
+    ).read_bytes() == rec_data
+    assert not list(user_models.glob("*.part"))
+
+
+def test_extract_skips_cache_write_when_file_changes_during_ocr(
+    tmp_path: Path,
+) -> None:
+    ocr_utils._ocr_result_cache.clear()
+    target = tmp_path / "changing.bmp"
+    Image.new("RGB", (20, 20), color=(1, 2, 3)).save(target, format="BMP")
+    replacement = tmp_path / "new.bmp"
+    Image.new("RGB", (20, 20), color=(4, 5, 6)).save(replacement, format="BMP")
+
+    calls = {"count": 0}
+
+    def _mutate_during_ocr(*_args: Any, **_kwargs: Any) -> tuple[str, list[Any]]:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            target.write_bytes(replacement.read_bytes())
+            return ("Mutated", [])
+        return ("Fresh", [])
+
+    with (
+        patch(
+            "app.utils.ocr.get_ocr_engine_status",
+            return_value={"active_engine": "rapid_ocr"},
+        ),
+        patch("app.utils.ocr.is_rapidocr_available", return_value=True),
+        patch(
+            "app.utils.ocr._extract_rapidocr",
+            side_effect=_mutate_during_ocr,
+        ) as mock_extract,
+    ):
+        first = ocr_utils.extract_text_from_image(str(target))
+        assert first["text"] == "Mutated"
+        assert len(ocr_utils._ocr_result_cache) == 0
+
+        second = ocr_utils.extract_text_from_image(str(target))
+        assert second["cached"] is False
+        assert second["text"] == "Fresh"
     assert mock_extract.call_count == 2
 
 

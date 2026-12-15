@@ -240,6 +240,68 @@ def _resolve_rapidocr_paths() -> tuple[str, dict[str, str]] | None:
     return os.path.join(pkg_dir, "config.yaml"), model_paths
 
 
+def _sha256_file(path: str) -> str:
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def _download_rapidocr_file(
+    client: httpx.Client,
+    spec: dict[str, str],
+    target_path: str,
+    dl_deadline: float,
+) -> None:
+    """Download a RapidOCR ONNX file with partial resume and SHA-256 verification."""
+    fname = spec["filename"]
+    part_path = target_path + ".part"
+
+    for _ in range(2):
+        existing_size = os.path.getsize(part_path) if os.path.isfile(part_path) else 0
+        if existing_size > 0 and _sha256_file(part_path) == spec["sha256"]:
+            os.replace(part_path, target_path)
+            return
+
+        stream_kwargs: dict[str, Any] = (
+            {"headers": {"Range": f"bytes={existing_size}-"}}
+            if existing_size > 0
+            else {}
+        )
+        with client.stream("GET", spec["url"], **stream_kwargs) as resp:
+            status_code = getattr(resp, "status_code", 200)
+            if existing_size > 0 and status_code == 416:
+                if os.path.exists(part_path):
+                    os.remove(part_path)
+                continue
+            resp.raise_for_status()
+
+            headers = getattr(resp, "headers", None)
+            content_range = headers.get("Content-Range", "") if headers else ""
+            can_resume = (
+                existing_size > 0
+                and status_code == 206
+                and (
+                    not content_range
+                    or content_range.startswith(f"bytes {existing_size}-")
+                )
+            )
+            mode = "ab" if can_resume else "wb"
+            with open(part_path, mode) as f:
+                for chunk in resp.iter_bytes(chunk_size=65536):
+                    if time.monotonic() > dl_deadline:
+                        raise TimeoutError("RapidOCR model download timed out")
+                    f.write(chunk)
+                    f.flush()
+
+        if _sha256_file(part_path) != spec["sha256"]:
+            if os.path.exists(part_path):
+                os.remove(part_path)
+            raise RuntimeError(f"SHA-256 mismatch for downloaded OCR model {fname}")
+        os.replace(part_path, target_path)
+        return
+
+    raise RuntimeError(f"Failed to download OCR model {fname}")
+
+
 def _ensure_rapidocr_models(timeout: float | None = None) -> bool:
     """Download missing RapidOCR ONNX models into USER_DATA_MODELS on demand."""
     if _resolve_rapidocr_paths() is not None:
@@ -281,29 +343,8 @@ def _ensure_rapidocr_models(timeout: float | None = None) -> bool:
                     ) or os.path.isfile(os.path.join(USER_DATA_MODELS, fname)):
                         continue
                     target_path = os.path.join(USER_DATA_MODELS, fname)
-                    part_path = target_path + ".part"
                     logger.info(f"Downloading RapidOCR fallback model: {fname}")
-                    sha256 = hashlib.sha256()
-                    try:
-                        with client.stream("GET", spec["url"]) as resp:
-                            resp.raise_for_status()
-                            with open(part_path, "wb") as f:
-                                for chunk in resp.iter_bytes(chunk_size=65536):
-                                    if time.monotonic() > dl_deadline:
-                                        raise TimeoutError(
-                                            "RapidOCR model download timed out"
-                                        )
-                                    f.write(chunk)
-                                    sha256.update(chunk)
-                        if sha256.hexdigest() != spec["sha256"]:
-                            raise RuntimeError(
-                                f"SHA-256 mismatch for downloaded OCR model {fname}"
-                            )
-                        os.replace(part_path, target_path)
-                    except Exception:
-                        if os.path.exists(part_path):
-                            os.remove(part_path)
-                        raise
+                    _download_rapidocr_file(client, spec, target_path, dl_deadline)
         except Exception as e:
             logger.warning(f"Failed to download RapidOCR fallback models: {e}")
             return False
@@ -768,5 +809,10 @@ def extract_text_from_image(
         if err is not None:
             result["error"] = str(err)
     else:
-        _store_cached_ocr_result((*base_cache_key, engine), result)
+        try:
+            current_cache_key = _build_ocr_cache_base_key(image_path)
+        except OSError:
+            current_cache_key = None
+        if current_cache_key == base_cache_key:
+            _store_cached_ocr_result((*base_cache_key, engine), result)
     return result
