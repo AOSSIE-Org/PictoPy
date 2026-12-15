@@ -21,6 +21,7 @@ import { useLocation, Link } from 'react-router';
 import { ROUTES } from '@/constants/routes';
 import { getVersion } from '@tauri-apps/api/app';
 import { useEffect, useState } from 'react';
+import { BackgroundTaskStatusBar } from '@/components/BackgroundTasks/BackgroundTaskStatusBar';
 
 export function AppSidebar() {
   const location = useLocation();
@@ -84,6 +85,9 @@ export function AppSidebar() {
           ))}
         </SidebarMenu>
       </SidebarContent>
+      <div className="px-3 pb-3">
+        <BackgroundTaskStatusBar />
+      </div>
       <SidebarFooter className="border-border/40 mt-auto border-t py-4">
         <div className="text-muted-foreground space-y-1 px-4 text-xs">
           <div className="font-medium">PictoPy v{version}</div>
