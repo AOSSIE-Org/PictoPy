@@ -1,21 +1,16 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
+from pydantic import BaseModel, ConfigDict
 
 from app.database.folders import db_get_all_folders
 from app.database.images import db_get_image_by_id
 from app.logging.setup_logging import get_logger
-from app.schemas.ocr import (
-    ErrorResponse,
-    OCRExtractData,
-    OCRExtractRequest,
-    OCRExtractResponse,
-    OCRStatusData,
-    OCRStatusResponse,
-)
+from app.schemas.ocr import ErrorResponse, OCRExtractRequest
 from app.utils.ocr import (
     OCRNotAvailableError,
     extract_text_from_image,
@@ -24,6 +19,41 @@ from app.utils.ocr import (
 
 router = APIRouter()
 logger = get_logger(__name__)
+
+
+class OCRTextLine(BaseModel):
+    text: str
+    confidence: float | None = None
+    box: list[int] | None = None
+
+
+class OCRExtractData(BaseModel):
+    image_id: str | None = None
+    text: str
+    lines: list[OCRTextLine] = []
+    engine_used: str
+    cached: bool = False
+
+
+class OCRExtractResponse(BaseModel):
+    success: bool = True
+    message: str
+    data: OCRExtractData | None = None
+
+
+class OCRStatusData(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    available: bool
+    active_engine: str | None = None
+    supported_engines: list[str] = []
+    model_installed: bool = False
+
+
+class OCRStatusResponse(BaseModel):
+    success: bool = True
+    message: str
+    data: OCRStatusData
 
 
 def _error_detail(error: str, message: str) -> dict[str, Any]:
@@ -94,7 +124,16 @@ def extract_ocr_text(request: OCRExtractRequest) -> OCRExtractResponse:
 
     # If image_id provided, look up canonical image path from DB
     if image_id:
-        image = db_get_image_by_id(image_id)
+        try:
+            image = db_get_image_by_id(image_id)
+        except sqlite3.Error as e:
+            logger.error(f"Database error looking up image '{image_id}': {e}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=_error_detail(
+                    "Internal server error", "Failed to look up image"
+                ),
+            )
         if not image or not image.get("path"):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -102,7 +141,17 @@ def extract_ocr_text(request: OCRExtractRequest) -> OCRExtractResponse:
             )
         image_path = image["path"]
     elif image_path:
-        if not _is_path_in_indexed_folders(image_path):
+        try:
+            in_indexed_folders = _is_path_in_indexed_folders(image_path)
+        except sqlite3.Error as e:
+            logger.error(f"Database error checking indexed folders: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=_error_detail(
+                    "Internal server error", "Failed to verify image path"
+                ),
+            )
+        if not in_indexed_folders:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=_error_detail(
@@ -166,6 +215,6 @@ def extract_ocr_text(request: OCRExtractRequest) -> OCRExtractResponse:
             text=extraction["text"],
             lines=extraction["lines"],
             engine_used=extraction["engine_used"],
-            cached=False,
+            cached=bool(extraction.get("cached", False)),
         ),
     )

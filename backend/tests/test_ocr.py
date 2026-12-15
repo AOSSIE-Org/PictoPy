@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import base64
+import hashlib
 import json
 import os
 import sqlite3
@@ -6,8 +9,12 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any, Self
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
@@ -19,7 +26,7 @@ from main import app
 client = TestClient(app)
 
 
-def insert_test_image(image_id: str, path: str = ""):
+def insert_test_image(image_id: str, path: str = "") -> None:
     conn = sqlite3.connect(DATABASE_PATH)
     conn.execute("PRAGMA foreign_keys = ON")
     meta = json.dumps(
@@ -47,23 +54,25 @@ def insert_test_image(image_id: str, path: str = ""):
 
 
 @pytest.fixture(autouse=True)
-def cleanup_test_ocr_images():
+def cleanup_test_ocr_images() -> Iterator[None]:
     yield
     conn = sqlite3.connect(DATABASE_PATH)
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("""
+    conn.execute(
+        """
         DELETE FROM images
         WHERE id LIKE 'test-image-ocr-%' OR id LIKE 'img-receipt-%'
            OR id LIKE 'unit-test-ocr-%' OR id LIKE 'img-get-ocr-%'
            OR id LIKE 'img-del-ocr-%' OR id LIKE 'batch-ocr-%'
            OR id LIKE 'img-trigger-%' OR id LIKE 'img-search-full-%'
-        """)
+        """
+    )
     conn.commit()
     conn.close()
 
 
 @pytest.fixture
-def temp_image():
+def temp_image() -> Iterator[str]:
     with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
         img = Image.new("RGB", (300, 100), color=(255, 255, 255))
         ImageDraw.Draw(img).text((20, 30), "HELLO PICTOPY", fill=(0, 0, 0))
@@ -74,7 +83,7 @@ def temp_image():
         os.remove(path)
 
 
-def test_get_ocr_status():
+def test_get_ocr_status() -> None:
     res = client.get("/ocr/status")
     assert res.status_code == 200
     body = res.json()
@@ -83,14 +92,14 @@ def test_get_ocr_status():
     assert "supported_engines" in body["data"]
 
 
-def test_extract_missing_parameters():
+def test_extract_missing_parameters() -> None:
     res = client.post("/ocr/extract", json={})
     assert res.status_code == 400
     detail = res.json()["detail"]
     assert detail["success"] is False and "must be provided" in detail["message"]
 
 
-def test_extract_unindexed_image_path_rejected():
+def test_extract_unindexed_image_path_rejected() -> None:
     bad_path = "/path/does/not/exist/image_test_123.jpg"
     res = client.post("/ocr/extract", json={"image_path": bad_path})
     assert res.status_code == 403
@@ -98,7 +107,7 @@ def test_extract_unindexed_image_path_rejected():
     assert detail["success"] is False and bad_path not in detail["message"]
 
 
-def test_extract_nonexistent_image_in_indexed_folder(tmp_path):
+def test_extract_nonexistent_image_in_indexed_folder(tmp_path: Path) -> None:
     missing = str(tmp_path / "missing_image.png")
     with patch("app.routes.ocr.db_get_all_folders", return_value=[str(tmp_path)]):
         res = client.post("/ocr/extract", json={"image_path": missing})
@@ -107,7 +116,7 @@ def test_extract_nonexistent_image_in_indexed_folder(tmp_path):
     assert detail["success"] is False and missing not in detail["message"]
 
 
-def test_extract_invalid_image_id_does_not_fallback_to_path(temp_image):
+def test_extract_invalid_image_id_does_not_fallback_to_path(temp_image: str) -> None:
     res = client.post(
         "/ocr/extract",
         json={"image_id": "nonexistent-id-999", "image_path": temp_image},
@@ -115,7 +124,33 @@ def test_extract_invalid_image_id_does_not_fallback_to_path(temp_image):
     assert res.status_code == 404 and res.json()["detail"]["success"] is False
 
 
-def test_extract_returns_500_when_engine_fails(temp_image):
+def test_extract_returns_500_error_response_on_sqlite_lookup_failures(
+    temp_image: str,
+) -> None:
+    with patch(
+        "app.routes.ocr.db_get_image_by_id",
+        side_effect=sqlite3.OperationalError("database is locked"),
+    ):
+        res = client.post("/ocr/extract", json={"image_id": "any-id"})
+    assert res.status_code == 500
+    detail = res.json()["detail"]
+    assert detail["success"] is False
+    assert detail["error"] == "Internal server error"
+    assert detail["message"] == "Failed to look up image"
+
+    with patch(
+        "app.routes.ocr.db_get_all_folders",
+        side_effect=sqlite3.OperationalError("database is locked"),
+    ):
+        res = client.post("/ocr/extract", json={"image_path": temp_image})
+    assert res.status_code == 500
+    detail = res.json()["detail"]
+    assert detail["success"] is False
+    assert detail["error"] == "Internal server error"
+    assert detail["message"] == "Failed to verify image path"
+
+
+def test_extract_returns_500_when_engine_fails(temp_image: str) -> None:
     image_id = f"test-image-ocr-{uuid.uuid4().hex[:8]}"
     insert_test_image(image_id, temp_image)
     with patch(
@@ -127,7 +162,8 @@ def test_extract_returns_500_when_engine_fails(temp_image):
     assert res.json()["detail"]["message"] == "OCR extraction failed"
 
 
-def test_extract_text_success_and_cache(temp_image):
+def test_extract_text_success_and_cache(temp_image: str) -> None:
+    ocr_utils._ocr_result_cache.clear()
     image_id = f"test-image-ocr-{uuid.uuid4().hex[:8]}"
     insert_test_image(image_id, temp_image)
     payload = {"image_id": image_id, "image_path": temp_image}
@@ -135,12 +171,12 @@ def test_extract_text_success_and_cache(temp_image):
     repeat = client.post("/ocr/extract", json=payload).json()
     assert first["success"] is True and first["data"]["cached"] is False
     assert first["data"]["text"] != "" and len(first["data"]["lines"]) > 0
-    assert repeat["success"] is True and repeat["data"]["cached"] is False
+    assert repeat["success"] is True and repeat["data"]["cached"] is True
     assert repeat["data"]["text"] == first["data"]["text"]
     assert len(repeat["data"]["lines"]) == len(first["data"]["lines"])
 
 
-def test_rapidocr_engine_integration(temp_image):
+def test_rapidocr_engine_integration(temp_image: str) -> None:
     if not ocr_utils.is_rapidocr_available():
         pytest.skip("RapidOCR is not installed in current environment")
     text, lines = ocr_utils._extract_rapidocr(temp_image)
@@ -149,7 +185,7 @@ def test_rapidocr_engine_integration(temp_image):
         assert "text" in lines[0] and "confidence" in lines[0]
 
 
-def test_apple_vision_detection_and_extraction(temp_image):
+def test_apple_vision_detection_and_extraction(temp_image: str) -> None:
     with (
         patch("sys.platform", "darwin"),
         patch(
@@ -197,7 +233,7 @@ def test_apple_vision_detection_and_extraction(temp_image):
             ocr_utils._extract_apple_vision(temp_image)
 
 
-def test_rapidocr_does_not_retry_inference_failure(temp_image):
+def test_rapidocr_does_not_retry_inference_failure(temp_image: str) -> None:
     mock_engine = MagicMock(side_effect=RuntimeError("Inference failed"))
     with (
         patch("app.utils.ocr._get_rapid_ocr_engine", return_value=mock_engine),
@@ -207,7 +243,7 @@ def test_rapidocr_does_not_retry_inference_failure(temp_image):
     assert mock_engine.call_count == 1
 
 
-def test_rapidocr_falls_back_to_path_on_image_open_error(temp_image):
+def test_rapidocr_falls_back_to_path_on_image_open_error(temp_image: str) -> None:
     mock_engine = MagicMock(
         return_value=([[[[0, 0], [10, 0], [10, 10], [0, 10]], "Fallback", 0.9]], None)
     )
@@ -220,8 +256,10 @@ def test_rapidocr_falls_back_to_path_on_image_open_error(temp_image):
     assert text == "Fallback" and len(lines) == 1
 
 
-def test_rapidocr_preprocessing_bgr_transparency_and_grayscale(tmp_path):
-    def _run(pil_img, name):
+def test_rapidocr_preprocessing_bgr_transparency_and_grayscale(
+    tmp_path: Path,
+) -> None:
+    def _run(pil_img: Image.Image, name: str) -> np.ndarray[Any, Any]:
         path = str(tmp_path / name)
         pil_img.save(path)
         mock_engine = MagicMock(return_value=([], None))
@@ -241,7 +279,7 @@ def test_rapidocr_preprocessing_bgr_transparency_and_grayscale(tmp_path):
     assert gray.shape == (4, 4) and gray[0, 0] == 128
 
 
-def test_windows_ocr_detection_and_extraction(temp_image):
+def test_windows_ocr_detection_and_extraction(temp_image: str) -> None:
     ps_path = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
     with (
         patch("sys.platform", "win32"),
@@ -307,7 +345,10 @@ def test_windows_ocr_detection_and_extraction(temp_image):
         ("windows_media_ocr", "app.utils.ocr._extract_windows_ocr"),
     ],
 )
-def test_native_engine_fallback_to_rapidocr(temp_image, active_engine, patch_target):
+def test_native_engine_fallback_to_rapidocr(
+    temp_image: str, active_engine: str, patch_target: str
+) -> None:
+    ocr_utils._ocr_result_cache.clear()
     fallback_lines = [
         {"text": "Fallback Line", "confidence": 0.98, "box": [10, 20, 100, 30]}
     ]
@@ -331,14 +372,14 @@ def test_native_engine_fallback_to_rapidocr(temp_image, active_engine, patch_tar
     )
 
 
-def test_extract_with_image_id_only(temp_image):
+def test_extract_with_image_id_only(temp_image: str) -> None:
     image_id = f"test-image-ocr-{uuid.uuid4().hex[:8]}"
     insert_test_image(image_id, temp_image)
     res = client.post("/ocr/extract", json={"image_id": image_id})
     assert res.status_code == 200 and res.json()["data"]["image_id"] == image_id
 
 
-def test_rapidocr_unavailable_when_models_missing(tmp_path):
+def test_rapidocr_unavailable_when_models_missing(tmp_path: Path) -> None:
     empty_pkg = tmp_path / "rapidocr_onnxruntime"
     empty_pkg.mkdir()
     mock_spec = MagicMock(submodule_search_locations=[str(empty_pkg)], origin=None)
@@ -351,7 +392,56 @@ def test_rapidocr_unavailable_when_models_missing(tmp_path):
         assert ocr_utils.is_rapidocr_available() is False
 
 
-def test_windows_ocr_script_handles_max_dimension_and_pixel_format():
+def test_linux_clean_install_status_and_model_download_flow(
+    tmp_path: Path, temp_image: str
+) -> None:
+    ocr_utils._ocr_result_cache.clear()
+    pkg_dir = tmp_path / "rapidocr_onnxruntime"
+    pkg_dir.mkdir()
+    (pkg_dir / "config.yaml").write_text("Global: {}", encoding="utf-8")
+
+    with (
+        patch("app.utils.ocr.is_apple_vision_available", return_value=False),
+        patch("app.utils.ocr.is_windows_ocr_available", return_value=False),
+        patch("app.utils.ocr._find_rapidocr_pkg_dir", return_value=str(pkg_dir)),
+        patch("app.utils.ocr.USER_DATA_MODELS", str(tmp_path / "user_models")),
+    ):
+        status_info = ocr_utils.get_ocr_engine_status()
+        assert status_info == {
+            "available": True,
+            "active_engine": "rapid_ocr",
+            "supported_engines": ["rapid_ocr"],
+            "model_installed": False,
+        }
+
+    with (
+        patch(
+            "app.utils.ocr.get_ocr_engine_status",
+            return_value={"active_engine": "rapid_ocr"},
+        ),
+        patch("app.utils.ocr.is_rapidocr_available", return_value=False),
+        patch("app.utils.ocr._ensure_rapidocr_models", return_value=True) as mock_dl,
+        patch(
+            "app.utils.ocr._extract_rapidocr",
+            return_value=(
+                "Linux Downloaded",
+                [
+                    {
+                        "text": "Linux Downloaded",
+                        "confidence": 0.99,
+                        "box": [0, 0, 50, 12],
+                    }
+                ],
+            ),
+        ),
+    ):
+        res = ocr_utils.extract_text_from_image(temp_image)
+    assert mock_dl.call_count == 1
+    assert res["engine_used"] == "rapid_ocr"
+    assert res["text"] == "Linux Downloaded"
+
+
+def test_windows_ocr_script_handles_max_dimension_and_pixel_format() -> None:
     script = ocr_utils._WINDOWS_OCR_SCRIPT
     for token in (
         "MaxImageDimension",
@@ -367,13 +457,15 @@ def test_windows_ocr_script_handles_max_dimension_and_pixel_format():
         assert token in script
 
 
-def test_windows_ocr_transcodes_non_wic_image_and_sets_devnull_stdin(tmp_path):
+def test_windows_ocr_transcodes_non_wic_image_and_sets_devnull_stdin(
+    tmp_path: Path,
+) -> None:
     webp_path = str(tmp_path / "sample.webp")
     Image.new("RGB", (40, 20), color=(255, 255, 255)).save(webp_path, format="WEBP")
     ps_path = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
     captured_paths: list[str] = []
 
-    def _fake_run(_cmd, **kwargs):
+    def _fake_run(_cmd: list[str], **kwargs: Any) -> MagicMock:
         target = kwargs["env"]["PICTOPY_OCR_IMAGE_PATH"]
         captured_paths.append(target)
         assert kwargs.get("stdin") is subprocess.DEVNULL
@@ -395,8 +487,9 @@ def test_windows_ocr_transcodes_non_wic_image_and_sets_devnull_stdin(tmp_path):
 
 
 def test_windows_ocr_missing_language_pack_raises_not_available_without_rapidocr(
-    temp_image,
-):
+    temp_image: str,
+) -> None:
+    ocr_utils._ocr_result_cache.clear()
     with (
         patch(
             "app.utils.ocr.get_ocr_engine_status",
@@ -417,18 +510,89 @@ def test_windows_ocr_missing_language_pack_raises_not_available_without_rapidocr
         ocr_utils.extract_text_from_image(temp_image)
 
 
-def test_ensure_rapidocr_models_downloads_and_verifies_sha256(tmp_path):
-    import hashlib
+def test_windows_ocr_missing_language_pack_raises_not_available_when_rapidocr_also_fails(
+    temp_image: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    ocr_utils._ocr_result_cache.clear()
+    with (
+        patch(
+            "app.utils.ocr.get_ocr_engine_status",
+            return_value={"active_engine": "windows_media_ocr"},
+        ),
+        patch(
+            "app.utils.ocr._extract_windows_ocr",
+            side_effect=RuntimeError(
+                "Windows Media OCR failed: No user profile OCR languages available in Windows"
+            ),
+        ),
+        patch("app.utils.ocr.is_rapidocr_available", return_value=True),
+        patch(
+            "app.utils.ocr._extract_rapidocr",
+            side_effect=RuntimeError("RapidOCR crashed"),
+        ),
+        pytest.raises(
+            ocr_utils.OCRNotAvailableError, match="Windows OCR language pack"
+        ),
+    ):
+        ocr_utils.extract_text_from_image(temp_image)
+    assert "RapidOCR extraction failed: RapidOCR crashed" in caplog.text
 
+
+def test_native_cache_not_suppressed_by_fallback_cache(temp_image: str) -> None:
+    ocr_utils._ocr_result_cache.clear()
+    fallback_lines = [
+        {"text": "Rapid Fallback", "confidence": 0.9, "box": [0, 0, 20, 10]}
+    ]
+    native_lines = [
+        {"text": "Recovered Native", "confidence": 1.0, "box": [0, 0, 30, 10]}
+    ]
+    with (
+        patch(
+            "app.utils.ocr.get_ocr_engine_status",
+            return_value={"active_engine": "windows_media_ocr"},
+        ),
+        patch("app.utils.ocr.is_rapidocr_available", return_value=True),
+        patch(
+            "app.utils.ocr._extract_windows_ocr",
+            side_effect=[
+                RuntimeError("Transient WinRT failure"),
+                RuntimeError("Transient WinRT failure"),
+                ("Recovered Native", native_lines),
+            ],
+        ) as mock_native,
+        patch(
+            "app.utils.ocr._extract_rapidocr",
+            return_value=("Rapid Fallback", fallback_lines),
+        ) as mock_rapid,
+    ):
+        first = ocr_utils.extract_text_from_image(temp_image)
+        assert first["engine_used"] == "rapid_ocr" and first["cached"] is False
+
+        # When native still fails, cached rapid_ocr fallback entry is reused.
+        second = ocr_utils.extract_text_from_image(temp_image)
+        assert second["engine_used"] == "rapid_ocr" and second["cached"] is True
+        assert mock_rapid.call_count == 1
+
+        # When native recovers, cached fallback does not suppress native OCR.
+        third = ocr_utils.extract_text_from_image(temp_image)
+        assert third["engine_used"] == "windows_media_ocr"
+        assert third["text"] == "Recovered Native"
+        assert third["cached"] is False
+        assert mock_native.call_count == 3
+
+
+def test_ensure_rapidocr_models_downloads_and_verifies_sha256(
+    tmp_path: Path,
+) -> None:
     pkg_dir = tmp_path / "rapidocr_onnxruntime"
     pkg_dir.mkdir()
     (pkg_dir / "config.yaml").write_text("Global: {}", encoding="utf-8")
     user_models = tmp_path / "user_models"
 
-    payload_by_url = {}
-    patched_models = {}
+    payload_by_url: dict[str, bytes] = {}
+    patched_models: dict[str, dict[str, str]] = {}
     for key, spec in ocr_utils._RAPIDOCR_MODELS.items():
-        data = f"onnx-bytes-{key}".encode("utf-8")
+        data = f"onnx-bytes-{key}".encode()
         url = f"https://example.com/{spec['filename']}"
         payload_by_url[url] = data
         patched_models[key] = {
@@ -438,32 +602,32 @@ def test_ensure_rapidocr_models_downloads_and_verifies_sha256(tmp_path):
         }
 
     class _FakeStreamResp:
-        def __init__(self, body: bytes):
+        def __init__(self, body: bytes) -> None:
             self._body = body
 
-        def __enter__(self):
+        def __enter__(self) -> Self:
             return self
 
-        def __exit__(self, *args):
+        def __exit__(self, *_args: object) -> bool:
             return False
 
-        def raise_for_status(self):
+        def raise_for_status(self) -> None:
             return None
 
-        def iter_bytes(self, chunk_size=65536):
+        def iter_bytes(self, chunk_size: int = 65536) -> Iterator[bytes]:
             yield self._body
 
     class _FakeClient:
-        def __init__(self, **_kwargs):
+        def __init__(self, **_kwargs: Any) -> None:
             pass
 
-        def __enter__(self):
+        def __enter__(self) -> Self:
             return self
 
-        def __exit__(self, *args):
+        def __exit__(self, *_args: object) -> bool:
             return False
 
-        def stream(self, _method, url):
+        def stream(self, _method: str, url: str) -> _FakeStreamResp:
             return _FakeStreamResp(payload_by_url[url])
 
     with (
@@ -478,36 +642,38 @@ def test_ensure_rapidocr_models_downloads_and_verifies_sha256(tmp_path):
         assert not list(user_models.glob("*.part"))
 
 
-def test_ensure_rapidocr_models_cleans_part_file_on_hash_mismatch(tmp_path):
+def test_ensure_rapidocr_models_cleans_part_file_on_hash_mismatch(
+    tmp_path: Path,
+) -> None:
     pkg_dir = tmp_path / "rapidocr_onnxruntime"
     pkg_dir.mkdir()
     (pkg_dir / "config.yaml").write_text("Global: {}", encoding="utf-8")
     user_models = tmp_path / "user_models"
 
     class _FakeStreamResp:
-        def __enter__(self):
+        def __enter__(self) -> Self:
             return self
 
-        def __exit__(self, *args):
+        def __exit__(self, *_args: object) -> bool:
             return False
 
-        def raise_for_status(self):
+        def raise_for_status(self) -> None:
             return None
 
-        def iter_bytes(self, chunk_size=65536):
+        def iter_bytes(self, chunk_size: int = 65536) -> Iterator[bytes]:
             yield b"corrupted-bytes"
 
     class _FakeClient:
-        def __init__(self, **_kwargs):
+        def __init__(self, **_kwargs: Any) -> None:
             pass
 
-        def __enter__(self):
+        def __enter__(self) -> Self:
             return self
 
-        def __exit__(self, *args):
+        def __exit__(self, *_args: object) -> bool:
             return False
 
-        def stream(self, _method, _url):
+        def stream(self, _method: str, _url: str) -> _FakeStreamResp:
             return _FakeStreamResp()
 
     with (
@@ -520,7 +686,25 @@ def test_ensure_rapidocr_models_cleans_part_file_on_hash_mismatch(tmp_path):
         assert not list(user_models.glob("*.part"))
 
 
-def test_windows_ocr_failure_downloads_and_falls_back_to_rapidocr(temp_image):
+def test_ensure_rapidocr_models_returns_false_on_makedirs_error(
+    tmp_path: Path,
+) -> None:
+    pkg_dir = tmp_path / "rapidocr_onnxruntime"
+    pkg_dir.mkdir()
+    (pkg_dir / "config.yaml").write_text("Global: {}", encoding="utf-8")
+
+    with (
+        patch("app.utils.ocr._find_rapidocr_pkg_dir", return_value=str(pkg_dir)),
+        patch("app.utils.ocr.USER_DATA_MODELS", str(tmp_path / "unwritable")),
+        patch("app.utils.ocr.os.makedirs", side_effect=PermissionError("read-only")),
+    ):
+        assert ocr_utils._ensure_rapidocr_models() is False
+
+
+def test_windows_ocr_failure_downloads_and_falls_back_to_rapidocr(
+    temp_image: str,
+) -> None:
+    ocr_utils._ocr_result_cache.clear()
     fallback_lines = [
         {"text": "Downloaded RapidOCR", "confidence": 0.95, "box": [1, 2, 30, 10]}
     ]
@@ -546,7 +730,9 @@ def test_windows_ocr_failure_downloads_and_falls_back_to_rapidocr(temp_image):
     assert res["text"] == "Downloaded RapidOCR"
 
 
-def test_extract_returns_500_with_error_detail_when_provided(temp_image):
+def test_extract_returns_500_with_error_detail_when_provided(
+    temp_image: str,
+) -> None:
     image_id = f"test-image-ocr-{uuid.uuid4().hex[:8]}"
     insert_test_image(image_id, temp_image)
     with patch(
@@ -565,11 +751,15 @@ def test_extract_returns_500_with_error_detail_when_provided(temp_image):
     assert temp_image not in msg and os.path.basename(temp_image) in msg
 
 
-def test_native_ocr_subprocess_timeout_and_invalid_json(temp_image):
+def test_native_ocr_subprocess_timeout_and_invalid_json(temp_image: str) -> None:
+    assert ocr_utils._OCR_OPERATION_TIMEOUT_SEC < 30.0
+    assert ocr_utils._OCR_SUBPROCESS_TIMEOUT_SEC < 30
     with (
         patch(
             "app.utils.ocr.subprocess.run",
-            side_effect=subprocess.TimeoutExpired(cmd=["test"], timeout=60),
+            side_effect=subprocess.TimeoutExpired(
+                cmd=["test"], timeout=ocr_utils._OCR_SUBPROCESS_TIMEOUT_SEC
+            ),
         ),
         pytest.raises(RuntimeError, match="timed out"),
     ):
@@ -584,13 +774,41 @@ def test_native_ocr_subprocess_timeout_and_invalid_json(temp_image):
         ocr_utils._run_native_ocr_subprocess(["test"], temp_image)
 
 
-def test_extract_text_in_memory_cache(temp_image):
+def test_ocr_operation_deadline_bounds_fallback_and_download(
+    temp_image: str,
+) -> None:
+    ocr_utils._ocr_result_cache.clear()
+    with (
+        patch("app.utils.ocr._OCR_OPERATION_TIMEOUT_SEC", 0.05),
+        patch(
+            "app.utils.ocr.get_ocr_engine_status",
+            return_value={"active_engine": "windows_media_ocr"},
+        ),
+        patch(
+            "app.utils.ocr._extract_windows_ocr",
+            side_effect=RuntimeError("Native failed"),
+        ),
+        patch("app.utils.ocr.is_rapidocr_available", return_value=False),
+        patch("app.utils.ocr._ensure_rapidocr_models", return_value=True) as mock_dl,
+        patch(
+            "app.utils.ocr._extract_rapidocr",
+            return_value=("Bounded", []),
+        ) as mock_rapid,
+    ):
+        res = ocr_utils.extract_text_from_image(temp_image)
+    assert res["engine_used"] == "rapid_ocr"
+    assert mock_dl.call_args.kwargs["timeout"] <= 0.05
+    assert mock_rapid.call_args.kwargs["timeout"] <= 0.05
+
+
+def test_extract_text_in_memory_cache(temp_image: str) -> None:
     ocr_utils._ocr_result_cache.clear()
     with (
         patch(
             "app.utils.ocr.get_ocr_engine_status",
             return_value={"active_engine": "rapid_ocr"},
         ),
+        patch("app.utils.ocr.is_rapidocr_available", return_value=True),
         patch(
             "app.utils.ocr._extract_rapidocr",
             return_value=(
@@ -599,13 +817,17 @@ def test_extract_text_in_memory_cache(temp_image):
             ),
         ) as mock_extract,
     ):
-        assert ocr_utils.extract_text_from_image(
-            temp_image
-        ) == ocr_utils.extract_text_from_image(temp_image)
+        first = ocr_utils.extract_text_from_image(temp_image)
+        second = ocr_utils.extract_text_from_image(temp_image)
+    assert first["cached"] is False
+    assert second["cached"] is True
+    assert first["text"] == second["text"] == "Cached Text"
+    assert first["lines"] == second["lines"]
+    assert first["engine_used"] == second["engine_used"] == "rapid_ocr"
     assert mock_extract.call_count == 1
 
 
-def test_live_native_os_ocr_smoke(temp_image):
+def test_live_native_os_ocr_smoke(temp_image: str) -> None:
     if sys.platform == "win32":
         try:
             text, lines = ocr_utils._extract_windows_ocr(temp_image)

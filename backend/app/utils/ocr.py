@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from collections import OrderedDict
 from typing import Any
 
@@ -30,7 +31,8 @@ _ocr_result_cache: OrderedDict[tuple[str, int, int, str], dict[str, Any]] = (
     OrderedDict()
 )
 _OCR_CACHE_MAX_SIZE = 16
-_OCR_SUBPROCESS_TIMEOUT_SEC = 60
+_OCR_OPERATION_TIMEOUT_SEC = 28.0
+_OCR_SUBPROCESS_TIMEOUT_SEC = 20
 _WINDOWS_WIC_EXTENSIONS = frozenset(
     {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".gif"}
 )
@@ -237,7 +239,7 @@ def _resolve_rapidocr_paths() -> tuple[str, dict[str, str]] | None:
     return os.path.join(pkg_dir, "config.yaml"), model_paths
 
 
-def _ensure_rapidocr_models() -> bool:
+def _ensure_rapidocr_models(timeout: float | None = None) -> bool:
     """Download missing RapidOCR ONNX models into USER_DATA_MODELS on demand."""
     if _resolve_rapidocr_paths() is not None:
         return True
@@ -245,14 +247,33 @@ def _ensure_rapidocr_models() -> bool:
     if not pkg_dir:
         return False
 
-    with _rapid_ocr_download_lock:
+    effective_timeout = (
+        _OCR_OPERATION_TIMEOUT_SEC if timeout is None else float(timeout)
+    )
+    dl_deadline = time.monotonic() + effective_timeout
+    wait_sec = dl_deadline - time.monotonic()
+    if wait_sec <= 0 or not _rapid_ocr_download_lock.acquire(timeout=wait_sec):
+        logger.warning("Timed out waiting to download RapidOCR models")
+        return False
+
+    try:
         if _resolve_rapidocr_paths() is not None:
             return True
-        os.makedirs(USER_DATA_MODELS, exist_ok=True)
-        timeout = httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=5.0)
         try:
-            with httpx.Client(follow_redirects=True, timeout=timeout) as client:
+            os.makedirs(USER_DATA_MODELS, exist_ok=True)
+            remaining = dl_deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("RapidOCR model download timed out")
+            client_timeout = httpx.Timeout(
+                connect=min(10.0, remaining),
+                read=remaining,
+                write=min(10.0, remaining),
+                pool=min(5.0, remaining),
+            )
+            with httpx.Client(follow_redirects=True, timeout=client_timeout) as client:
                 for spec in _RAPIDOCR_MODELS.values():
+                    if time.monotonic() > dl_deadline:
+                        raise TimeoutError("RapidOCR model download timed out")
                     fname = spec["filename"]
                     if os.path.isfile(
                         os.path.join(pkg_dir, "models", fname)
@@ -267,6 +288,10 @@ def _ensure_rapidocr_models() -> bool:
                             resp.raise_for_status()
                             with open(part_path, "wb") as f:
                                 for chunk in resp.iter_bytes(chunk_size=65536):
+                                    if time.monotonic() > dl_deadline:
+                                        raise TimeoutError(
+                                            "RapidOCR model download timed out"
+                                        )
                                     f.write(chunk)
                                     sha256.update(chunk)
                         if sha256.hexdigest() != spec["sha256"]:
@@ -281,6 +306,8 @@ def _ensure_rapidocr_models() -> bool:
         except Exception as e:
             logger.warning(f"Failed to download RapidOCR fallback models: {e}")
             return False
+    finally:
+        _rapid_ocr_download_lock.release()
     return _resolve_rapidocr_paths() is not None
 
 
@@ -289,10 +316,22 @@ def is_rapidocr_available() -> bool:
     return _resolve_rapidocr_paths() is not None
 
 
-def _get_rapid_ocr_engine() -> Any:
+def is_rapidocr_supported() -> bool:
+    """Check if RapidOCR package/config is present so models can be used or downloaded."""
+    return _find_rapidocr_pkg_dir() is not None
+
+
+def _get_rapid_ocr_engine(timeout: float | None = None) -> Any:
     global _rapid_ocr_instance
     if _rapid_ocr_instance is None:
-        with _rapid_ocr_lock:
+        acquired = (
+            _rapid_ocr_lock.acquire(timeout=max(0.0, timeout))
+            if timeout is not None
+            else _rapid_ocr_lock.acquire()
+        )
+        if not acquired:
+            raise RuntimeError("Timed out waiting for RapidOCR initialization")
+        try:
             if _rapid_ocr_instance is None:
                 from rapidocr_onnxruntime import RapidOCR
 
@@ -302,6 +341,8 @@ def _get_rapid_ocr_engine() -> Any:
                     if resolved
                     else RapidOCR()
                 )
+        finally:
+            _rapid_ocr_lock.release()
     return _rapid_ocr_instance
 
 
@@ -309,9 +350,10 @@ def get_ocr_engine_status() -> dict[str, Any]:
     """Inspect system capabilities and return available OCR engines."""
     apple_vision = is_apple_vision_available()
     win_ocr = is_windows_ocr_available()
-    rapid_ocr = is_rapidocr_available()
+    rapid_ocr_installed = is_rapidocr_available()
+    rapid_ocr_supported = rapid_ocr_installed or is_rapidocr_supported()
 
-    supported = []
+    supported: list[str] = []
     active_engine: str | None = None
     if apple_vision:
         supported.append("apple_vision")
@@ -319,16 +361,15 @@ def get_ocr_engine_status() -> dict[str, Any]:
     elif win_ocr:
         supported.append("windows_media_ocr")
         active_engine = "windows_media_ocr"
-    if rapid_ocr:
+    if rapid_ocr_supported:
         supported.append("rapid_ocr")
         active_engine = active_engine or "rapid_ocr"
 
-    has_engine = active_engine is not None
     return {
-        "available": has_engine,
+        "available": active_engine is not None,
         "active_engine": active_engine,
         "supported_engines": supported,
-        "model_installed": has_engine,
+        "model_installed": apple_vision or win_ocr or rapid_ocr_installed,
     }
 
 
@@ -337,8 +378,17 @@ def _run_native_ocr_subprocess(
     image_path: str,
     input_text: str | None = None,
     creationflags: int = 0,
+    timeout: float | None = None,
 ) -> dict[str, Any]:
     """Run a native OS OCR helper subprocess and return its parsed JSON payload."""
+    effective_timeout = (
+        float(_OCR_SUBPROCESS_TIMEOUT_SEC)
+        if timeout is None
+        else min(float(_OCR_SUBPROCESS_TIMEOUT_SEC), float(timeout))
+    )
+    if effective_timeout <= 0:
+        raise RuntimeError("Native OCR timed out before starting")
+
     env = os.environ.copy()
     env["PICTOPY_OCR_IMAGE_PATH"] = os.path.normpath(os.path.abspath(image_path))
     try:
@@ -355,14 +405,14 @@ def _run_native_ocr_subprocess(
             encoding="utf-8",
             errors="replace",
             env=env,
-            timeout=_OCR_SUBPROCESS_TIMEOUT_SEC,
+            timeout=effective_timeout,
             creationflags=creationflags,
             check=False,
             **extra_io,
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(
-            f"Native OCR timed out after {_OCR_SUBPROCESS_TIMEOUT_SEC}s"
+            f"Native OCR timed out after {effective_timeout:g}s"
         ) from exc
 
     if proc.returncode != 0:
@@ -383,7 +433,9 @@ def _run_native_ocr_subprocess(
     return payload
 
 
-def _extract_apple_vision(image_path: str) -> tuple[str, list[dict[str, Any]]]:
+def _extract_apple_vision(
+    image_path: str, timeout: float | None = None
+) -> tuple[str, list[dict[str, Any]]]:
     """Extract text and bounding boxes using macOS Vision framework via osascript."""
     osascript_path = _get_macos_osascript_path()
     if not osascript_path:
@@ -402,6 +454,7 @@ def _extract_apple_vision(image_path: str) -> tuple[str, list[dict[str, Any]]]:
         [osascript_path, "-l", "JavaScript", "-"],
         image_path=image_path,
         input_text=_MACOS_VISION_OCR_SCRIPT,
+        timeout=timeout,
     )
     lines: list[dict[str, Any]] = []
     text_parts: list[str] = []
@@ -431,7 +484,9 @@ def _extract_apple_vision(image_path: str) -> tuple[str, list[dict[str, Any]]]:
     return "\n".join(text_parts), lines
 
 
-def _extract_windows_ocr(image_path: str) -> tuple[str, list[dict[str, Any]]]:
+def _extract_windows_ocr(
+    image_path: str, timeout: float | None = None
+) -> tuple[str, list[dict[str, Any]]]:
     """Extract text and bounding boxes using Windows.Media.Ocr via PowerShell."""
     temp_png_path: str | None = None
     try:
@@ -459,6 +514,7 @@ def _extract_windows_ocr(image_path: str) -> tuple[str, list[dict[str, Any]]]:
             [ps_path, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
             image_path=ocr_target,
             creationflags=flags,
+            timeout=timeout,
         )
         raw_lines = payload.get("lines") or []
         if isinstance(raw_lines, dict):
@@ -494,9 +550,16 @@ def _extract_windows_ocr(image_path: str) -> tuple[str, list[dict[str, Any]]]:
                 pass
 
 
-def _extract_rapidocr(image_path: str) -> tuple[str, list[dict[str, Any]]]:
+def _extract_rapidocr(
+    image_path: str, timeout: float | None = None
+) -> tuple[str, list[dict[str, Any]]]:
     """Extract text and bounding boxes using RapidOCR on-device ONNX engine."""
-    engine = _get_rapid_ocr_engine()
+    deadline = time.monotonic() + timeout if timeout is not None else None
+    engine = (
+        _get_rapid_ocr_engine()
+        if timeout is None
+        else _get_rapid_ocr_engine(timeout=timeout)
+    )
     ocr_input: Any = image_path
     try:
         with Image.open(image_path) as img:
@@ -525,8 +588,16 @@ def _extract_rapidocr(image_path: str) -> tuple[str, list[dict[str, Any]]]:
             f"Failed to load image with EXIF transpose, falling back to path: {e}"
         )
 
-    with _rapid_ocr_lock:
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not _rapid_ocr_lock.acquire(timeout=remaining):
+            raise RuntimeError("RapidOCR timed out waiting for engine lock")
+    else:
+        _rapid_ocr_lock.acquire()
+    try:
         result, _ = engine(ocr_input)
+    finally:
+        _rapid_ocr_lock.release()
     if not result:
         return "", []
 
@@ -551,12 +622,36 @@ def _extract_rapidocr(image_path: str) -> tuple[str, list[dict[str, Any]]]:
     return "\n".join(text_parts), lines
 
 
-def _clone_ocr_result(result: dict[str, Any]) -> dict[str, Any]:
+def _clone_ocr_result(
+    result: dict[str, Any], *, cached: bool = False
+) -> dict[str, Any]:
     return {
         "text": result["text"],
         "lines": [dict(line) for line in result["lines"]],
         "engine_used": result["engine_used"],
+        "cached": cached,
     }
+
+
+def _get_cached_ocr_result(
+    cache_key: tuple[str, int, int, str],
+) -> dict[str, Any] | None:
+    with _ocr_cache_lock:
+        cached = _ocr_result_cache.get(cache_key)
+        if cached is not None:
+            _ocr_result_cache.move_to_end(cache_key)
+            return _clone_ocr_result(cached, cached=True)
+    return None
+
+
+def _store_cached_ocr_result(
+    cache_key: tuple[str, int, int, str], result: dict[str, Any]
+) -> None:
+    with _ocr_cache_lock:
+        _ocr_result_cache[cache_key] = _clone_ocr_result(result, cached=False)
+        _ocr_result_cache.move_to_end(cache_key)
+        while len(_ocr_result_cache) > _OCR_CACHE_MAX_SIZE:
+            _ocr_result_cache.popitem(last=False)
 
 
 def extract_text_from_image(image_path: str) -> dict[str, Any]:
@@ -569,48 +664,77 @@ def extract_text_from_image(image_path: str) -> dict[str, Any]:
     except (OSError, ValueError) as e:
         raise ValueError(f"Invalid or corrupted image file: {e}")
 
-    engine = get_ocr_engine_status()["active_engine"]
-    if not engine:
+    active_engine = get_ocr_engine_status()["active_engine"]
+    if not active_engine:
         raise OCRNotAvailableError(
             "No OCR engine is available. Please install an OCR engine or model."
         )
 
     stat = os.stat(image_path)
-    cache_key = (os.path.realpath(image_path), stat.st_mtime_ns, stat.st_size, engine)
-    with _ocr_cache_lock:
-        cached = _ocr_result_cache.get(cache_key)
-        if cached is not None:
-            _ocr_result_cache.move_to_end(cache_key)
-            return _clone_ocr_result(cached)
+    base_cache_key = (
+        os.path.realpath(image_path),
+        stat.st_mtime_ns,
+        stat.st_size,
+    )
+    cached = _get_cached_ocr_result((*base_cache_key, active_engine))
+    if cached is not None:
+        return cached
 
+    deadline = time.monotonic() + _OCR_OPERATION_TIMEOUT_SEC
+    engine = active_engine
     full_text = ""
     lines: list[dict[str, Any]] = []
     native_error: Exception | None = None
     rapid_error: Exception | None = None
+
     for name, fn in (
         ("apple_vision", _extract_apple_vision),
         ("windows_media_ocr", _extract_windows_ocr),
     ):
         if engine == name:
+            remaining = deadline - time.monotonic()
             try:
-                full_text, lines = fn(image_path)
+                if remaining <= 0:
+                    raise RuntimeError(
+                        f"OCR timed out after {_OCR_OPERATION_TIMEOUT_SEC:g}s"
+                    )
+                full_text, lines = fn(image_path, timeout=remaining)
             except Exception as e:
                 logger.warning(f"{name} extraction failed: {e}")
                 native_error = e
                 engine = "failed"
             break
 
-    if engine == "rapid_ocr" or (
-        engine == "failed" and (is_rapidocr_available() or _ensure_rapidocr_models())
-    ):
-        try:
-            full_text, lines = _extract_rapidocr(image_path)
-            engine = "rapid_ocr"
-        except Exception as e:
-            logger.warning(f"RapidOCR extraction failed: {e}")
-            rapid_error = e
-            engine = "failed"
-    elif (
+    if engine == "failed":
+        fallback_cached = _get_cached_ocr_result((*base_cache_key, "rapid_ocr"))
+        if fallback_cached is not None:
+            return fallback_cached
+
+    if engine in ("rapid_ocr", "failed"):
+        remaining = deadline - time.monotonic()
+        rapid_ready = is_rapidocr_available()
+        if not rapid_ready and remaining > 0:
+            rapid_ready = _ensure_rapidocr_models(timeout=remaining)
+
+        if rapid_ready:
+            remaining = deadline - time.monotonic()
+            try:
+                if remaining <= 0:
+                    raise RuntimeError(
+                        f"OCR timed out after {_OCR_OPERATION_TIMEOUT_SEC:g}s"
+                    )
+                full_text, lines = _extract_rapidocr(image_path, timeout=remaining)
+                engine = "rapid_ocr"
+            except Exception as e:
+                logger.warning(f"RapidOCR extraction failed: {e}")
+                rapid_error = e
+                engine = "failed"
+        elif engine == "rapid_ocr":
+            raise OCRNotAvailableError(
+                "RapidOCR models are not installed and could not be downloaded."
+            )
+
+    if (
         engine == "failed"
         and native_error is not None
         and "No user profile OCR languages available" in str(native_error)
@@ -623,15 +747,12 @@ def extract_text_from_image(image_path: str) -> dict[str, Any]:
         "text": full_text,
         "lines": lines,
         "engine_used": engine,
+        "cached": False,
     }
     if engine == "failed":
         err = rapid_error or native_error
         if err is not None:
             result["error"] = str(err)
     else:
-        with _ocr_cache_lock:
-            _ocr_result_cache[cache_key] = _clone_ocr_result(result)
-            _ocr_result_cache.move_to_end(cache_key)
-            while len(_ocr_result_cache) > _OCR_CACHE_MAX_SIZE:
-                _ocr_result_cache.popitem(last=False)
+        _store_cached_ocr_result((*base_cache_key, engine), result)
     return result

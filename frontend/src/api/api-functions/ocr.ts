@@ -2,6 +2,8 @@ import { ocrEndpoints } from '../apiEndpoints';
 import { apiClient } from '../axiosConfig';
 import { OCRStatusResponse, OCRExtractResponse } from '@/types/ocr';
 
+export const OCR_REQUEST_TIMEOUT_MS = 30000;
+
 export interface ExtractImageOCRParams {
   image_id?: string;
   image_path?: string;
@@ -21,7 +23,10 @@ export const extractImageOCR = async (
   const response = await apiClient.post<OCRExtractResponse>(
     ocrEndpoints.extract,
     params,
-    { signal: options?.signal },
+    {
+      signal: options?.signal,
+      timeout: OCR_REQUEST_TIMEOUT_MS,
+    },
   );
   return response.data;
 };
