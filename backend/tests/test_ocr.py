@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import os
 import sqlite3
@@ -17,7 +18,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image, ImageDraw
+from PIL import ExifTags, Image, ImageDraw
 
 from app.config.settings import DATABASE_PATH
 from app.utils import ocr as ocr_utils
@@ -153,9 +154,15 @@ def test_extract_returns_500_error_response_on_sqlite_lookup_failures(
 def test_extract_returns_500_when_engine_fails(temp_image: str) -> None:
     image_id = f"test-image-ocr-{uuid.uuid4().hex[:8]}"
     insert_test_image(image_id, temp_image)
-    with patch(
-        "app.routes.ocr.extract_text_from_image",
-        return_value={"text": "", "lines": [], "engine_used": "failed"},
+    with (
+        patch(
+            "app.routes.ocr.db_get_all_folders",
+            return_value=[os.path.dirname(temp_image)],
+        ),
+        patch(
+            "app.routes.ocr.extract_text_from_image",
+            return_value={"text": "", "lines": [], "engine_used": "failed"},
+        ),
     ):
         res = client.post("/ocr/extract", json={"image_id": image_id})
     assert res.status_code == 500
@@ -167,8 +174,12 @@ def test_extract_text_success_and_cache(temp_image: str) -> None:
     image_id = f"test-image-ocr-{uuid.uuid4().hex[:8]}"
     insert_test_image(image_id, temp_image)
     payload = {"image_id": image_id, "image_path": temp_image}
-    first = client.post("/ocr/extract", json=payload).json()
-    repeat = client.post("/ocr/extract", json=payload).json()
+    with patch(
+        "app.routes.ocr.db_get_all_folders",
+        return_value=[os.path.dirname(temp_image)],
+    ):
+        first = client.post("/ocr/extract", json=payload).json()
+        repeat = client.post("/ocr/extract", json=payload).json()
     assert first["success"] is True and first["data"]["cached"] is False
     assert first["data"]["text"] != "" and len(first["data"]["lines"]) > 0
     assert repeat["success"] is True and repeat["data"]["cached"] is True
@@ -375,8 +386,70 @@ def test_native_engine_fallback_to_rapidocr(
 def test_extract_with_image_id_only(temp_image: str) -> None:
     image_id = f"test-image-ocr-{uuid.uuid4().hex[:8]}"
     insert_test_image(image_id, temp_image)
-    res = client.post("/ocr/extract", json={"image_id": image_id})
+    with patch(
+        "app.routes.ocr.db_get_all_folders",
+        return_value=[os.path.dirname(temp_image)],
+    ):
+        res = client.post("/ocr/extract", json={"image_id": image_id})
     assert res.status_code == 200 and res.json()["data"]["image_id"] == image_id
+
+
+def test_extract_rejects_unindexed_id_and_symlink_escapes(tmp_path: Path) -> None:
+    indexed_dir = tmp_path / "indexed"
+    outside_dir = tmp_path / "outside"
+    indexed_dir.mkdir()
+    outside_dir.mkdir()
+
+    outside_img = outside_dir / "secret.png"
+    Image.new("RGB", (20, 20), (255, 255, 255)).save(outside_img)
+    inside_img = indexed_dir / "allowed.png"
+    Image.new("RGB", (20, 20), (255, 255, 255)).save(inside_img)
+
+    escape_link = indexed_dir / "escape_link.png"
+    inside_link = indexed_dir / "inside_link.png"
+    try:
+        os.symlink(outside_img, escape_link)
+        os.symlink(inside_img, inside_link)
+    except OSError:
+        pytest.skip("Symlinks are not supported in this environment")
+
+    outside_id = f"test-image-ocr-{uuid.uuid4().hex[:8]}"
+    insert_test_image(outside_id, str(outside_img))
+    escape_id = f"test-image-ocr-{uuid.uuid4().hex[:8]}"
+    insert_test_image(escape_id, str(escape_link))
+
+    with patch("app.routes.ocr.db_get_all_folders", return_value=[str(indexed_dir)]):
+        res_outside_id = client.post("/ocr/extract", json={"image_id": outside_id})
+        res_escape_id = client.post("/ocr/extract", json={"image_id": escape_id})
+        res_escape_path = client.post(
+            "/ocr/extract", json={"image_path": str(escape_link)}
+        )
+        assert res_outside_id.status_code == 403
+        assert res_escape_id.status_code == 403
+        assert res_escape_path.status_code == 403
+
+        with patch(
+            "app.routes.ocr.extract_text_from_image",
+            return_value={
+                "text": "OK",
+                "lines": [],
+                "engine_used": "rapid_ocr",
+                "cached": False,
+            },
+        ) as mock_extract:
+            res_inside = client.post(
+                "/ocr/extract", json={"image_path": str(inside_link)}
+            )
+        assert res_inside.status_code == 200
+        assert mock_extract.call_args[0][0] == os.path.realpath(inside_link)
+
+    with patch(
+        "app.routes.ocr.db_get_all_folders",
+        side_effect=sqlite3.OperationalError("database is locked"),
+    ):
+        res_db_err = client.post("/ocr/extract", json={"image_id": outside_id})
+    assert res_db_err.status_code == 500
+    assert res_db_err.json()["detail"]["message"] == "Failed to verify image path"
 
 
 def test_rapidocr_unavailable_when_models_missing(tmp_path: Path) -> None:
@@ -730,25 +803,110 @@ def test_windows_ocr_failure_downloads_and_falls_back_to_rapidocr(
     assert res["text"] == "Downloaded RapidOCR"
 
 
-def test_extract_returns_500_with_error_detail_when_provided(
-    temp_image: str,
+def test_extract_returns_stable_client_errors_and_logs_diagnostics(
+    temp_image: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     image_id = f"test-image-ocr-{uuid.uuid4().hex[:8]}"
     insert_test_image(image_id, temp_image)
     with patch(
-        "app.routes.ocr.extract_text_from_image",
-        return_value={
-            "text": "",
-            "lines": [],
-            "engine_used": "failed",
-            "error": f"Windows Media OCR failed on {temp_image}",
-        },
+        "app.routes.ocr.db_get_all_folders",
+        return_value=[os.path.dirname(temp_image), str(tmp_path)],
     ):
-        res = client.post("/ocr/extract", json={"image_id": image_id})
-    assert res.status_code == 500
-    msg = res.json()["detail"]["message"]
-    assert msg.startswith("OCR extraction failed: Windows Media OCR failed on ")
-    assert temp_image not in msg and os.path.basename(temp_image) in msg
+        with patch(
+            "app.routes.ocr.extract_text_from_image",
+            return_value={
+                "text": "",
+                "lines": [],
+                "engine_used": "failed",
+                "error": f"Windows Media OCR failed on {temp_image}",
+            },
+        ):
+            res_failed = client.post("/ocr/extract", json={"image_id": image_id})
+        assert res_failed.status_code == 500
+        msg_failed = res_failed.json()["detail"]["message"]
+        assert msg_failed == "OCR extraction failed"
+        assert temp_image not in msg_failed
+        assert f"Windows Media OCR failed on {temp_image}" in caplog.text
+
+        caplog.clear()
+        with patch(
+            "app.routes.ocr.extract_text_from_image",
+            side_effect=RuntimeError(f"Secret backend path {temp_image}"),
+        ):
+            res_exc = client.post("/ocr/extract", json={"image_id": image_id})
+        assert res_exc.status_code == 500
+        msg_exc = res_exc.json()["detail"]["message"]
+        assert msg_exc == "OCR extraction failed"
+        assert temp_image not in msg_exc
+        assert f"Secret backend path {temp_image}" in caplog.text
+
+        # Corrupted PNG CRC raises SyntaxError in Pillow verify() -> 400 Invalid image
+        buf = io.BytesIO()
+        Image.new("RGB", (10, 10), (1, 2, 3)).save(buf, format="PNG")
+        corrupt = bytearray(buf.getvalue())
+        corrupt[corrupt.rfind(b"IEND") - 5] ^= 0xFF
+        bad_png = tmp_path / "bad_crc.png"
+        bad_png.write_bytes(bytes(corrupt))
+
+        caplog.clear()
+        res_bad_png = client.post("/ocr/extract", json={"image_path": str(bad_png)})
+        assert res_bad_png.status_code == 400
+        detail_png = res_bad_png.json()["detail"]
+        assert detail_png["error"] == "Invalid image"
+        assert detail_png["message"] == "Invalid or corrupted image file"
+        assert str(bad_png) not in detail_png["message"]
+        assert str(bad_png) in caplog.text
+
+        # Dedicated model / language-pack guidance is preserved on OCRNotAvailableError
+        guidance = "No Windows OCR language pack is available. Install a language pack with OCR support in Windows Settings."
+        with patch(
+            "app.routes.ocr.extract_text_from_image",
+            side_effect=ocr_utils.OCRNotAvailableError(guidance),
+        ):
+            res_unavail = client.post("/ocr/extract", json={"image_id": image_id})
+        assert res_unavail.status_code == 400
+        assert res_unavail.json()["detail"] == {
+            "success": False,
+            "error": "OCR unavailable",
+            "message": guidance,
+        }
+
+
+def test_apple_vision_reads_header_dimensions_and_exif_without_decoding(
+    tmp_path: Path,
+) -> None:
+    img_path = tmp_path / "rotated.jpg"
+    im = Image.new("RGB", (40, 20), color=(255, 255, 255))
+    exif = im.getexif()
+    exif[ExifTags.Base.Orientation] = 6
+    im.save(img_path, format="JPEG", exif=exif.tobytes())
+
+    payload = {
+        "lines": [
+            {
+                "text": "Rotated",
+                "confidence": 0.9,
+                "bbox": {"x": 0.5, "y": 0.25, "width": 0.5, "height": 0.25},
+            }
+        ]
+    }
+    with (
+        patch(
+            "app.utils.ocr._get_macos_osascript_path", return_value="/usr/bin/osascript"
+        ),
+        patch(
+            "app.utils.ocr.ImageOps.exif_transpose",
+            side_effect=AssertionError("exif_transpose must not decode pixels"),
+        ),
+        patch(
+            "app.utils.ocr.subprocess.run",
+            return_value=MagicMock(returncode=0, stdout=json.dumps(payload), stderr=""),
+        ),
+    ):
+        text, lines = ocr_utils._extract_apple_vision(str(img_path))
+    assert text == "Rotated"
+    # Orientation 6 swaps 40x20 -> 20x40
+    assert lines[0]["box"] == [10, 20, 10, 10]
 
 
 def test_native_ocr_subprocess_timeout_and_invalid_json(temp_image: str) -> None:
@@ -778,6 +936,19 @@ def test_ocr_operation_deadline_bounds_fallback_and_download(
     temp_image: str,
 ) -> None:
     ocr_utils._ocr_result_cache.clear()
+    now = [100.0]
+
+    def fake_clock() -> float:
+        return now[0]
+
+    def native_partial_budget(*_args: Any, **_kwargs: Any) -> tuple[str, list[Any]]:
+        now[0] += 0.02
+        raise RuntimeError("Native failed")
+
+    def download_partial_budget(*_args: Any, **_kwargs: Any) -> bool:
+        now[0] += 0.01
+        return True
+
     with (
         patch("app.utils.ocr._OCR_OPERATION_TIMEOUT_SEC", 0.05),
         patch(
@@ -786,19 +957,89 @@ def test_ocr_operation_deadline_bounds_fallback_and_download(
         ),
         patch(
             "app.utils.ocr._extract_windows_ocr",
-            side_effect=RuntimeError("Native failed"),
+            side_effect=native_partial_budget,
         ),
         patch("app.utils.ocr.is_rapidocr_available", return_value=False),
-        patch("app.utils.ocr._ensure_rapidocr_models", return_value=True) as mock_dl,
+        patch(
+            "app.utils.ocr._ensure_rapidocr_models",
+            side_effect=download_partial_budget,
+        ) as mock_dl,
         patch(
             "app.utils.ocr._extract_rapidocr",
             return_value=("Bounded", []),
         ) as mock_rapid,
     ):
-        res = ocr_utils.extract_text_from_image(temp_image)
+        res = ocr_utils.extract_text_from_image(temp_image, clock=fake_clock)
     assert res["engine_used"] == "rapid_ocr"
-    assert mock_dl.call_args.kwargs["timeout"] <= 0.05
-    assert mock_rapid.call_args.kwargs["timeout"] <= 0.05
+    assert mock_dl.call_args.kwargs["timeout"] == pytest.approx(0.03)
+    assert mock_rapid.call_args.kwargs["timeout"] == pytest.approx(0.02)
+
+    # When native consumes the entire budget, fallback download and OCR must not start.
+    ocr_utils._ocr_result_cache.clear()
+    now[0] = 200.0
+
+    def native_exhaust_budget(*_args: Any, **_kwargs: Any) -> tuple[str, list[Any]]:
+        now[0] += 0.05
+        raise RuntimeError("Native timed out")
+
+    with (
+        patch("app.utils.ocr._OCR_OPERATION_TIMEOUT_SEC", 0.05),
+        patch(
+            "app.utils.ocr.get_ocr_engine_status",
+            return_value={"active_engine": "windows_media_ocr"},
+        ),
+        patch(
+            "app.utils.ocr._extract_windows_ocr",
+            side_effect=native_exhaust_budget,
+        ),
+        patch("app.utils.ocr.is_rapidocr_available", return_value=False),
+        patch(
+            "app.utils.ocr._ensure_rapidocr_models", return_value=True
+        ) as mock_dl_exp,
+        patch("app.utils.ocr._extract_rapidocr") as mock_rapid_exp,
+    ):
+        expired = ocr_utils.extract_text_from_image(temp_image, clock=fake_clock)
+    assert expired["engine_used"] == "failed"
+    assert mock_dl_exp.call_count == 0
+    assert mock_rapid_exp.call_count == 0
+
+
+def test_ocr_cache_invalidates_on_same_size_and_mtime_replacement(
+    tmp_path: Path,
+) -> None:
+    ocr_utils._ocr_result_cache.clear()
+    target = tmp_path / "replaced.bmp"
+    Image.new("RGB", (20, 20), color=(10, 20, 30)).save(target, format="BMP")
+    orig_stat = os.stat(target)
+
+    with (
+        patch(
+            "app.utils.ocr.get_ocr_engine_status",
+            return_value={"active_engine": "rapid_ocr"},
+        ),
+        patch("app.utils.ocr.is_rapidocr_available", return_value=True),
+        patch(
+            "app.utils.ocr._extract_rapidocr",
+            side_effect=[("First", []), ("Second", [])],
+        ) as mock_extract,
+    ):
+        first = ocr_utils.extract_text_from_image(str(target))
+        again = ocr_utils.extract_text_from_image(str(target))
+        assert first["cached"] is False and again["cached"] is True
+        assert again["text"] == "First"
+
+        # Build a valid BMP of identical byte size with different pixel content and preserved mtime.
+        replacement = tmp_path / "candidate.bmp"
+        Image.new("RGB", (20, 20), color=(10, 20, 31)).save(replacement, format="BMP")
+        alt_bytes = replacement.read_bytes()
+        assert len(alt_bytes) == orig_stat.st_size
+        target.write_bytes(alt_bytes)
+        os.utime(target, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+
+        replaced = ocr_utils.extract_text_from_image(str(target))
+    assert replaced["cached"] is False
+    assert replaced["text"] == "Second"
+    assert mock_extract.call_count == 2
 
 
 def test_extract_text_in_memory_cache(temp_image: str) -> None:

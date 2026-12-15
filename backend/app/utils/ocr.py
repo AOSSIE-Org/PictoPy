@@ -12,11 +12,12 @@ import tempfile
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Callable
 from typing import Any
 
 import httpx
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import ExifTags, Image, ImageOps
 
 from app.logging.setup_logging import get_logger
 from app.models.model_registry import USER_DATA_MODELS
@@ -27,9 +28,9 @@ _rapid_ocr_instance: Any = None
 _rapid_ocr_lock = threading.Lock()
 _rapid_ocr_download_lock = threading.Lock()
 _ocr_cache_lock = threading.Lock()
-_ocr_result_cache: OrderedDict[tuple[str, int, int, str], dict[str, Any]] = (
-    OrderedDict()
-)
+_OCRCacheBaseKey = tuple[str, int, int, int, int, int, str]
+_OCRCacheKey = tuple[str, int, int, int, int, int, str, str]
+_ocr_result_cache: OrderedDict[_OCRCacheKey, dict[str, Any]] = OrderedDict()
 _OCR_CACHE_MAX_SIZE = 16
 _OCR_OPERATION_TIMEOUT_SEC = 28.0
 _OCR_SUBPROCESS_TIMEOUT_SEC = 20
@@ -444,7 +445,9 @@ def _extract_apple_vision(
     img_w, img_h = 0, 0
     try:
         with Image.open(image_path) as img:
-            img_w, img_h = ImageOps.exif_transpose(img).size
+            img_w, img_h = img.size
+            if img.getexif().get(ExifTags.Base.Orientation, 1) in (5, 6, 7, 8):
+                img_w, img_h = img_h, img_w
     except Exception as e:
         logger.warning(
             f"Failed to read image dimensions for Vision bounding boxes: {e}"
@@ -633,8 +636,24 @@ def _clone_ocr_result(
     }
 
 
+def _build_ocr_cache_base_key(image_path: str) -> _OCRCacheBaseKey:
+    real_path = os.path.realpath(image_path)
+    stat = os.stat(real_path)
+    with open(real_path, "rb") as f:
+        digest = hashlib.file_digest(f, "blake2b").hexdigest()
+    return (
+        real_path,
+        stat.st_dev,
+        stat.st_ino,
+        stat.st_ctime_ns,
+        stat.st_mtime_ns,
+        stat.st_size,
+        digest,
+    )
+
+
 def _get_cached_ocr_result(
-    cache_key: tuple[str, int, int, str],
+    cache_key: _OCRCacheKey,
 ) -> dict[str, Any] | None:
     with _ocr_cache_lock:
         cached = _ocr_result_cache.get(cache_key)
@@ -644,9 +663,7 @@ def _get_cached_ocr_result(
     return None
 
 
-def _store_cached_ocr_result(
-    cache_key: tuple[str, int, int, str], result: dict[str, Any]
-) -> None:
+def _store_cached_ocr_result(cache_key: _OCRCacheKey, result: dict[str, Any]) -> None:
     with _ocr_cache_lock:
         _ocr_result_cache[cache_key] = _clone_ocr_result(result, cached=False)
         _ocr_result_cache.move_to_end(cache_key)
@@ -654,15 +671,17 @@ def _store_cached_ocr_result(
             _ocr_result_cache.popitem(last=False)
 
 
-def extract_text_from_image(image_path: str) -> dict[str, Any]:
+def extract_text_from_image(
+    image_path: str, *, clock: Callable[[], float] = time.monotonic
+) -> dict[str, Any]:
     """Perform OCR on the image using the best available engine."""
     if not os.path.exists(image_path):
         raise FileNotFoundError(f"Image not found at path: {image_path}")
     try:
         with Image.open(image_path) as img:
             img.verify()
-    except (OSError, ValueError) as e:
-        raise ValueError(f"Invalid or corrupted image file: {e}")
+    except (OSError, ValueError, SyntaxError) as e:
+        raise ValueError(f"Invalid or corrupted image file: {e}") from e
 
     active_engine = get_ocr_engine_status()["active_engine"]
     if not active_engine:
@@ -670,17 +689,12 @@ def extract_text_from_image(image_path: str) -> dict[str, Any]:
             "No OCR engine is available. Please install an OCR engine or model."
         )
 
-    stat = os.stat(image_path)
-    base_cache_key = (
-        os.path.realpath(image_path),
-        stat.st_mtime_ns,
-        stat.st_size,
-    )
+    base_cache_key = _build_ocr_cache_base_key(image_path)
     cached = _get_cached_ocr_result((*base_cache_key, active_engine))
     if cached is not None:
         return cached
 
-    deadline = time.monotonic() + _OCR_OPERATION_TIMEOUT_SEC
+    deadline = clock() + _OCR_OPERATION_TIMEOUT_SEC
     engine = active_engine
     full_text = ""
     lines: list[dict[str, Any]] = []
@@ -692,7 +706,7 @@ def extract_text_from_image(image_path: str) -> dict[str, Any]:
         ("windows_media_ocr", _extract_windows_ocr),
     ):
         if engine == name:
-            remaining = deadline - time.monotonic()
+            remaining = deadline - clock()
             try:
                 if remaining <= 0:
                     raise RuntimeError(
@@ -711,13 +725,13 @@ def extract_text_from_image(image_path: str) -> dict[str, Any]:
             return fallback_cached
 
     if engine in ("rapid_ocr", "failed"):
-        remaining = deadline - time.monotonic()
+        remaining = deadline - clock()
         rapid_ready = is_rapidocr_available()
         if not rapid_ready and remaining > 0:
             rapid_ready = _ensure_rapidocr_models(timeout=remaining)
 
         if rapid_ready:
-            remaining = deadline - time.monotonic()
+            remaining = deadline - clock()
             try:
                 if remaining <= 0:
                     raise RuntimeError(

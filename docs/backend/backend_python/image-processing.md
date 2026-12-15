@@ -132,7 +132,7 @@ PictoPy's OCR Lens (`GET /ocr/status`, `POST /ocr/extract`) runs ephemerally in 
 
 - **macOS**: Apple Vision (`VNRecognizeTextRequest` via `/usr/bin/osascript`).
 - **Windows**: Windows Media OCR (`Windows.Media.Ocr.OcrEngine` via Windows PowerShell).
-- **Linux / Fallback**: RapidOCR (`rapidocr-onnxruntime`) when native OCR is unavailable or fails.
+- **Linux / Fallback**: RapidOCR (`rapidocr-onnxruntime`) when native OCR is unavailable or fails. On the first RapidOCR scan — including clean installs or when native OCR falls back before the RapidOCR weights are installed — an internet connection is required to download the ONNX model files into the local user data directory (requests fail offline until those weights are present). Subsequent scans can run offline, and photos are never uploaded.
 
 ## How It All Fits Together
 

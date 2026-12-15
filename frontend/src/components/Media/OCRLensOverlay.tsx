@@ -368,8 +368,6 @@ export const OCRLensOverlay: React.FC<OCRLensOverlayProps> = ({
       ref={overlayRef}
       data-testid="ocr-lens-overlay"
       className="pointer-events-auto absolute inset-0 select-text selection:bg-sky-500/35 selection:text-transparent"
-      onPointerDown={handlePointerDown}
-      onMouseDown={handleMouseDown}
       onMouseUp={handleOverlayMouseUp}
       style={{
         width: `${imageDimensions.width}px`,

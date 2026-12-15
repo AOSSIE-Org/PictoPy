@@ -19,7 +19,7 @@
 
 ### Privacy-Focused Design
 
-- **Entirely offline**: All data stays on your local machine.
+- **Offline after model setup**: All photo data and AI processing stay on your local machine; initial model downloads (such as Semantic Search or RapidOCR fallback weights in packaged builds when absent) require a one-time network connection before running offline.
 - No reliance on remote servers for processing.
 - Models are stored locally and customizable by the user.
 - **Metadata export** (optional, PNG only): saves tags, faces, embeddings, favourites and album names into your
@@ -47,7 +47,7 @@
 
 ### On-Device Optical Character Recognition (OCR) Lens
 
-Extract, select, and copy text directly from photos in the media viewer with interactive highlight rendering, pointer copy, and a floating Copy All toolbar. Runs locally via Apple Vision on macOS, Windows Media OCR on Windows, and RapidOCR (`rapidocr-onnxruntime`) on Linux/fallback, with zero database persistence.
+Extract, select, and copy text directly from photos in the media viewer with interactive highlight rendering, pointer copy, and a floating Copy All toolbar. Runs locally via Apple Vision on macOS, Windows Media OCR on Windows, and RapidOCR (`rapidocr-onnxruntime`) on Linux/fallback, with zero database persistence. Packaged builds may need to download RapidOCR ONNX models on the first request when those weights are absent — network access is required for that download and the request will fail offline — after which subsequent scans run offline and photos never leave your machine.
 
 ### Memories Feature
 

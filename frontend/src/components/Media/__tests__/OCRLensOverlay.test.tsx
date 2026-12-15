@@ -340,6 +340,34 @@ describe('OCRLensOverlay and Toolbar', () => {
         screen.queryByTestId('ocr-spotlight-overlay'),
       ).not.toBeInTheDocument();
     });
+
+    test('propagates background pointerdown and wheel events to viewport while stopping text-line pointerdown', () => {
+      const onParentPointerDown = jest.fn();
+      const onParentWheel = jest.fn();
+
+      render(
+        <div
+          data-testid="zoom-viewport-mock"
+          onPointerDown={onParentPointerDown}
+          onWheel={onParentWheel}
+        >
+          <OCRLensOverlay
+            lines={mockLines}
+            imageDimensions={{ width: 1000, height: 800 }}
+            isActive={true}
+          />
+        </div>,
+      );
+
+      fireEvent.pointerDown(screen.getByTestId('ocr-line-0'));
+      expect(onParentPointerDown).not.toHaveBeenCalled();
+
+      fireEvent.pointerDown(screen.getByTestId('ocr-lens-overlay'));
+      expect(onParentPointerDown).toHaveBeenCalledTimes(1);
+
+      fireEvent.wheel(screen.getByTestId('ocr-lens-overlay'), { deltaY: -100 });
+      expect(onParentWheel).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('OCRLensToolbar', () => {

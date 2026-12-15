@@ -139,31 +139,31 @@ def extract_ocr_text(request: OCRExtractRequest) -> OCRExtractResponse:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=_error_detail("Not found", "Image not found"),
             )
-        image_path = image["path"]
+        image_path = os.path.realpath(image["path"])
     elif image_path:
-        try:
-            in_indexed_folders = _is_path_in_indexed_folders(image_path)
-        except sqlite3.Error as e:
-            logger.error(f"Database error checking indexed folders: {e}")
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=_error_detail(
-                    "Internal server error", "Failed to verify image path"
-                ),
-            )
-        if not in_indexed_folders:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=_error_detail(
-                    "Forbidden", "Image path is outside indexed folders"
-                ),
-            )
+        image_path = os.path.realpath(image_path)
     else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=_error_detail(
                 "Bad request", "Either 'image_id' or 'image_path' must be provided"
             ),
+        )
+
+    try:
+        in_indexed_folders = _is_path_in_indexed_folders(image_path)
+    except sqlite3.Error as e:
+        logger.error(f"Database error checking indexed folders: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=_error_detail(
+                "Internal server error", "Failed to verify image path"
+            ),
+        )
+    if not in_indexed_folders:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_error_detail("Forbidden", "Image path is outside indexed folders"),
         )
 
     if not os.path.isfile(image_path):
@@ -180,31 +180,27 @@ def extract_ocr_text(request: OCRExtractRequest) -> OCRExtractResponse:
             detail=_error_detail("OCR unavailable", str(e)),
         )
     except ValueError as e:
+        logger.warning(f"Invalid image for OCR '{image_path}': {e}")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=_error_detail("Invalid image", str(e)),
+            detail=_error_detail("Invalid image", "Invalid or corrupted image file"),
         )
     except Exception as e:
         logger.error(f"Failed to perform OCR on image '{image_path}': {e}")
-        reason = str(e).replace(image_path, os.path.basename(image_path)).strip()
-        msg = (
-            f"OCR extraction failed: {type(e).__name__}: {reason}"
-            if reason
-            else f"OCR extraction failed: {type(e).__name__}"
-        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=_error_detail("Internal server error", msg),
+            detail=_error_detail("Internal server error", "OCR extraction failed"),
         )
 
     if extraction["engine_used"] == "failed":
-        logger.error(f"All OCR engines failed for image '{image_path}'")
         raw_err = str(extraction.get("error") or "").strip()
-        reason = raw_err.replace(image_path, os.path.basename(image_path))
-        msg = f"OCR extraction failed: {reason}" if reason else "OCR extraction failed"
+        if raw_err:
+            logger.error(f"All OCR engines failed for image '{image_path}': {raw_err}")
+        else:
+            logger.error(f"All OCR engines failed for image '{image_path}'")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=_error_detail("OCR extraction failed", msg),
+            detail=_error_detail("OCR extraction failed", "OCR extraction failed"),
         )
 
     return OCRExtractResponse(
