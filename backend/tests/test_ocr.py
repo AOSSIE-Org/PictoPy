@@ -51,15 +51,13 @@ def cleanup_test_ocr_images():
     yield
     conn = sqlite3.connect(DATABASE_PATH)
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute(
-        """
+    conn.execute("""
         DELETE FROM images
         WHERE id LIKE 'test-image-ocr-%' OR id LIKE 'img-receipt-%'
            OR id LIKE 'unit-test-ocr-%' OR id LIKE 'img-get-ocr-%'
            OR id LIKE 'img-del-ocr-%' OR id LIKE 'batch-ocr-%'
            OR id LIKE 'img-trigger-%' OR id LIKE 'img-search-full-%'
-        """
-    )
+        """)
     conn.commit()
     conn.close()
 
@@ -361,8 +359,61 @@ def test_windows_ocr_script_handles_max_dimension_and_pixel_format():
         "BitmapPixelFormat]::Bgra8",
         "$decoder.PixelWidth",
         "$decoder.OrientedPixelWidth",
+        "AvailableRecognizerLanguages",
+        "TryCreateFromLanguage",
+        "OpenStandardOutput",
+        "try { [Console]::OutputEncoding",
     ):
         assert token in script
+
+
+def test_windows_ocr_transcodes_non_wic_image_and_sets_devnull_stdin(tmp_path):
+    webp_path = str(tmp_path / "sample.webp")
+    Image.new("RGB", (40, 20), color=(255, 255, 255)).save(webp_path, format="WEBP")
+    ps_path = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+    captured_paths: list[str] = []
+
+    def _fake_run(_cmd, **kwargs):
+        target = kwargs["env"]["PICTOPY_OCR_IMAGE_PATH"]
+        captured_paths.append(target)
+        assert kwargs.get("stdin") is subprocess.DEVNULL
+        assert target.endswith(".png") and os.path.isfile(target)
+        return MagicMock(
+            returncode=0,
+            stdout=json.dumps({"lines": [{"text": "WebP Text", "bounds": None}]}),
+            stderr="",
+        )
+
+    with (
+        patch("app.utils.ocr._get_windows_powershell_path", return_value=ps_path),
+        patch("app.utils.ocr.subprocess.run", side_effect=_fake_run),
+    ):
+        text, lines = ocr_utils._extract_windows_ocr(webp_path)
+
+    assert text == "WebP Text" and len(lines) == 1
+    assert len(captured_paths) == 1 and not os.path.exists(captured_paths[0])
+
+
+def test_windows_ocr_missing_language_pack_raises_not_available_without_rapidocr(
+    temp_image,
+):
+    with (
+        patch(
+            "app.utils.ocr.get_ocr_engine_status",
+            return_value={"active_engine": "windows_media_ocr"},
+        ),
+        patch(
+            "app.utils.ocr._extract_windows_ocr",
+            side_effect=RuntimeError(
+                "Windows Media OCR failed: No user profile OCR languages available in Windows"
+            ),
+        ),
+        patch("app.utils.ocr.is_rapidocr_available", return_value=False),
+        pytest.raises(
+            ocr_utils.OCRNotAvailableError, match="Windows OCR language pack"
+        ),
+    ):
+        ocr_utils.extract_text_from_image(temp_image)
 
 
 def test_native_ocr_subprocess_timeout_and_invalid_json(temp_image):

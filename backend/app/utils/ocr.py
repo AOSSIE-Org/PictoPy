@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 from collections import OrderedDict
 from typing import Any
@@ -27,6 +28,9 @@ _ocr_result_cache: OrderedDict[tuple[str, int, int, str], dict[str, Any]] = (
 )
 _OCR_CACHE_MAX_SIZE = 16
 _OCR_SUBPROCESS_TIMEOUT_SEC = 60
+_WINDOWS_WIC_EXTENSIONS = frozenset(
+    {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".gif"}
+)
 _RAPIDOCR_MODEL_FILES = {
     "det_model_path": "ch_PP-OCRv4_det_infer.onnx",
     "cls_model_path": "ch_ppocr_mobile_v2.0_cls_infer.onnx",
@@ -62,10 +66,9 @@ ObjC.import('Foundation'); ObjC.import('Vision');
 """.strip()
 
 _WINDOWS_OCR_SCRIPT = """
-$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$ErrorActionPreference = 'Stop'
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
-[void][Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime]
-[void][Windows.Storage.FileAccessMode, Windows.Storage, ContentType=WindowsRuntime]
 [void][Windows.Storage.Streams.IRandomAccessStream, Windows.Storage.Streams, ContentType=WindowsRuntime]
 [void][Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime]
 [void][Windows.Graphics.Imaging.BitmapTransform, Windows.Graphics.Imaging, ContentType=WindowsRuntime]
@@ -75,33 +78,52 @@ Add-Type -AssemblyName System.Runtime.WindowsRuntime
 [void][Windows.Graphics.Imaging.ColorManagementMode, Windows.Graphics.Imaging, ContentType=WindowsRuntime]
 [void][Windows.Graphics.Imaging.BitmapInterpolationMode, Windows.Graphics.Imaging, ContentType=WindowsRuntime]
 [void][Windows.Graphics.Imaging.SoftwareBitmap, Windows.Graphics.Imaging, ContentType=WindowsRuntime]
+[void][Windows.Globalization.Language, Windows.Foundation.UniversalApiContract, ContentType=WindowsRuntime]
 [void][Windows.Media.Ocr.OcrEngine, Windows.Foundation.UniversalApiContract, ContentType=WindowsRuntime]
 [void][Windows.Media.Ocr.OcrResult, Windows.Foundation.UniversalApiContract, ContentType=WindowsRuntime]
-$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+$asTaskGeneric = @([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
 function Await($task, $type) { $t = $asTaskGeneric.MakeGenericMethod($type).Invoke($null, @($task)); $t.Wait(-1) | Out-Null; $t.Result }
 $p = $env:PICTOPY_OCR_IMAGE_PATH
 if ([string]::IsNullOrEmpty($p)) { throw 'PICTOPY_OCR_IMAGE_PATH is not set' }
 $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
-if ($null -eq $engine) { throw 'No user profile OCR languages available in Windows' }
-$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($p)) ([Windows.Storage.StorageFile])
-$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
-try {
-  $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
-  $rawW = [double]$decoder.PixelWidth; $rawH = [double]$decoder.PixelHeight
-  $origW = [double]$decoder.OrientedPixelWidth; $origH = [double]$decoder.OrientedPixelHeight
-  $maxDim = [double][Windows.Media.Ocr.OcrEngine]::MaxImageDimension
-  $xf = New-Object Windows.Graphics.Imaging.BitmapTransform
-  if ($origW -gt $maxDim -or $origH -gt $maxDim) {
-    $s = [Math]::Min($maxDim / $origW, $maxDim / $origH)
-    $xf.ScaledWidth = [uint32][Math]::Max(1, [Math]::Round($rawW * $s))
-    $xf.ScaledHeight = [uint32][Math]::Max(1, [Math]::Round($rawH * $s))
-    $xf.InterpolationMode = [Windows.Graphics.Imaging.BitmapInterpolationMode]::Fant
+if ($null -eq $engine) {
+  $avail = @([Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages)
+  $ordered = @($avail | Where-Object { $_.LanguageTag -like 'en*' }) + @($avail | Where-Object { $_.LanguageTag -notlike 'en*' })
+  foreach ($lang in $ordered) {
+    if ($null -ne $lang) {
+      $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang)
+      if ($null -ne $engine) { break }
+    }
   }
-  $bmp = Await ($decoder.GetSoftwareBitmapAsync([Windows.Graphics.Imaging.BitmapPixelFormat]::Bgra8, [Windows.Graphics.Imaging.BitmapAlphaMode]::Premultiplied, $xf, [Windows.Graphics.Imaging.ExifOrientationMode]::RespectExifOrientation, [Windows.Graphics.Imaging.ColorManagementMode]::DoNotColorManagement)) ([Windows.Graphics.Imaging.SoftwareBitmap])
-  $sx = if ($bmp.PixelWidth -gt 0 -and $origW -gt 0) { $origW / [double]$bmp.PixelWidth } else { 1.0 }
-  $sy = if ($bmp.PixelHeight -gt 0 -and $origH -gt 0) { $origH / [double]$bmp.PixelHeight } else { 1.0 }
-  try { $res = Await ($engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult]) } finally { $bmp.Dispose() }
-} finally { $stream.Dispose() }
+}
+if ($null -eq $engine) { throw 'No user profile OCR languages available in Windows' }
+$fs = [System.IO.File]::OpenRead($p)
+try {
+  $stream = [System.IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($fs)
+  try {
+    $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+    $rawW = [double]$decoder.PixelWidth; $rawH = [double]$decoder.PixelHeight
+    $origW = [double]$decoder.OrientedPixelWidth; $origH = [double]$decoder.OrientedPixelHeight
+    $maxDim = [double][Windows.Media.Ocr.OcrEngine]::MaxImageDimension
+    $xf = New-Object Windows.Graphics.Imaging.BitmapTransform
+    if ($origW -gt $maxDim -or $origH -gt $maxDim) {
+      $s = [Math]::Min($maxDim / $origW, $maxDim / $origH)
+      $xf.ScaledWidth = [uint32][Math]::Max(1, [Math]::Round($rawW * $s))
+      $xf.ScaledHeight = [uint32][Math]::Max(1, [Math]::Round($rawH * $s))
+      $xf.InterpolationMode = [Windows.Graphics.Imaging.BitmapInterpolationMode]::Fant
+    }
+    $bmp = Await ($decoder.GetSoftwareBitmapAsync(
+      [Windows.Graphics.Imaging.BitmapPixelFormat]::Bgra8,
+      [Windows.Graphics.Imaging.BitmapAlphaMode]::Premultiplied,
+      $xf,
+      [Windows.Graphics.Imaging.ExifOrientationMode]::RespectExifOrientation,
+      [Windows.Graphics.Imaging.ColorManagementMode]::DoNotColorManagement
+    )) ([Windows.Graphics.Imaging.SoftwareBitmap])
+    $sx = if ($bmp.PixelWidth -gt 0 -and $origW -gt 0) { $origW / [double]$bmp.PixelWidth } else { 1.0 }
+    $sy = if ($bmp.PixelHeight -gt 0 -and $origH -gt 0) { $origH / [double]$bmp.PixelHeight } else { 1.0 }
+    try { $res = Await ($engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult]) } finally { $bmp.Dispose() }
+  } finally { $stream.Dispose() }
+} finally { $fs.Dispose() }
 $lines = New-Object System.Collections.Generic.List[object]
 foreach ($line in $res.Lines) {
   $txt = ([string]$line.Text).Trim()
@@ -114,7 +136,11 @@ foreach ($line in $res.Lines) {
   }
   $lines.Add(@{ text = $txt; bounds = $bounds })
 }
-Write-Output (@{ lines = $lines.ToArray() } | ConvertTo-Json -Depth 4 -Compress)
+$json = @{ lines = $lines.ToArray() } | ConvertTo-Json -Depth 4 -Compress
+$bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
+$stdout = [Console]::OpenStandardOutput()
+$stdout.Write($bytes, 0, $bytes.Length)
+$stdout.Flush()
 """.strip()
 
 
@@ -246,9 +272,14 @@ def _run_native_ocr_subprocess(
     env = os.environ.copy()
     env["PICTOPY_OCR_IMAGE_PATH"] = os.path.normpath(os.path.abspath(image_path))
     try:
+        # Avoid inheriting a closed/piped stdin handle from GUI parents like Tauri.
+        extra_io: dict[str, Any] = (
+            {"input": input_text}
+            if input_text is not None
+            else {"stdin": subprocess.DEVNULL}
+        )
         proc = subprocess.run(
             cmd,
-            input=input_text,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -257,6 +288,7 @@ def _run_native_ocr_subprocess(
             timeout=_OCR_SUBPROCESS_TIMEOUT_SEC,
             creationflags=creationflags,
             check=False,
+            **extra_io,
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(
@@ -331,10 +363,22 @@ def _extract_apple_vision(image_path: str) -> tuple[str, list[dict[str, Any]]]:
 
 def _extract_windows_ocr(image_path: str) -> tuple[str, list[dict[str, Any]]]:
     """Extract text and bounding boxes using Windows.Media.Ocr via PowerShell."""
+    temp_png_path: str | None = None
     try:
         ps_path = _get_windows_powershell_path()
         if not ps_path:
             raise RuntimeError("Windows PowerShell is not available on this system")
+        ocr_target = image_path
+        # Windows WIC lacks built-in codecs for formats like WebP; convert to temp PNG.
+        if os.path.splitext(image_path)[1].lower() not in _WINDOWS_WIC_EXTENSIONS:
+            with Image.open(image_path) as img:
+                transposed = ImageOps.exif_transpose(img)
+                if transposed.mode not in ("RGB", "RGBA", "L"):
+                    transposed = transposed.convert("RGBA")
+                with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
+                    temp_png_path = tmp.name
+                transposed.save(temp_png_path, format="PNG")
+            ocr_target = temp_png_path
         encoded = base64.b64encode(_WINDOWS_OCR_SCRIPT.encode("utf-16-le")).decode(
             "ascii"
         )
@@ -343,7 +387,7 @@ def _extract_windows_ocr(image_path: str) -> tuple[str, list[dict[str, Any]]]:
         )
         payload = _run_native_ocr_subprocess(
             [ps_path, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-            image_path=image_path,
+            image_path=ocr_target,
             creationflags=flags,
         )
         raw_lines = payload.get("lines") or []
@@ -372,6 +416,12 @@ def _extract_windows_ocr(image_path: str) -> tuple[str, list[dict[str, Any]]]:
     except Exception as e:
         logger.warning(f"Windows Media OCR failed: {e}")
         raise RuntimeError(f"Windows Media OCR failed: {e}") from e
+    finally:
+        if temp_png_path and os.path.exists(temp_png_path):
+            try:
+                os.remove(temp_png_path)
+            except OSError:
+                pass
 
 
 def _extract_rapidocr(image_path: str) -> tuple[str, list[dict[str, Any]]]:
@@ -465,6 +515,7 @@ def extract_text_from_image(image_path: str) -> dict[str, Any]:
 
     full_text = ""
     lines: list[dict[str, Any]] = []
+    native_error: Exception | None = None
     for name, fn in (
         ("apple_vision", _extract_apple_vision),
         ("windows_media_ocr", _extract_windows_ocr),
@@ -474,6 +525,7 @@ def extract_text_from_image(image_path: str) -> dict[str, Any]:
                 full_text, lines = fn(image_path)
             except Exception as e:
                 logger.warning(f"{name} extraction failed: {e}")
+                native_error = e
                 engine = "failed"
             break
 
@@ -484,6 +536,14 @@ def extract_text_from_image(image_path: str) -> dict[str, Any]:
         except Exception as e:
             logger.warning(f"RapidOCR extraction failed: {e}")
             engine = "failed"
+    elif (
+        engine == "failed"
+        and native_error is not None
+        and "No user profile OCR languages available" in str(native_error)
+    ):
+        raise OCRNotAvailableError(
+            "No Windows OCR language pack is available. Install a language pack with OCR support in Windows Settings."
+        )
 
     result = {"text": full_text, "lines": lines, "engine_used": engine}
     if engine != "failed":

@@ -1,11 +1,18 @@
 # -*- mode: python ; coding: utf-8 -*-
 import os
+from PyInstaller.utils.hooks import collect_data_files
+
+rapidocr_datas = [
+    data
+    for data in collect_data_files('rapidocr_onnxruntime')
+    if not data[0].endswith('.onnx')
+]
 
 a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[('app', 'app')],
+    datas=[('app', 'app')] + rapidocr_datas,
     hiddenimports=['uvicorn.logging', 'uvicorn.loops', 'uvicorn.loops.auto', 'uvicorn.protocols', 'uvicorn.protocols.http', 'uvicorn.protocols.http.auto', 'uvicorn.protocols.websockets', 'uvicorn.protocols.websockets.auto', 'uvicorn.lifespan', 'uvicorn.lifespan.on', 'uvicorn.lifespan.off', 'psutil', 'platformdirs', 'httpx'],
     hookspath=[],
     hooksconfig={},
