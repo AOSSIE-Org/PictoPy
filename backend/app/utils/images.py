@@ -449,16 +449,18 @@ def image_util_get_images_from_folder(
 
     if recursive:
         # Recursive scan using os.walk
-        for root, _, files in os.walk(folder_real):
+        for root, _, files in os.walk(folder_path):
             for file in files:
                 file_path = os.path.join(root, file)
-                if _is_within_folder(file_path, folder_real) and image_util_is_valid_image(file_path):
+                if _is_within_folder(
+                    file_path, folder_real
+                ) and image_util_is_valid_image(file_path):
                     image_files.append(file_path)
     else:
         # Non-recursive scan, only direct children
         try:
-            for file in os.listdir(folder_real):
-                file_path = os.path.join(folder_real, file)
+            for file in os.listdir(folder_path):
+                file_path = os.path.join(folder_path, file)
                 if (
                     _is_within_folder(file_path, folder_real)
                     and os.path.isfile(file_path)
