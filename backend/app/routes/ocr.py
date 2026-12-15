@@ -137,16 +137,25 @@ def extract_ocr_text(request: OCRExtractRequest) -> OCRExtractResponse:
         )
     except Exception as e:
         logger.error(f"Failed to perform OCR on image '{image_path}': {e}")
+        reason = str(e).replace(image_path, os.path.basename(image_path)).strip()
+        msg = (
+            f"OCR extraction failed: {type(e).__name__}: {reason}"
+            if reason
+            else f"OCR extraction failed: {type(e).__name__}"
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=_error_detail("Internal server error", "OCR extraction failed"),
+            detail=_error_detail("Internal server error", msg),
         )
 
     if extraction["engine_used"] == "failed":
         logger.error(f"All OCR engines failed for image '{image_path}'")
+        raw_err = str(extraction.get("error") or "").strip()
+        reason = raw_err.replace(image_path, os.path.basename(image_path))
+        msg = f"OCR extraction failed: {reason}" if reason else "OCR extraction failed"
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=_error_detail("OCR extraction failed", "OCR extraction failed"),
+            detail=_error_detail("OCR extraction failed", msg),
         )
 
     return OCRExtractResponse(

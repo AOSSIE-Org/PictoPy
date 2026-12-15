@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import importlib.util
 import json
 import os
@@ -12,6 +13,7 @@ import threading
 from collections import OrderedDict
 from typing import Any
 
+import httpx
 import numpy as np
 from PIL import Image, ImageOps
 
@@ -22,6 +24,7 @@ logger = get_logger(__name__)
 
 _rapid_ocr_instance: Any = None
 _rapid_ocr_lock = threading.Lock()
+_rapid_ocr_download_lock = threading.Lock()
 _ocr_cache_lock = threading.Lock()
 _ocr_result_cache: OrderedDict[tuple[str, int, int, str], dict[str, Any]] = (
     OrderedDict()
@@ -31,10 +34,25 @@ _OCR_SUBPROCESS_TIMEOUT_SEC = 60
 _WINDOWS_WIC_EXTENSIONS = frozenset(
     {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".gif"}
 )
+_RAPIDOCR_MODELS: dict[str, dict[str, str]] = {
+    "det_model_path": {
+        "filename": "ch_PP-OCRv4_det_infer.onnx",
+        "url": "https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_det_infer.onnx",
+        "sha256": "d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9",
+    },
+    "cls_model_path": {
+        "filename": "ch_ppocr_mobile_v2.0_cls_infer.onnx",
+        "url": "https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv1/ch_ppocr_mobile_v2.0_cls_infer.onnx",
+        "sha256": "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c",
+    },
+    "rec_model_path": {
+        "filename": "ch_PP-OCRv4_rec_infer.onnx",
+        "url": "https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_rec_infer.onnx",
+        "sha256": "48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b",
+    },
+}
 _RAPIDOCR_MODEL_FILES = {
-    "det_model_path": "ch_PP-OCRv4_det_infer.onnx",
-    "cls_model_path": "ch_ppocr_mobile_v2.0_cls_infer.onnx",
-    "rec_model_path": "ch_PP-OCRv4_rec_infer.onnx",
+    key: spec["filename"] for key, spec in _RAPIDOCR_MODELS.items()
 }
 
 _MACOS_VISION_OCR_SCRIPT = """
@@ -69,6 +87,8 @@ _WINDOWS_OCR_SCRIPT = """
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
+[void][Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime]
+[void][Windows.Storage.FileAccessMode, Windows.Storage, ContentType=WindowsRuntime]
 [void][Windows.Storage.Streams.IRandomAccessStream, Windows.Storage.Streams, ContentType=WindowsRuntime]
 [void][Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime]
 [void][Windows.Graphics.Imaging.BitmapTransform, Windows.Graphics.Imaging, ContentType=WindowsRuntime]
@@ -97,33 +117,31 @@ if ($null -eq $engine) {
   }
 }
 if ($null -eq $engine) { throw 'No user profile OCR languages available in Windows' }
-$fs = [System.IO.File]::OpenRead($p)
+$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($p)) ([Windows.Storage.StorageFile])
+$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
 try {
-  $stream = [System.IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($fs)
-  try {
-    $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
-    $rawW = [double]$decoder.PixelWidth; $rawH = [double]$decoder.PixelHeight
-    $origW = [double]$decoder.OrientedPixelWidth; $origH = [double]$decoder.OrientedPixelHeight
-    $maxDim = [double][Windows.Media.Ocr.OcrEngine]::MaxImageDimension
-    $xf = New-Object Windows.Graphics.Imaging.BitmapTransform
-    if ($origW -gt $maxDim -or $origH -gt $maxDim) {
-      $s = [Math]::Min($maxDim / $origW, $maxDim / $origH)
-      $xf.ScaledWidth = [uint32][Math]::Max(1, [Math]::Round($rawW * $s))
-      $xf.ScaledHeight = [uint32][Math]::Max(1, [Math]::Round($rawH * $s))
-      $xf.InterpolationMode = [Windows.Graphics.Imaging.BitmapInterpolationMode]::Fant
-    }
-    $bmp = Await ($decoder.GetSoftwareBitmapAsync(
-      [Windows.Graphics.Imaging.BitmapPixelFormat]::Bgra8,
-      [Windows.Graphics.Imaging.BitmapAlphaMode]::Premultiplied,
-      $xf,
-      [Windows.Graphics.Imaging.ExifOrientationMode]::RespectExifOrientation,
-      [Windows.Graphics.Imaging.ColorManagementMode]::DoNotColorManagement
-    )) ([Windows.Graphics.Imaging.SoftwareBitmap])
-    $sx = if ($bmp.PixelWidth -gt 0 -and $origW -gt 0) { $origW / [double]$bmp.PixelWidth } else { 1.0 }
-    $sy = if ($bmp.PixelHeight -gt 0 -and $origH -gt 0) { $origH / [double]$bmp.PixelHeight } else { 1.0 }
-    try { $res = Await ($engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult]) } finally { $bmp.Dispose() }
-  } finally { $stream.Dispose() }
-} finally { $fs.Dispose() }
+  $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+  $rawW = [double]$decoder.PixelWidth; $rawH = [double]$decoder.PixelHeight
+  $origW = [double]$decoder.OrientedPixelWidth; $origH = [double]$decoder.OrientedPixelHeight
+  $maxDim = [double][Windows.Media.Ocr.OcrEngine]::MaxImageDimension
+  $xf = New-Object Windows.Graphics.Imaging.BitmapTransform
+  if ($origW -gt $maxDim -or $origH -gt $maxDim) {
+    $s = [Math]::Min($maxDim / $origW, $maxDim / $origH)
+    $xf.ScaledWidth = [uint32][Math]::Max(1, [Math]::Round($rawW * $s))
+    $xf.ScaledHeight = [uint32][Math]::Max(1, [Math]::Round($rawH * $s))
+    $xf.InterpolationMode = [Windows.Graphics.Imaging.BitmapInterpolationMode]::Fant
+  }
+  $bmp = Await ($decoder.GetSoftwareBitmapAsync(
+    [Windows.Graphics.Imaging.BitmapPixelFormat]::Bgra8,
+    [Windows.Graphics.Imaging.BitmapAlphaMode]::Premultiplied,
+    $xf,
+    [Windows.Graphics.Imaging.ExifOrientationMode]::RespectExifOrientation,
+    [Windows.Graphics.Imaging.ColorManagementMode]::DoNotColorManagement
+  )) ([Windows.Graphics.Imaging.SoftwareBitmap])
+  $sx = if ($bmp.PixelWidth -gt 0 -and $origW -gt 0) { $origW / [double]$bmp.PixelWidth } else { 1.0 }
+  $sy = if ($bmp.PixelHeight -gt 0 -and $origH -gt 0) { $origH / [double]$bmp.PixelHeight } else { 1.0 }
+  try { $res = Await ($engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult]) } finally { $bmp.Dispose() }
+} finally { $stream.Dispose() }
 $lines = New-Object System.Collections.Generic.List[object]
 foreach ($line in $res.Lines) {
   $txt = ([string]$line.Text).Trim()
@@ -179,8 +197,8 @@ def is_windows_ocr_available() -> bool:
     return sys.platform == "win32" and _get_windows_powershell_path() is not None
 
 
-def _resolve_rapidocr_paths() -> tuple[str, dict[str, str]] | None:
-    """Resolve RapidOCR config.yaml and ONNX model files if present on disk."""
+def _find_rapidocr_pkg_dir() -> str | None:
+    """Locate the rapidocr_onnxruntime directory containing config.yaml."""
     spec = importlib.util.find_spec("rapidocr_onnxruntime")
     if spec is None:
         return None
@@ -189,9 +207,14 @@ def _resolve_rapidocr_paths() -> tuple[str, dict[str, str]] | None:
         dirs.append(os.path.dirname(spec.origin))
     if getattr(sys, "_MEIPASS", None):
         dirs.append(os.path.join(sys._MEIPASS, "rapidocr_onnxruntime"))  # type: ignore[attr-defined]
-    pkg_dir = next(
+    return next(
         (d for d in dirs if os.path.isfile(os.path.join(d, "config.yaml"))), None
     )
+
+
+def _resolve_rapidocr_paths() -> tuple[str, dict[str, str]] | None:
+    """Resolve RapidOCR config.yaml and ONNX model files if present on disk."""
+    pkg_dir = _find_rapidocr_pkg_dir()
     if not pkg_dir:
         return None
 
@@ -212,6 +235,53 @@ def _resolve_rapidocr_paths() -> tuple[str, dict[str, str]] | None:
             return None
         model_paths[key] = path
     return os.path.join(pkg_dir, "config.yaml"), model_paths
+
+
+def _ensure_rapidocr_models() -> bool:
+    """Download missing RapidOCR ONNX models into USER_DATA_MODELS on demand."""
+    if _resolve_rapidocr_paths() is not None:
+        return True
+    pkg_dir = _find_rapidocr_pkg_dir()
+    if not pkg_dir:
+        return False
+
+    with _rapid_ocr_download_lock:
+        if _resolve_rapidocr_paths() is not None:
+            return True
+        os.makedirs(USER_DATA_MODELS, exist_ok=True)
+        timeout = httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=5.0)
+        try:
+            with httpx.Client(follow_redirects=True, timeout=timeout) as client:
+                for spec in _RAPIDOCR_MODELS.values():
+                    fname = spec["filename"]
+                    if os.path.isfile(
+                        os.path.join(pkg_dir, "models", fname)
+                    ) or os.path.isfile(os.path.join(USER_DATA_MODELS, fname)):
+                        continue
+                    target_path = os.path.join(USER_DATA_MODELS, fname)
+                    part_path = target_path + ".part"
+                    logger.info(f"Downloading RapidOCR fallback model: {fname}")
+                    sha256 = hashlib.sha256()
+                    try:
+                        with client.stream("GET", spec["url"]) as resp:
+                            resp.raise_for_status()
+                            with open(part_path, "wb") as f:
+                                for chunk in resp.iter_bytes(chunk_size=65536):
+                                    f.write(chunk)
+                                    sha256.update(chunk)
+                        if sha256.hexdigest() != spec["sha256"]:
+                            raise RuntimeError(
+                                f"SHA-256 mismatch for downloaded OCR model {fname}"
+                            )
+                        os.replace(part_path, target_path)
+                    except Exception:
+                        if os.path.exists(part_path):
+                            os.remove(part_path)
+                        raise
+        except Exception as e:
+            logger.warning(f"Failed to download RapidOCR fallback models: {e}")
+            return False
+    return _resolve_rapidocr_paths() is not None
 
 
 def is_rapidocr_available() -> bool:
@@ -516,6 +586,7 @@ def extract_text_from_image(image_path: str) -> dict[str, Any]:
     full_text = ""
     lines: list[dict[str, Any]] = []
     native_error: Exception | None = None
+    rapid_error: Exception | None = None
     for name, fn in (
         ("apple_vision", _extract_apple_vision),
         ("windows_media_ocr", _extract_windows_ocr),
@@ -529,12 +600,15 @@ def extract_text_from_image(image_path: str) -> dict[str, Any]:
                 engine = "failed"
             break
 
-    if engine == "rapid_ocr" or (engine == "failed" and is_rapidocr_available()):
+    if engine == "rapid_ocr" or (
+        engine == "failed" and (is_rapidocr_available() or _ensure_rapidocr_models())
+    ):
         try:
             full_text, lines = _extract_rapidocr(image_path)
             engine = "rapid_ocr"
         except Exception as e:
             logger.warning(f"RapidOCR extraction failed: {e}")
+            rapid_error = e
             engine = "failed"
     elif (
         engine == "failed"
@@ -545,8 +619,16 @@ def extract_text_from_image(image_path: str) -> dict[str, Any]:
             "No Windows OCR language pack is available. Install a language pack with OCR support in Windows Settings."
         )
 
-    result = {"text": full_text, "lines": lines, "engine_used": engine}
-    if engine != "failed":
+    result: dict[str, Any] = {
+        "text": full_text,
+        "lines": lines,
+        "engine_used": engine,
+    }
+    if engine == "failed":
+        err = rapid_error or native_error
+        if err is not None:
+            result["error"] = str(err)
+    else:
         with _ocr_cache_lock:
             _ocr_result_cache[cache_key] = _clone_ocr_result(result)
             _ocr_result_cache.move_to_end(cache_key)

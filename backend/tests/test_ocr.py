@@ -409,11 +409,160 @@ def test_windows_ocr_missing_language_pack_raises_not_available_without_rapidocr
             ),
         ),
         patch("app.utils.ocr.is_rapidocr_available", return_value=False),
+        patch("app.utils.ocr._ensure_rapidocr_models", return_value=False),
         pytest.raises(
             ocr_utils.OCRNotAvailableError, match="Windows OCR language pack"
         ),
     ):
         ocr_utils.extract_text_from_image(temp_image)
+
+
+def test_ensure_rapidocr_models_downloads_and_verifies_sha256(tmp_path):
+    import hashlib
+
+    pkg_dir = tmp_path / "rapidocr_onnxruntime"
+    pkg_dir.mkdir()
+    (pkg_dir / "config.yaml").write_text("Global: {}", encoding="utf-8")
+    user_models = tmp_path / "user_models"
+
+    payload_by_url = {}
+    patched_models = {}
+    for key, spec in ocr_utils._RAPIDOCR_MODELS.items():
+        data = f"onnx-bytes-{key}".encode("utf-8")
+        url = f"https://example.com/{spec['filename']}"
+        payload_by_url[url] = data
+        patched_models[key] = {
+            "filename": spec["filename"],
+            "url": url,
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+
+    class _FakeStreamResp:
+        def __init__(self, body: bytes):
+            self._body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def raise_for_status(self):
+            return None
+
+        def iter_bytes(self, chunk_size=65536):
+            yield self._body
+
+    class _FakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def stream(self, _method, url):
+            return _FakeStreamResp(payload_by_url[url])
+
+    with (
+        patch("app.utils.ocr._find_rapidocr_pkg_dir", return_value=str(pkg_dir)),
+        patch("app.utils.ocr.USER_DATA_MODELS", str(user_models)),
+        patch("app.utils.ocr._RAPIDOCR_MODELS", patched_models),
+        patch("app.utils.ocr.httpx.Client", _FakeClient),
+    ):
+        assert ocr_utils._ensure_rapidocr_models() is True
+        for spec in patched_models.values():
+            assert (user_models / spec["filename"]).is_file()
+        assert not list(user_models.glob("*.part"))
+
+
+def test_ensure_rapidocr_models_cleans_part_file_on_hash_mismatch(tmp_path):
+    pkg_dir = tmp_path / "rapidocr_onnxruntime"
+    pkg_dir.mkdir()
+    (pkg_dir / "config.yaml").write_text("Global: {}", encoding="utf-8")
+    user_models = tmp_path / "user_models"
+
+    class _FakeStreamResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def raise_for_status(self):
+            return None
+
+        def iter_bytes(self, chunk_size=65536):
+            yield b"corrupted-bytes"
+
+    class _FakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def stream(self, _method, _url):
+            return _FakeStreamResp()
+
+    with (
+        patch("app.utils.ocr._find_rapidocr_pkg_dir", return_value=str(pkg_dir)),
+        patch("app.utils.ocr.USER_DATA_MODELS", str(user_models)),
+        patch("app.utils.ocr.httpx.Client", _FakeClient),
+    ):
+        assert ocr_utils._ensure_rapidocr_models() is False
+        assert not list(user_models.glob("*.onnx"))
+        assert not list(user_models.glob("*.part"))
+
+
+def test_windows_ocr_failure_downloads_and_falls_back_to_rapidocr(temp_image):
+    fallback_lines = [
+        {"text": "Downloaded RapidOCR", "confidence": 0.95, "box": [1, 2, 30, 10]}
+    ]
+    with (
+        patch(
+            "app.utils.ocr.get_ocr_engine_status",
+            return_value={"active_engine": "windows_media_ocr"},
+        ),
+        patch(
+            "app.utils.ocr._extract_windows_ocr",
+            side_effect=RuntimeError("Windows Media OCR failed: winrt error"),
+        ),
+        patch("app.utils.ocr.is_rapidocr_available", return_value=False),
+        patch("app.utils.ocr._ensure_rapidocr_models", return_value=True) as mock_dl,
+        patch(
+            "app.utils.ocr._extract_rapidocr",
+            return_value=("Downloaded RapidOCR", fallback_lines),
+        ),
+    ):
+        res = ocr_utils.extract_text_from_image(temp_image)
+    assert mock_dl.call_count == 1
+    assert res["engine_used"] == "rapid_ocr"
+    assert res["text"] == "Downloaded RapidOCR"
+
+
+def test_extract_returns_500_with_error_detail_when_provided(temp_image):
+    image_id = f"test-image-ocr-{uuid.uuid4().hex[:8]}"
+    insert_test_image(image_id, temp_image)
+    with patch(
+        "app.routes.ocr.extract_text_from_image",
+        return_value={
+            "text": "",
+            "lines": [],
+            "engine_used": "failed",
+            "error": f"Windows Media OCR failed on {temp_image}",
+        },
+    ):
+        res = client.post("/ocr/extract", json={"image_id": image_id})
+    assert res.status_code == 500
+    msg = res.json()["detail"]["message"]
+    assert msg.startswith("OCR extraction failed: Windows Media OCR failed on ")
+    assert temp_image not in msg and os.path.basename(temp_image) in msg
 
 
 def test_native_ocr_subprocess_timeout_and_invalid_json(temp_image):
