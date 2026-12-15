@@ -85,7 +85,7 @@ export function AppSidebar() {
           ))}
         </SidebarMenu>
       </SidebarContent>
-      <div className="px-3 pb-3">
+      <div className="px-3 pb-3 group-data-[collapsible=icon]:px-0">
         <BackgroundTaskStatusBar />
       </div>
       <SidebarFooter className="border-border/40 mt-auto border-t py-4">
