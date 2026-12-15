@@ -245,6 +245,15 @@ def _sha256_file(path: str) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def _build_download_timeout(remaining: float) -> httpx.Timeout:
+    return httpx.Timeout(
+        connect=min(10.0, remaining),
+        read=remaining,
+        write=min(10.0, remaining),
+        pool=min(5.0, remaining),
+    )
+
+
 def _download_rapidocr_file(
     client: httpx.Client,
     spec: dict[str, str],
@@ -261,12 +270,19 @@ def _download_rapidocr_file(
             os.replace(part_path, target_path)
             return
 
+        remaining = dl_deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("RapidOCR model download timed out")
+        request_timeout = _build_download_timeout(remaining)
+
         stream_kwargs: dict[str, Any] = (
             {"headers": {"Range": f"bytes={existing_size}-"}}
             if existing_size > 0
             else {}
         )
-        with client.stream("GET", spec["url"], **stream_kwargs) as resp:
+        with client.stream(
+            "GET", spec["url"], timeout=request_timeout, **stream_kwargs
+        ) as resp:
             status_code = getattr(resp, "status_code", 200)
             if existing_size > 0 and status_code == 416:
                 if os.path.exists(part_path):
@@ -286,7 +302,7 @@ def _download_rapidocr_file(
             )
             mode = "ab" if can_resume else "wb"
             with open(part_path, mode) as f:
-                for chunk in resp.iter_bytes(chunk_size=65536):
+                for chunk in resp.iter_bytes():
                     if time.monotonic() > dl_deadline:
                         raise TimeoutError("RapidOCR model download timed out")
                     f.write(chunk)
@@ -327,13 +343,9 @@ def _ensure_rapidocr_models(timeout: float | None = None) -> bool:
             remaining = dl_deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError("RapidOCR model download timed out")
-            client_timeout = httpx.Timeout(
-                connect=min(10.0, remaining),
-                read=remaining,
-                write=min(10.0, remaining),
-                pool=min(5.0, remaining),
-            )
-            with httpx.Client(follow_redirects=True, timeout=client_timeout) as client:
+            with httpx.Client(
+                follow_redirects=True, timeout=_build_download_timeout(remaining)
+            ) as client:
                 for spec in _RAPIDOCR_MODELS.values():
                     if time.monotonic() > dl_deadline:
                         raise TimeoutError("RapidOCR model download timed out")
@@ -693,6 +705,38 @@ def _build_ocr_cache_base_key(image_path: str) -> _OCRCacheBaseKey:
     )
 
 
+def _matches_ocr_cache_base_key(
+    image_path: str,
+    expected_key: _OCRCacheBaseKey,
+    deadline: float,
+    clock: Callable[[], float],
+) -> bool:
+    """Revalidate file identity and digest against expected_key within deadline."""
+    if clock() >= deadline:
+        return False
+    try:
+        real_path = os.path.realpath(image_path)
+        stat = os.stat(real_path)
+        if (
+            real_path,
+            stat.st_dev,
+            stat.st_ino,
+            stat.st_ctime_ns,
+            stat.st_mtime_ns,
+            stat.st_size,
+        ) != expected_key[:6]:
+            return False
+        hasher = hashlib.blake2b()
+        with open(real_path, "rb") as f:
+            while chunk := f.read(65536):
+                if clock() >= deadline:
+                    return False
+                hasher.update(chunk)
+    except OSError:
+        return False
+    return hasher.hexdigest() == expected_key[6]
+
+
 def _get_cached_ocr_result(
     cache_key: _OCRCacheKey,
 ) -> dict[str, Any] | None:
@@ -808,11 +852,6 @@ def extract_text_from_image(
         err = rapid_error or native_error
         if err is not None:
             result["error"] = str(err)
-    else:
-        try:
-            current_cache_key = _build_ocr_cache_base_key(image_path)
-        except OSError:
-            current_cache_key = None
-        if current_cache_key == base_cache_key:
-            _store_cached_ocr_result((*base_cache_key, engine), result)
+    elif _matches_ocr_cache_base_key(image_path, base_cache_key, deadline, clock):
+        _store_cached_ocr_result((*base_cache_key, engine), result)
     return result

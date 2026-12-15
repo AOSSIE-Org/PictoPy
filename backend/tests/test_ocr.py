@@ -16,6 +16,7 @@ from typing import Any, Self
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from PIL import ExifTags, Image, ImageDraw
@@ -456,7 +457,12 @@ def test_extract_handles_malformed_request_and_stored_paths(
         "message": "Failed to verify image path",
     }
     assert malformed_stored not in detail["message"]
-    assert malformed_stored not in caplog.text
+    assert "secret_path.png" not in detail["message"]
+    assert "secret_path.png" not in caplog.text
+    assert any(
+        "Malformed stored path for image 'bad-db-row'" in record.message
+        for record in caplog.records
+    )
 
 
 def test_folder_containment_compares_resolved_ancestor_identities(
@@ -787,7 +793,7 @@ def test_ensure_rapidocr_models_downloads_and_verifies_sha256(
         def __exit__(self, *_args: object) -> bool:
             return False
 
-        def stream(self, _method: str, url: str) -> _FakeStreamResp:
+        def stream(self, _method: str, url: str, **_kwargs: Any) -> _FakeStreamResp:
             return _FakeStreamResp(payload_by_url[url])
 
     with (
@@ -833,7 +839,7 @@ def test_ensure_rapidocr_models_cleans_part_file_on_hash_mismatch(
         def __exit__(self, *_args: object) -> bool:
             return False
 
-        def stream(self, _method: str, _url: str) -> _FakeStreamResp:
+        def stream(self, _method: str, _url: str, **_kwargs: Any) -> _FakeStreamResp:
             return _FakeStreamResp()
 
     with (
@@ -1150,74 +1156,50 @@ def test_ensure_rapidocr_models_resumes_partial_download(tmp_path: Path) -> None
     rec_url = patched_models["rec_model_path"]["url"]
     rec_data = payload_by_url[rec_url]
     split_at = len(rec_data) // 2
+    assert split_at < 65536
     observed_ranges: list[str | None] = []
     call_phase = {"resuming": False}
+    real_httpx_client = httpx.Client
 
-    class _PartialStreamResp:
-        def __init__(
-            self,
-            chunks: list[bytes],
-            *,
-            status_code: int = 200,
-            headers: dict[str, str] | None = None,
-            raise_timeout_after_first: bool = False,
-        ) -> None:
-            self._chunks = chunks
-            self.status_code = status_code
-            self.headers = headers or {}
-            self._raise_timeout_after_first = raise_timeout_after_first
+    class _InterruptingByteStream(httpx.SyncByteStream):
+        def __init__(self, first_chunk: bytes) -> None:
+            self._first_chunk = first_chunk
 
-        def __enter__(self) -> Self:
-            return self
+        def __iter__(self) -> Iterator[bytes]:
+            yield self._first_chunk
+            raise httpx.ReadTimeout("Simulated mid-stream read timeout")
 
-        def __exit__(self, *_args: object) -> bool:
-            return False
-
-        def raise_for_status(self) -> None:
-            return None
-
-        def iter_bytes(self, chunk_size: int = 65536) -> Iterator[bytes]:
-            for idx, chunk in enumerate(self._chunks):
-                yield chunk
-                if self._raise_timeout_after_first and idx == 0:
-                    raise TimeoutError("Simulated mid-stream deadline")
-
-    class _ResumeClient:
-        def __init__(self, **_kwargs: Any) -> None:
-            pass
-
-        def __enter__(self) -> Self:
-            return self
-
-        def __exit__(self, *_args: object) -> bool:
-            return False
-
-        def stream(
-            self, _method: str, url: str, headers: dict[str, str] | None = None
-        ) -> _PartialStreamResp:
-            if url == rec_url:
-                range_hdr = (headers or {}).get("Range")
-                observed_ranges.append(range_hdr)
-                if not call_phase["resuming"]:
-                    return _PartialStreamResp(
-                        [rec_data[:split_at], rec_data[split_at:]],
-                        raise_timeout_after_first=True,
-                    )
-                assert range_hdr == f"bytes={split_at}-"
-                return _PartialStreamResp(
-                    [rec_data[split_at:]],
-                    status_code=206,
-                    headers={
-                        "Content-Range": f"bytes {split_at}-{len(rec_data) - 1}/{len(rec_data)}"
-                    },
+    def _transport_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url == rec_url:
+            range_hdr = request.headers.get("Range")
+            observed_ranges.append(range_hdr)
+            if not call_phase["resuming"]:
+                return httpx.Response(
+                    200,
+                    stream=_InterruptingByteStream(rec_data[:split_at]),
                 )
-            return _PartialStreamResp([payload_by_url[url]])
+            assert range_hdr == f"bytes={split_at}-"
+            return httpx.Response(
+                206,
+                headers={
+                    "Content-Range": f"bytes {split_at}-{len(rec_data) - 1}/{len(rec_data)}"
+                },
+                content=rec_data[split_at:],
+            )
+        return httpx.Response(200, content=payload_by_url[url])
+
+    def _client_factory(**kwargs: Any) -> httpx.Client:
+        return real_httpx_client(
+            transport=httpx.MockTransport(_transport_handler),
+            **kwargs,
+        )
 
     with (
         patch("app.utils.ocr._find_rapidocr_pkg_dir", return_value=str(pkg_dir)),
         patch("app.utils.ocr.USER_DATA_MODELS", str(user_models)),
         patch("app.utils.ocr._RAPIDOCR_MODELS", patched_models),
-        patch("app.utils.ocr.httpx.Client", _ResumeClient),
+        patch("app.utils.ocr.httpx.Client", side_effect=_client_factory),
     ):
         assert ocr_utils._ensure_rapidocr_models() is False
         rec_part = user_models / f"{patched_models['rec_model_path']['filename']}.part"
@@ -1231,6 +1213,106 @@ def test_ensure_rapidocr_models_resumes_partial_download(tmp_path: Path) -> None
         user_models / patched_models["rec_model_path"]["filename"]
     ).read_bytes() == rec_data
     assert not list(user_models.glob("*.part"))
+
+
+def test_ensure_rapidocr_models_per_request_timeout_and_416_retry(
+    tmp_path: Path,
+) -> None:
+    pkg_dir = tmp_path / "rapidocr_onnxruntime"
+    pkg_dir.mkdir()
+    (pkg_dir / "config.yaml").write_text("Global: {}", encoding="utf-8")
+    user_models = tmp_path / "user_models"
+    user_models.mkdir()
+
+    data = b"model-payload-for-416-retry"
+    rec_spec = ocr_utils._RAPIDOCR_MODELS["rec_model_path"]
+    patched_models = {
+        "rec_model_path": {
+            "filename": rec_spec["filename"],
+            "url": f"https://example.com/{rec_spec['filename']}",
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+    }
+    patched_files = {"rec_model_path": rec_spec["filename"]}
+    part_path = user_models / f"{rec_spec['filename']}.part"
+    part_path.write_bytes(b"stale-oversized-partial-bytes-that-trigger-416")
+
+    observed_timeouts: list[float | None] = []
+    observed_ranges: list[str | None] = []
+    now = [100.0]
+
+    def _fake_monotonic() -> float:
+        return now[0]
+
+    def _transport_handler(request: httpx.Request) -> httpx.Response:
+        observed_ranges.append(request.headers.get("Range"))
+        timeout_ext = request.extensions.get("timeout", {})
+        observed_timeouts.append(timeout_ext.get("read"))
+        if request.headers.get("Range"):
+            now[0] += 3.0
+            return httpx.Response(416)
+        return httpx.Response(200, content=data)
+
+    real_httpx_client = httpx.Client
+
+    def _client_factory(**kwargs: Any) -> httpx.Client:
+        return real_httpx_client(
+            transport=httpx.MockTransport(_transport_handler),
+            **kwargs,
+        )
+
+    with (
+        patch("app.utils.ocr._find_rapidocr_pkg_dir", return_value=str(pkg_dir)),
+        patch("app.utils.ocr.USER_DATA_MODELS", str(user_models)),
+        patch("app.utils.ocr._RAPIDOCR_MODELS", patched_models),
+        patch("app.utils.ocr._RAPIDOCR_MODEL_FILES", patched_files),
+        patch("app.utils.ocr.time.monotonic", side_effect=_fake_monotonic),
+        patch("app.utils.ocr.httpx.Client", side_effect=_client_factory),
+    ):
+        assert ocr_utils._ensure_rapidocr_models(timeout=10.0) is True
+
+    assert observed_ranges == [
+        f"bytes={len(b'stale-oversized-partial-bytes-that-trigger-416')}-",
+        None,
+    ]
+    assert len(observed_timeouts) == 2
+    assert observed_timeouts[0] == pytest.approx(10.0)
+    assert observed_timeouts[1] == pytest.approx(7.0)
+    assert (user_models / rec_spec["filename"]).read_bytes() == data
+    assert not part_path.exists()
+
+
+def test_extract_skips_cache_write_when_revalidation_exceeds_deadline(
+    temp_image: str,
+) -> None:
+    ocr_utils._ocr_result_cache.clear()
+    now = [100.0]
+
+    def fake_clock() -> float:
+        return now[0]
+
+    def _slow_extract(*_args: Any, **_kwargs: Any) -> tuple[str, list[Any]]:
+        now[0] += 1.0
+        return ("Completed OCR", [])
+
+    with (
+        patch("app.utils.ocr._OCR_OPERATION_TIMEOUT_SEC", 1.0),
+        patch(
+            "app.utils.ocr.get_ocr_engine_status",
+            return_value={"active_engine": "rapid_ocr"},
+        ),
+        patch("app.utils.ocr.is_rapidocr_available", return_value=True),
+        patch("app.utils.ocr._extract_rapidocr", side_effect=_slow_extract),
+        patch(
+            "app.utils.ocr.hashlib.blake2b",
+            side_effect=AssertionError("Should not re-hash after deadline"),
+        ),
+    ):
+        res = ocr_utils.extract_text_from_image(temp_image, clock=fake_clock)
+
+    assert res["text"] == "Completed OCR"
+    assert res["cached"] is False
+    assert len(ocr_utils._ocr_result_cache) == 0
 
 
 def test_extract_skips_cache_write_when_file_changes_during_ocr(
