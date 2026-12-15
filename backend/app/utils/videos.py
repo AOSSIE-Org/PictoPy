@@ -339,15 +339,17 @@ def video_util_get_videos_from_folder(
     folder_real = os.path.realpath(folder_path)
 
     if recursive:
-        for root, _, files in os.walk(folder_real):
+        for root, _, files in os.walk(folder_path):
             for file in files:
                 file_path = os.path.join(root, file)
-                if _is_within_folder(file_path, folder_real) and video_util_is_valid_video(file_path):
+                if _is_within_folder(
+                    file_path, folder_real
+                ) and video_util_is_valid_video(file_path):
                     video_files.append(file_path)
     else:
         try:
-            for file in os.listdir(folder_real):
-                file_path = os.path.join(folder_real, file)
+            for file in os.listdir(folder_path):
+                file_path = os.path.join(folder_path, file)
                 if (
                     _is_within_folder(file_path, folder_real)
                     and os.path.isfile(file_path)
