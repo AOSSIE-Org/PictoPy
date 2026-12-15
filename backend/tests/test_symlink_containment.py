@@ -78,3 +78,65 @@ def test_scanners_preserve_aliased_watched_root(
 
     assert img_result == [str(alias_root / "photo.jpg")]
     assert vid_result == [str(alias_root / "clip.mp4")]
+
+
+@pytest.mark.parametrize("recursive", [True, False])
+def test_scanners_include_in_tree_symlink(tmp_path: Path, recursive: bool) -> None:
+    watched = tmp_path / "watched"
+    watched.mkdir()
+
+    target_img = watched / "photo.jpg"
+    target_vid = watched / "clip.mp4"
+    target_img.write_bytes(b"img")
+    target_vid.write_bytes(b"vid")
+
+    link_img = watched / "link_photo.jpg"
+    link_vid = watched / "link_clip.mp4"
+    os.symlink(target_img, link_img)
+    os.symlink(target_vid, link_vid)
+
+    with patch(
+        "app.utils.images.image_util_is_valid_image",
+        side_effect=lambda p: os.path.exists(p) and p.endswith(".jpg"),
+    ):
+        img_result = image_util_get_images_from_folder(str(watched), recursive=recursive)
+
+    with patch(
+        "app.utils.videos.video_util_is_valid_video",
+        side_effect=lambda p: os.path.exists(p) and p.endswith(".mp4"),
+    ):
+        vid_result = video_util_get_videos_from_folder(str(watched), recursive=recursive)
+
+    assert sorted(img_result) == sorted([str(target_img), str(link_img)])
+    assert sorted(vid_result) == sorted([str(target_vid), str(link_vid)])
+
+
+@pytest.mark.parametrize("recursive", [True, False])
+def test_scanners_handle_broken_symlink_cleanly(
+    tmp_path: Path, recursive: bool
+) -> None:
+    watched = tmp_path / "watched"
+    watched.mkdir()
+
+    valid_img = watched / "valid.jpg"
+    valid_vid = watched / "valid.mp4"
+    valid_img.write_bytes(b"img")
+    valid_vid.write_bytes(b"vid")
+
+    os.symlink(watched / "missing.jpg", watched / "broken.jpg")
+    os.symlink(watched / "missing.mp4", watched / "broken.mp4")
+
+    with patch(
+        "app.utils.images.image_util_is_valid_image",
+        side_effect=lambda p: os.path.exists(p) and p.endswith(".jpg"),
+    ):
+        img_result = image_util_get_images_from_folder(str(watched), recursive=recursive)
+
+    with patch(
+        "app.utils.videos.video_util_is_valid_video",
+        side_effect=lambda p: os.path.exists(p) and p.endswith(".mp4"),
+    ):
+        vid_result = video_util_get_videos_from_folder(str(watched), recursive=recursive)
+
+    assert img_result == [str(valid_img)]
+    assert vid_result == [str(valid_vid)]
