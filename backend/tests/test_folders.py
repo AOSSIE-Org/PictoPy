@@ -1204,6 +1204,224 @@ class TestFoldersUnit:
         with pytest.raises(ValueError):
             db_delete_folder(str(folder))
 
+    def test_db_delete_folders_batch_removes_image_and_video_thumbnails(
+        self, test_db, tmp_path
+    ):
+        self._insert_tree(test_db)
+        other_dir = tmp_path / "other"
+        other_dir.mkdir()
+        db_insert_folder(str(other_dir), folder_id="other")
+
+        root_img_thumb = tmp_path / "root_img.jpg"
+        mid_img_thumb = tmp_path / "mid_img.jpg"
+        root_vid_thumb = tmp_path / "root_vid.jpg"
+        leaf_vid_thumb = tmp_path / "leaf_vid.jpg"
+        other_img_thumb = tmp_path / "other_img.jpg"
+        other_vid_thumb = tmp_path / "other_vid.jpg"
+        for thumb in (
+            root_img_thumb,
+            mid_img_thumb,
+            root_vid_thumb,
+            leaf_vid_thumb,
+            other_img_thumb,
+            other_vid_thumb,
+        ):
+            thumb.write_bytes(b"thumb")
+
+        conn = sqlite3.connect(test_db)
+        conn.executemany(
+            "INSERT INTO images (id, path, folder_id, thumbnailPath, metadata, isTagged)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                ("img-root", "/tmp/root/a.jpg", "root", str(root_img_thumb), "{}", 0),
+                ("img-mid", "/tmp/root/mid/b.jpg", "mid", str(mid_img_thumb), "{}", 0),
+                (
+                    "img-other",
+                    "/tmp/other/c.jpg",
+                    "other",
+                    str(other_img_thumb),
+                    "{}",
+                    0,
+                ),
+            ],
+        )
+        conn.executemany(
+            "INSERT INTO videos (id, path, folder_id, thumbnailPath, metadata)"
+            " VALUES (?, ?, ?, ?, ?)",
+            [
+                ("vid-root", "/tmp/root/a.mp4", "root", str(root_vid_thumb), "{}"),
+                (
+                    "vid-leaf",
+                    "/tmp/root/mid/leaf/b.mp4",
+                    "leaf",
+                    str(leaf_vid_thumb),
+                    "{}",
+                ),
+                ("vid-other", "/tmp/other/c.mp4", "other", str(other_vid_thumb), "{}"),
+            ],
+        )
+        conn.commit()
+        conn.close()
+
+        assert db_delete_folders_batch(["root"]) == 1
+
+        assert not root_img_thumb.exists()
+        assert not mid_img_thumb.exists()
+        assert not root_vid_thumb.exists()
+        assert not leaf_vid_thumb.exists()
+        assert other_img_thumb.exists()
+        assert other_vid_thumb.exists()
+
+    def test_db_delete_folders_batch_keep_subfolders_preserves_subfolder_thumbnails(
+        self, test_db, tmp_path
+    ):
+        self._insert_tree(test_db)
+
+        root_img_thumb = tmp_path / "root_img.jpg"
+        mid_img_thumb = tmp_path / "mid_img.jpg"
+        root_vid_thumb = tmp_path / "root_vid.jpg"
+        mid_vid_thumb = tmp_path / "mid_vid.jpg"
+        for thumb in (root_img_thumb, mid_img_thumb, root_vid_thumb, mid_vid_thumb):
+            thumb.write_bytes(b"thumb")
+
+        conn = sqlite3.connect(test_db)
+        conn.executemany(
+            "INSERT INTO images (id, path, folder_id, thumbnailPath, metadata, isTagged)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                ("img-root", "/tmp/root/a.jpg", "root", str(root_img_thumb), "{}", 0),
+                ("img-mid", "/tmp/root/mid/b.jpg", "mid", str(mid_img_thumb), "{}", 0),
+            ],
+        )
+        conn.executemany(
+            "INSERT INTO videos (id, path, folder_id, thumbnailPath, metadata)"
+            " VALUES (?, ?, ?, ?, ?)",
+            [
+                ("vid-root", "/tmp/root/a.mp4", "root", str(root_vid_thumb), "{}"),
+                ("vid-mid", "/tmp/root/mid/b.mp4", "mid", str(mid_vid_thumb), "{}"),
+            ],
+        )
+        conn.commit()
+        conn.close()
+
+        assert db_delete_folders_batch(["root"], keep_subfolders=True) == 1
+
+        assert not root_img_thumb.exists()
+        assert not root_vid_thumb.exists()
+        assert mid_img_thumb.exists()
+        assert mid_vid_thumb.exists()
+
+    def test_db_delete_folders_batch_tolerates_missing_thumbnail_files(
+        self, test_db, tmp_path
+    ):
+        photos_dir = tmp_path / "photos"
+        photos_dir.mkdir()
+        db_insert_folder(str(photos_dir), folder_id="f1")
+        missing_img_thumb = tmp_path / "missing_img.jpg"
+        existing_vid_thumb = tmp_path / "existing_vid.jpg"
+        existing_vid_thumb.write_bytes(b"thumb")
+
+        conn = sqlite3.connect(test_db)
+        conn.execute(
+            "INSERT INTO images (id, path, folder_id, thumbnailPath, metadata, isTagged)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            ("img-1", "/tmp/photos/a.jpg", "f1", str(missing_img_thumb), "{}", 0),
+        )
+        conn.executemany(
+            "INSERT INTO videos (id, path, folder_id, thumbnailPath, metadata)"
+            " VALUES (?, ?, ?, ?, ?)",
+            [
+                ("vid-1", "/tmp/photos/a.mp4", "f1", str(existing_vid_thumb), "{}"),
+                ("vid-2", "/tmp/photos/b.mp4", "f1", None, "{}"),
+            ],
+        )
+        conn.commit()
+        conn.close()
+
+        assert db_delete_folders_batch(["f1"]) == 1
+        assert not existing_vid_thumb.exists()
+
+    def test_db_delete_folders_batch_rollback_preserves_thumbnails(
+        self, test_db, tmp_path
+    ):
+        photos_dir = tmp_path / "photos"
+        photos_dir.mkdir()
+        db_insert_folder(str(photos_dir), folder_id="f1")
+        img_thumb = tmp_path / "img.jpg"
+        vid_thumb = tmp_path / "vid.jpg"
+        img_thumb.write_bytes(b"thumb")
+        vid_thumb.write_bytes(b"thumb")
+
+        conn = sqlite3.connect(test_db)
+        conn.execute(
+            "INSERT INTO images (id, path, folder_id, thumbnailPath, metadata, isTagged)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            ("img-1", "/tmp/photos/a.jpg", "f1", str(img_thumb), "{}", 0),
+        )
+        conn.execute(
+            "INSERT INTO videos (id, path, folder_id, thumbnailPath, metadata)"
+            " VALUES (?, ?, ?, ?, ?)",
+            ("vid-1", "/tmp/photos/a.mp4", "f1", str(vid_thumb), "{}"),
+        )
+        conn.execute(
+            "CREATE TRIGGER block_folder_delete_thumb BEFORE DELETE ON folders "
+            "BEGIN SELECT RAISE(ABORT, 'delete blocked'); END;"
+        )
+        conn.commit()
+        conn.close()
+
+        with pytest.raises(sqlite3.Error, match="delete blocked"):
+            db_delete_folders_batch(["f1"])
+
+        assert img_thumb.exists()
+        assert vid_thumb.exists()
+
+    def test_db_delete_folder_removes_image_and_video_thumbnails(
+        self, test_db, tmp_path
+    ):
+        folder = tmp_path / "photos"
+        child = folder / "nested"
+        child.mkdir(parents=True)
+
+        db_insert_folder(str(folder), folder_id="parent-1")
+        db_insert_folder(str(child), folder_id="child-1", parent_folder_id="parent-1")
+
+        img_thumb = tmp_path / "parent_img.jpg"
+        vid_thumb = tmp_path / "child_vid.jpg"
+        missing_thumb = tmp_path / "already_gone.jpg"
+        img_thumb.write_bytes(b"thumb")
+        vid_thumb.write_bytes(b"thumb")
+
+        conn = sqlite3.connect(test_db)
+        conn.executemany(
+            "INSERT INTO images (id, path, folder_id, thumbnailPath, metadata, isTagged)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                ("img-1", str(folder / "a.jpg"), "parent-1", str(img_thumb), "{}", 0),
+                (
+                    "img-2",
+                    str(folder / "b.jpg"),
+                    "parent-1",
+                    str(missing_thumb),
+                    "{}",
+                    0,
+                ),
+            ],
+        )
+        conn.execute(
+            "INSERT INTO videos (id, path, folder_id, thumbnailPath, metadata)"
+            " VALUES (?, ?, ?, ?, ?)",
+            ("vid-1", str(child / "v.mp4"), "child-1", str(vid_thumb), "{}"),
+        )
+        conn.commit()
+        conn.close()
+
+        db_delete_folder(str(folder))
+
+        assert db_folder_exists(str(folder)) is False
+        assert not img_thumb.exists()
+        assert not vid_thumb.exists()
+
     def test_db_update_parent_ids_for_subtree(self, test_db):
 
         db_insert_folders_batch(

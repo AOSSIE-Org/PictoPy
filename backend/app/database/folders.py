@@ -1,7 +1,7 @@
 import sqlite3
 import os
 import uuid
-from typing import List, Tuple, Dict, Optional
+from typing import Dict, Iterable, List, Optional, Tuple
 from app.config.settings import DATABASE_PATH
 from app.logging.setup_logging import get_logger
 
@@ -176,6 +176,80 @@ def db_get_all_folder_ids() -> List[FolderId]:
         conn.close()
 
 
+def _collect_folder_thumbnail_paths(
+    cursor: sqlite3.Cursor,
+    folder_ids: List[FolderId],
+    include_descendants: bool,
+) -> List[str]:
+    """Collect image and video thumbnail paths for folders about to be deleted."""
+    if not folder_ids:
+        return []
+
+    placeholders = ",".join("?" * len(folder_ids))
+    if include_descendants:
+        cursor.execute(
+            f"""
+            WITH RECURSIVE to_delete(folder_id) AS (
+                SELECT folder_id FROM folders WHERE folder_id IN ({placeholders})
+                UNION
+                SELECT f.folder_id FROM folders f
+                JOIN to_delete td ON f.parent_folder_id = td.folder_id
+            )
+            SELECT folder_id FROM to_delete
+            """,
+            folder_ids,
+        )
+        target_ids = [row[0] for row in cursor.fetchall()]
+    else:
+        target_ids = list(folder_ids)
+
+    if not target_ids:
+        return []
+
+    existing_tables = {
+        row[0]
+        for row in cursor.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('images', 'videos')"
+        ).fetchall()
+    }
+    target_placeholders = ",".join("?" * len(target_ids))
+    thumbnail_paths: List[str] = []
+    seen: set[str] = set()
+
+    for table in ("images", "videos"):
+        if table not in existing_tables:
+            continue
+        cursor.execute(
+            f"""
+            SELECT thumbnailPath FROM {table}
+            WHERE folder_id IN ({target_placeholders})
+              AND thumbnailPath IS NOT NULL
+              AND thumbnailPath != ''
+            """,
+            target_ids,
+        )
+        for (thumbnail_path,) in cursor.fetchall():
+            if thumbnail_path not in seen:
+                seen.add(thumbnail_path)
+                thumbnail_paths.append(thumbnail_path)
+
+    return thumbnail_paths
+
+
+def _remove_thumbnail_files(thumbnail_paths: Iterable[Optional[str]]) -> None:
+    """Delete thumbnail files on disk, tolerating missing files and OS errors."""
+    for thumbnail_path in thumbnail_paths:
+        if not thumbnail_path:
+            continue
+        try:
+            os.remove(thumbnail_path)
+            logger.info(f"Removed thumbnail: {thumbnail_path}")
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            logger.error(f"Error removing thumbnail {thumbnail_path}: {e}")
+
+
 def db_delete_folders_batch(
     folder_ids: List[FolderId], keep_subfolders: bool = False
 ) -> int:
@@ -219,6 +293,10 @@ def db_delete_folders_batch(
                 if cursor.rowcount == 0:
                     break
 
+        thumbnail_paths = _collect_folder_thumbnail_paths(
+            cursor, folder_ids, include_descendants=not keep_subfolders
+        )
+
         cursor.execute(
             f"DELETE FROM folders WHERE folder_id IN ({placeholders})",
             folder_ids,
@@ -226,13 +304,16 @@ def db_delete_folders_batch(
 
         deleted_count = cursor.rowcount
         conn.commit()
-        return deleted_count
     except sqlite3.Error as e:
         logger.error(f"Error deleting folders batch: {e}")
         conn.rollback()
         raise e
     finally:
         conn.close()
+
+    # Unlink after commit so a rolled-back delete never leaves dangling DB rows.
+    _remove_thumbnail_files(thumbnail_paths)
+    return deleted_count
 
 
 def db_delete_folder(folder_path: FolderPath) -> None:
@@ -255,6 +336,10 @@ def db_delete_folder(folder_path: FolderPath) -> None:
                 f"Error: Folder '{folder_path}' does not exist in the database."
             )
 
+        thumbnail_paths = _collect_folder_thumbnail_paths(
+            cursor, [existing_folder[0]], include_descendants=True
+        )
+
         cursor.execute(
             "DELETE FROM folders WHERE folder_path = ?",
             (abs_folder_path,),
@@ -263,6 +348,8 @@ def db_delete_folder(folder_path: FolderPath) -> None:
         conn.commit()
     finally:
         conn.close()
+
+    _remove_thumbnail_files(thumbnail_paths)
 
 
 def db_update_parent_ids_for_subtree(
