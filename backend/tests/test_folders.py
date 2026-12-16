@@ -1423,6 +1423,56 @@ class TestFoldersUnit:
         assert not img_thumb.exists()
         assert not vid_thumb.exists()
 
+    def test_db_delete_folders_batch_preserves_thumbnails_used_as_surviving_sources(
+        self, test_db: str, tmp_path: Path
+    ) -> None:
+        folder_a = tmp_path / "folder_a"
+        folder_b = tmp_path / "folder_b"
+        folder_a.mkdir()
+        folder_b.mkdir()
+        db_insert_folder(str(folder_a), folder_id="folder-a")
+        db_insert_folder(str(folder_b), folder_id="folder-b")
+
+        shared_thumb = tmp_path / "shared_thumb.jpg"
+        unreferenced_thumb = tmp_path / "unreferenced_thumb.jpg"
+        b_thumb = tmp_path / "b_thumb.jpg"
+        for thumb in (shared_thumb, unreferenced_thumb, b_thumb):
+            thumb.write_bytes(b"thumb")
+
+        conn = sqlite3.connect(test_db)
+        conn.executemany(
+            "INSERT INTO images (id, path, folder_id, thumbnailPath, metadata, isTagged)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    "img-a1",
+                    str(folder_a / "a1.jpg"),
+                    "folder-a",
+                    str(shared_thumb),
+                    "{}",
+                    0,
+                ),
+                (
+                    "img-a2",
+                    str(folder_a / "a2.jpg"),
+                    "folder-a",
+                    str(unreferenced_thumb),
+                    "{}",
+                    0,
+                ),
+                # Surviving folder B references folder A's thumbnail as a source image.
+                ("img-b1", str(shared_thumb), "folder-b", str(b_thumb), "{}", 0),
+            ],
+        )
+        conn.commit()
+        conn.close()
+
+        assert db_delete_folders_batch(["folder-a"]) == 1
+
+        assert shared_thumb.exists()
+        assert not unreferenced_thumb.exists()
+        assert b_thumb.exists()
+
     def test_db_update_parent_ids_for_subtree(self, test_db):
 
         db_insert_folders_batch(

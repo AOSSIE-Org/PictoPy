@@ -192,39 +192,53 @@ def db_collect_folder_thumbnail_paths(
         ).fetchall()
     }
     placeholders = ",".join("?" * len(folder_ids))
+    if include_descendants:
+        cte = f"""
+            WITH RECURSIVE to_delete(folder_id) AS (
+                SELECT folder_id FROM folders WHERE folder_id IN ({placeholders})
+                UNION
+                SELECT f.folder_id FROM folders f
+                JOIN to_delete td ON f.parent_folder_id = td.folder_id
+            )
+        """
+    else:
+        cte = f"""
+            WITH to_delete(folder_id) AS (
+                SELECT folder_id FROM folders WHERE folder_id IN ({placeholders})
+            )
+        """
+
+    # Exclude files still referenced as a source or thumbnail by surviving media.
+    surviving_guards = [
+        f"""
+        NOT EXISTS (
+            SELECT 1 FROM {surviving_table} s
+            WHERE (s.folder_id IS NULL OR s.folder_id NOT IN (SELECT folder_id FROM to_delete))
+              AND (s.path = t.thumbnailPath OR s.thumbnailPath = t.thumbnailPath)
+        )
+        """
+        for surviving_table in ("images", "videos")
+        if surviving_table in existing_tables
+    ]
+    guard_sql = f"AND {' AND '.join(surviving_guards)}" if surviving_guards else ""
+
     thumbnail_paths: List[str] = []
     seen: set[str] = set()
 
     for table in ("images", "videos"):
         if table not in existing_tables:
             continue
-        if include_descendants:
-            # Filter via CTE subquery so SQLite parameter count stays O(len(folder_ids)).
-            cursor.execute(
-                f"""
-                WITH RECURSIVE to_delete(folder_id) AS (
-                    SELECT folder_id FROM folders WHERE folder_id IN ({placeholders})
-                    UNION
-                    SELECT f.folder_id FROM folders f
-                    JOIN to_delete td ON f.parent_folder_id = td.folder_id
-                )
-                SELECT thumbnailPath FROM {table}
-                WHERE folder_id IN (SELECT folder_id FROM to_delete)
-                  AND thumbnailPath IS NOT NULL
-                  AND thumbnailPath != ''
-                """,
-                folder_ids,
-            )
-        else:
-            cursor.execute(
-                f"""
-                SELECT thumbnailPath FROM {table}
-                WHERE folder_id IN ({placeholders})
-                  AND thumbnailPath IS NOT NULL
-                  AND thumbnailPath != ''
-                """,
-                folder_ids,
-            )
+        cursor.execute(
+            f"""
+            {cte}
+            SELECT t.thumbnailPath FROM {table} t
+            WHERE t.folder_id IN (SELECT folder_id FROM to_delete)
+              AND t.thumbnailPath IS NOT NULL
+              AND t.thumbnailPath != ''
+              {guard_sql}
+            """,
+            folder_ids,
+        )
         for (thumbnail_path,) in cursor.fetchall():
             if thumbnail_path not in seen:
                 seen.add(thumbnail_path)
