@@ -1,5 +1,6 @@
 import sqlite3
 import uuid
+from pathlib import Path
 from typing import Iterator
 
 import pytest
@@ -1205,8 +1206,8 @@ class TestFoldersUnit:
             db_delete_folder(str(folder))
 
     def test_db_delete_folders_batch_removes_image_and_video_thumbnails(
-        self, test_db, tmp_path
-    ):
+        self, test_db: str, tmp_path: Path
+    ) -> None:
         self._insert_tree(test_db)
         other_dir = tmp_path / "other"
         other_dir.mkdir()
@@ -1273,8 +1274,8 @@ class TestFoldersUnit:
         assert other_vid_thumb.exists()
 
     def test_db_delete_folders_batch_keep_subfolders_preserves_subfolder_thumbnails(
-        self, test_db, tmp_path
-    ):
+        self, test_db: str, tmp_path: Path
+    ) -> None:
         self._insert_tree(test_db)
 
         root_img_thumb = tmp_path / "root_img.jpg"
@@ -1312,8 +1313,8 @@ class TestFoldersUnit:
         assert mid_vid_thumb.exists()
 
     def test_db_delete_folders_batch_tolerates_missing_thumbnail_files(
-        self, test_db, tmp_path
-    ):
+        self, test_db: str, tmp_path: Path
+    ) -> None:
         photos_dir = tmp_path / "photos"
         photos_dir.mkdir()
         db_insert_folder(str(photos_dir), folder_id="f1")
@@ -1342,8 +1343,8 @@ class TestFoldersUnit:
         assert not existing_vid_thumb.exists()
 
     def test_db_delete_folders_batch_rollback_preserves_thumbnails(
-        self, test_db, tmp_path
-    ):
+        self, test_db: str, tmp_path: Path
+    ) -> None:
         photos_dir = tmp_path / "photos"
         photos_dir.mkdir()
         db_insert_folder(str(photos_dir), folder_id="f1")
@@ -1377,8 +1378,8 @@ class TestFoldersUnit:
         assert vid_thumb.exists()
 
     def test_db_delete_folder_removes_image_and_video_thumbnails(
-        self, test_db, tmp_path
-    ):
+        self, test_db: str, tmp_path: Path
+    ) -> None:
         folder = tmp_path / "photos"
         child = folder / "nested"
         child.mkdir(parents=True)

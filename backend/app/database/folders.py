@@ -176,7 +176,7 @@ def db_get_all_folder_ids() -> List[FolderId]:
         conn.close()
 
 
-def _collect_folder_thumbnail_paths(
+def db_collect_folder_thumbnail_paths(
     cursor: sqlite3.Cursor,
     folder_ids: List[FolderId],
     include_descendants: bool,
@@ -185,49 +185,46 @@ def _collect_folder_thumbnail_paths(
     if not folder_ids:
         return []
 
-    placeholders = ",".join("?" * len(folder_ids))
-    if include_descendants:
-        cursor.execute(
-            f"""
-            WITH RECURSIVE to_delete(folder_id) AS (
-                SELECT folder_id FROM folders WHERE folder_id IN ({placeholders})
-                UNION
-                SELECT f.folder_id FROM folders f
-                JOIN to_delete td ON f.parent_folder_id = td.folder_id
-            )
-            SELECT folder_id FROM to_delete
-            """,
-            folder_ids,
-        )
-        target_ids = [row[0] for row in cursor.fetchall()]
-    else:
-        target_ids = list(folder_ids)
-
-    if not target_ids:
-        return []
-
     existing_tables = {
         row[0]
         for row in cursor.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('images', 'videos')"
         ).fetchall()
     }
-    target_placeholders = ",".join("?" * len(target_ids))
+    placeholders = ",".join("?" * len(folder_ids))
     thumbnail_paths: List[str] = []
     seen: set[str] = set()
 
     for table in ("images", "videos"):
         if table not in existing_tables:
             continue
-        cursor.execute(
-            f"""
-            SELECT thumbnailPath FROM {table}
-            WHERE folder_id IN ({target_placeholders})
-              AND thumbnailPath IS NOT NULL
-              AND thumbnailPath != ''
-            """,
-            target_ids,
-        )
+        if include_descendants:
+            # Filter via CTE subquery so SQLite parameter count stays O(len(folder_ids)).
+            cursor.execute(
+                f"""
+                WITH RECURSIVE to_delete(folder_id) AS (
+                    SELECT folder_id FROM folders WHERE folder_id IN ({placeholders})
+                    UNION
+                    SELECT f.folder_id FROM folders f
+                    JOIN to_delete td ON f.parent_folder_id = td.folder_id
+                )
+                SELECT thumbnailPath FROM {table}
+                WHERE folder_id IN (SELECT folder_id FROM to_delete)
+                  AND thumbnailPath IS NOT NULL
+                  AND thumbnailPath != ''
+                """,
+                folder_ids,
+            )
+        else:
+            cursor.execute(
+                f"""
+                SELECT thumbnailPath FROM {table}
+                WHERE folder_id IN ({placeholders})
+                  AND thumbnailPath IS NOT NULL
+                  AND thumbnailPath != ''
+                """,
+                folder_ids,
+            )
         for (thumbnail_path,) in cursor.fetchall():
             if thumbnail_path not in seen:
                 seen.add(thumbnail_path)
@@ -267,9 +264,10 @@ def db_delete_folders_batch(
     cursor = conn.cursor()
 
     try:
-        # Enable foreign keys for cascading deletes
+        # Enable foreign keys before starting the write transaction.
         cursor.execute("PRAGMA foreign_keys = ON;")
         conn.commit()
+        cursor.execute("BEGIN IMMEDIATE")
 
         # Create placeholders for the IN clause
         placeholders = ",".join("?" * len(folder_ids))
@@ -293,7 +291,7 @@ def db_delete_folders_batch(
                 if cursor.rowcount == 0:
                     break
 
-        thumbnail_paths = _collect_folder_thumbnail_paths(
+        thumbnail_paths = db_collect_folder_thumbnail_paths(
             cursor, folder_ids, include_descendants=not keep_subfolders
         )
 
@@ -325,6 +323,7 @@ def db_delete_folder(folder_path: FolderPath) -> None:
             "PRAGMA foreign_keys = ON;"
         )  # Important for deleting rows in image_id_mapping and images table because they reference this folder_id
         conn.commit()
+        cursor.execute("BEGIN IMMEDIATE")
         cursor.execute(
             "SELECT folder_id FROM folders WHERE folder_path = ?",
             (abs_folder_path,),
@@ -332,11 +331,12 @@ def db_delete_folder(folder_path: FolderPath) -> None:
         existing_folder = cursor.fetchone()
 
         if not existing_folder:
+            conn.rollback()
             raise ValueError(
                 f"Error: Folder '{folder_path}' does not exist in the database."
             )
 
-        thumbnail_paths = _collect_folder_thumbnail_paths(
+        thumbnail_paths = db_collect_folder_thumbnail_paths(
             cursor, [existing_folder[0]], include_descendants=True
         )
 
@@ -346,6 +346,9 @@ def db_delete_folder(folder_path: FolderPath) -> None:
         )
 
         conn.commit()
+    except sqlite3.Error:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
