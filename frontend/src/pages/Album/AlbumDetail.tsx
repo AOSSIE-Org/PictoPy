@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useParams, useNavigate, useLocation } from 'react-router';
+import axios from 'axios';
 import { Button } from '@/components/ui/button';
 import { ArrowLeft, Plus, Trash2 } from 'lucide-react';
 import { ImageCard } from '@/components/Media/ImageCard';
@@ -8,6 +9,7 @@ import { DetailPageHeader } from '@/components/DetailPage/DetailPageHeader';
 import { MediaView } from '@/components/Media/MediaView';
 import { AddImagesToAlbumDialog } from '@/components/Albums/AddImagesToAlbumDialog';
 import { usePictoQuery, usePictoMutation } from '@/hooks/useQueryExtension';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   getAlbumById,
   getAlbumImages,
@@ -30,6 +32,7 @@ import {
 } from '@/features/albumSelectors';
 import { selectIsImageViewOpen } from '@/features/imageSelectors';
 import { showInfoDialog } from '@/features/infoDialogSlice';
+import { showLoader, hideLoader } from '@/features/loaderSlice';
 import { useMutationFeedback } from '@/hooks/useMutationFeedback';
 import { Album } from '@/types/Album';
 import { Image } from '@/types/Media';
@@ -43,6 +46,7 @@ const ImageCardSkeleton: React.FC = () => (
 );
 
 export const AlbumDetail = () => {
+  const queryClient = useQueryClient();
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const location = useLocation();
@@ -56,7 +60,7 @@ export const AlbumDetail = () => {
   const [selectedImages, setSelectedImages] = useState<Set<string>>(new Set());
   const [isSelectionMode, setIsSelectionMode] = useState(false);
 
-  // Get password from navigation state if album is locked
+  // Locked albums pass their password through navigation state.
   const password = location.state?.password;
 
   const { data: albumData, isLoading: isLoadingAlbum } = usePictoQuery({
@@ -68,14 +72,26 @@ export const AlbumDetail = () => {
   const {
     data: imagesData,
     isLoading: isLoadingImages,
+    isPending: isImagesPending,
     isSuccess: imagesSuccess,
     isError: imagesError,
     refetch: refetchImages,
   } = usePictoQuery({
-    queryKey: ['album-images', albumId],
+    // Keyed on the password so each attempt is checked, not served from cache.
+    queryKey: ['album-images', albumId, password],
     queryFn: () =>
       getAlbumImages(albumId!, password ? { password } : undefined),
     enabled: !!albumId && !!album,
+    // Drop the result on leaving, so reopening after a password change checks
+    // the password again instead of showing the album from cache.
+    gcTime: 0,
+    // A wrong password stays wrong, so retrying only delays the error.
+    retry: (failureCount, error) => {
+      if (axios.isAxiosError(error) && error.response?.status === 401) {
+        return false;
+      }
+      return failureCount < 2;
+    },
   });
 
   // Fetch all images to get full details
@@ -97,8 +113,15 @@ export const AlbumDetail = () => {
       albumId: string;
       imageIds: string[];
     }) => removeMultipleImagesFromAlbum(albumId, { image_ids: imageIds }),
-    // The list page shows a photo count per album, so it is stale now too.
     autoInvalidateTags: ['albums'],
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({
+        queryKey: ['album', variables.albumId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ['album-images', variables.albumId],
+      });
+    },
   });
 
   useMutationFeedback(removeImagesMutation, {
@@ -171,6 +194,21 @@ export const AlbumDetail = () => {
     navigate,
   ]);
 
+  // Showing a locked album's header before the backend accepts the password
+  // would suggest it is unlocked. Pending, since the check waits on the store.
+  const isVerifyingPassword =
+    (!!password || !!album?.is_locked) &&
+    isImagesPending &&
+    (isLoadingAlbum || !!albumData);
+
+  useEffect(() => {
+    if (!isVerifyingPassword) return;
+    dispatch(showLoader('Verifying password...'));
+    return () => {
+      dispatch(hideLoader());
+    };
+  }, [isVerifyingPassword, dispatch]);
+
   useEffect(() => {
     return () => {
       dispatch(clearAlbumImages());
@@ -206,6 +244,12 @@ export const AlbumDetail = () => {
   const handleBack = () => {
     navigate('/albums');
   };
+
+  // A failed load redirects to /albums from an effect, which runs after this
+  // render, so the album must not flash in between.
+  if (isVerifyingPassword || imagesError) {
+    return null;
+  }
 
   if (isLoadingAlbum) {
     return (

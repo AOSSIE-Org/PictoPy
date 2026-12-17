@@ -13,6 +13,9 @@ The automated setup script supports **Windows**, **Debian-based Linux (e.g., Ubu
 
 - [NodeJS](https://nodejs.org/en) (LTS Version Recommended)
 - [Git](https://git-scm.com/downloads) version control system
+- **Linux only:** an account with `sudo` access, used to install system packages
+
+You do not need to install Python yourself. On Linux, the script installs [uv](https://docs.astral.sh/uv/) and uses it to create the Python 3.12 virtual environments, whatever Python version your distribution ships. On Windows, the script installs Python 3.12 if it is missing.
 
 ## Steps Performed in the Video
 
@@ -97,10 +100,11 @@ The automated setup script supports **Windows**, **Debian-based Linux (e.g., Ubu
 
 10. Pre-commit Setup:
 
-    Before running the `git commit` command, ensure you have the following Python packages installed globally:
+    The pre-commit hooks run `ruff`, `black`, and `mypy`. The setup script installs the same pinned versions CI uses (from `backend/requirements-lint.txt`) into the backend virtual environment, so activate it before running `git commit`:
 
     ```bash
-    pip install ruff black mypy pre-commit
+    cd backend
+    source .env/bin/activate
     ```
 
-    > **Note:** If you are committing from a virtual environment, these packages should already be installed as they are included in the requirements.txt file.
+    On Windows, activate it with `.env\Scripts\Activate.ps1` instead.

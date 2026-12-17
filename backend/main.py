@@ -46,7 +46,10 @@ from app.routes.albums import router as albums_router
 from app.routes.images import router as images_router
 from app.routes.videos import router as videos_router
 from app.routes.storage import router as storage_router
-from app.routes.face_clusters import router as face_clusters_router
+from app.routes.face_clusters import (
+    router as face_clusters_router,
+    _cleanup_stale_recluster_tasks,
+)
 from app.routes.user_preferences import router as user_preferences_router
 from app.routes.memories import router as memories_router
 from app.routes.shutdown import router as shutdown_router
@@ -104,9 +107,8 @@ async def lifespan(app: FastAPI):
     # Needs the mappings table (created above): semantic labels register
     # there as class_ids >= SEMANTIC_CLASS_ID_OFFSET
     semantic_util_sync_vocabulary()
-    # New pool, just for folder indexing, so it never queues behind AI tagging
+    # Its own pool, so folder indexing never queues behind AI tagging.
     app.state.indexing_executor = ProcessPoolExecutor(max_workers=INDEXING_MAX_WORKERS)
-    # Create ProcessPoolExecutor and attach it to app.state
     app.state.executor = ProcessPoolExecutor(max_workers=1)
     # Self-gating no-ops unless something is missing/stale (fresh install,
     # checkpoint swap, edited seed). Single-worker executor runs them in
@@ -124,12 +126,16 @@ async def lifespan(app: FastAPI):
 
     # Start the SSE model download cleanup task
     cleanup_task = asyncio.create_task(_cleanup_stale_tasks())
+    recluster_cleanup_task = asyncio.create_task(_cleanup_stale_recluster_tasks())
 
     try:
         yield
     finally:
         cleanup_task.cancel()
-        await asyncio.gather(cleanup_task, return_exceptions=True)
+        recluster_cleanup_task.cancel()
+        await asyncio.gather(
+            cleanup_task, recluster_cleanup_task, return_exceptions=True
+        )
         app.state.metadata_export_debouncer.close()
         app.state.indexing_executor.shutdown(wait=True)
         # Closes the only socket bound outside localhost; the in-memory share
@@ -231,7 +237,7 @@ if __name__ == "__main__":
         host="localhost",
         port=52123,
         log_level="info",
-        log_config=None,  # This is crucial - disable Uvicorn's default logging config
+        log_config=None,  # Uvicorn's default config would replace ours
     )
     server = Server(config)
     server.run()

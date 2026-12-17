@@ -132,6 +132,26 @@ class TestAlbumRoutes:
             album_id = json_response["album_id"]
             uuid.UUID(album_id)  # This will raise ValueError if not a valid UUID
 
+    @pytest.mark.parametrize("name", ["", "   ", "\t\n"])
+    def test_create_album_rejects_blank_name(self, name: str) -> None:
+        with patch("app.routes.albums.db_insert_album") as mock_insert:
+            response = client.post("/albums/", json={"name": name})
+
+            assert response.status_code == 422
+            mock_insert.assert_not_called()
+
+    def test_create_album_trims_the_name(self) -> None:
+        with patch("app.routes.albums.db_get_album_by_name") as mock_get_by_name, patch(
+            "app.routes.albums.db_insert_album"
+        ) as mock_insert:
+            mock_get_by_name.return_value = None
+
+            response = client.post("/albums/", json={"name": "  Road Trip  "})
+
+            assert response.status_code == 200
+            mock_get_by_name.assert_called_once_with("Road Trip")
+            assert mock_insert.call_args.args[1] == "Road Trip"
+
     def test_create_album_duplicate_name(self):
         """Test creating album with duplicate name."""
         album_data = {
@@ -421,6 +441,37 @@ class TestAlbumRoutes:
                 mock_update_album.assert_called_once()
             else:
                 mock_update_album.assert_not_called()
+
+    @pytest.mark.parametrize("name", ["", "   ", "\t\n"])
+    def test_update_album_rejects_blank_name(self, name: str) -> None:
+        with patch("app.routes.albums.db_update_album") as mock_update:
+            response = client.put(
+                "/albums/some-album-id",
+                json={"name": name, "is_locked": False},
+            )
+
+            assert response.status_code == 422
+            mock_update.assert_not_called()
+
+    def test_update_album_trims_the_name(self, mock_db_album) -> None:
+        current_album = album_row(mock_db_album)
+
+        with patch("app.routes.albums.db_get_album") as mock_get_album, patch(
+            "app.routes.albums.db_get_album_by_name"
+        ) as mock_get_by_name, patch(
+            "app.routes.albums.db_update_album"
+        ) as mock_update:
+            mock_get_album.return_value = current_album
+            mock_get_by_name.return_value = None
+
+            response = client.put(
+                f"/albums/{current_album['album_id']}",
+                json={"name": "  Road Trip  ", "is_locked": False},
+            )
+
+            assert response.status_code == 200
+            mock_get_by_name.assert_called_once_with("Road Trip")
+            assert mock_update.call_args.args[1] == "Road Trip"
 
     def test_update_album_duplicate_name(self, mock_db_album):
         """
