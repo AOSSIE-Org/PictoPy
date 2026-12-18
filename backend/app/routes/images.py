@@ -164,6 +164,18 @@ def semantic_search_images(
 ):
     """Semantic search images by query text using SigLIP2."""
     try:
+        # Reject blank/whitespace-only queries before checking model files or loading embeddings.
+        normalized = query.strip().lower()
+        if not normalized:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=ErrorResponse(
+                    success=False,
+                    error="Bad Request",
+                    message="Query cannot be empty",
+                ).model_dump(),
+            )
+
         from app.config.settings import (
             SIGLIP2_ACTIVE_CHECKPOINT,
             SIGLIP2_SCORING_METADATA,
@@ -221,17 +233,6 @@ def semantic_search_images(
             )
 
         from app.utils.SigLIP import siglip_util_tokenize_query
-
-        normalized = query.strip().lower()
-        if not normalized:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=ErrorResponse(
-                    success=False,
-                    error="Bad Request",
-                    message="Query cannot be empty",
-                ).model_dump(),
-            )
 
         # tokenizer is case-sensitive; lowercase matches the calibration-validated regime.
         # calibration parity with validated scoring

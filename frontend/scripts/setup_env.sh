@@ -29,7 +29,7 @@ packages=(
     libwebkit2gtk-4.1-dev
     librsvg2-dev
     file 
-    libgl1-mesa-glx
+    libgl1
 )
 
 # check and install required packages

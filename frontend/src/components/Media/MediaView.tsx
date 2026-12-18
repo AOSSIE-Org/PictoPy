@@ -20,7 +20,7 @@ import { useImageViewControls } from '@/hooks/useImageViewControls';
 import { useSlideshow } from '@/hooks/useSlideshow';
 import { useKeyboardNavigation } from '@/hooks/useKeyboardNavigation';
 import { useToggleFav } from '../../hooks/useToggleFav';
-import { useDeleteImages } from '@/hooks/useDeleteImages';
+import { useDeleteImages } from '@/hooks/useDeleteImagesAndVideos';
 import {
   getDeleteFromComputerPreference,
   setDeleteFromComputerPreference,
@@ -56,7 +56,8 @@ export function MediaView({
   const [showInfo, setShowInfo] = useState(false);
   const [showThumbnails, setShowThumbnails] = useState(false);
   const [resetSignal, setResetSignal] = useState(0);
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const isDeleteDialogOpen = pendingDeleteId !== null;
   const [deleteFromDevice, setDeleteFromDevice] = useState(false);
   const [dontShowAgain, setDontShowAgain] = useState(false);
 
@@ -99,14 +100,10 @@ export function MediaView({
   const { toggleFavourite } = useToggleFav();
   const { deleteImages } = useDeleteImages();
 
-  /**
-   * Opens the delete dialog — unless "Don't show again" was checked before,
-   * in which case it deletes immediately using the Settings preference,
-   * with no dialog shown at all.
-   */
+  // May delete straight away: "Don't show again" skips the dialog entirely.
   const handleOpenDeleteDialog = useCallback(() => {
+    if (!currentImage?.id) return;
     if (getSkipDeleteConfirmationPreference()) {
-      if (!currentImage?.id) return;
       deleteImages({
         imageIds: [currentImage.id],
         deleteFromDevice: getDeleteFromComputerPreference(),
@@ -115,19 +112,23 @@ export function MediaView({
     }
     setDeleteFromDevice(getDeleteFromComputerPreference());
     setDontShowAgain(false);
-    setShowDeleteDialog(true);
+    setPendingDeleteId(currentImage.id);
   }, [currentImage, deleteImages]);
 
   const handleConfirmDelete = useCallback(() => {
-    if (!currentImage?.id) return;
+    if (!pendingDeleteId) return;
     // Whatever was chosen in the dialog becomes the new default for next
     // time, independent of whether "don't show again" was also checked.
     setDeleteFromComputerPreference(deleteFromDevice);
     if (dontShowAgain) {
       setSkipDeleteConfirmationPreference(true);
     }
-    deleteImages({ imageIds: [currentImage.id], deleteFromDevice });
-  }, [currentImage, deleteImages, deleteFromDevice, dontShowAgain]);
+    deleteImages({ imageIds: [pendingDeleteId], deleteFromDevice });
+  }, [pendingDeleteId, deleteImages, deleteFromDevice, dontShowAgain]);
+
+  const handleDeleteDialogOpenChange = useCallback((open: boolean) => {
+    if (!open) setPendingDeleteId(null);
+  }, []);
 
   // Loop to first image handler for slideshow
   const handleLoopToStart = useCallback(() => {
@@ -141,6 +142,7 @@ export function MediaView({
     handleNextImage,
     handleLoopToStart,
     currentViewIndex,
+    isDeleteDialogOpen,
   );
 
   /** Opens the system file explorer at the current image's location. */
@@ -158,7 +160,7 @@ export function MediaView({
     setShowInfo((prev) => !prev);
   }, []);
 
-  // Hooks that depend on currentImage but always declared
+  // Declared before the early return below, since hooks cannot be conditional.
   const handleToggleFavourite = useCallback(() => {
     if (currentImage) {
       if (currentImage?.id) {
@@ -193,15 +195,18 @@ export function MediaView({
   }, [resetViewerState]);
 
   // Keyboard navigation
-  useKeyboardNavigation({
-    onClose: handleClose,
-    onNext: handleNextImage,
-    onPrevious: handlePreviousImage,
-    onZoomIn: handleZoomIn,
-    onZoomOut: handleZoomOut,
-    onRotate: handlers.handleRotate,
-    onToggleInfo: toggleInfo,
-  });
+  useKeyboardNavigation(
+    {
+      onClose: handleClose,
+      onNext: handleNextImage,
+      onPrevious: handlePreviousImage,
+      onZoomIn: handleZoomIn,
+      onZoomOut: handleZoomOut,
+      onRotate: handlers.handleRotate,
+      onToggleInfo: toggleInfo,
+    },
+    isDeleteDialogOpen,
+  );
 
   // Early return if no images or invalid index
   if (!images?.length || currentViewIndex === -1 || !currentImage) {
@@ -211,7 +216,6 @@ export function MediaView({
   // Safe variables
   const currentImagePath = currentImage.path;
   const currentImageKey = currentImage.id || currentImage.path;
-  // console.log(currentImage);
   const currentImageAlt = `image-${currentViewIndex}`;
   return (
     <div className="fixed inset-0 z-50 mt-0 flex flex-col bg-linear-to-b from-white/95 to-white/98 backdrop-blur-lg dark:from-black/95 dark:to-black/98">
@@ -230,8 +234,8 @@ export function MediaView({
       />
 
       <ConfirmDialog
-        open={showDeleteDialog}
-        onOpenChange={setShowDeleteDialog}
+        open={isDeleteDialogOpen}
+        onOpenChange={handleDeleteDialogOpenChange}
         title="Delete photo"
         description="Remove this Photo from PictoPy"
         confirmLabel="Delete"

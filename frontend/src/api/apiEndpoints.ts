@@ -10,6 +10,7 @@ export const imagesEndpoints = {
 export const videosEndpoints = {
   getAllVideos: '/videos/',
   setFavourite: '/videos/toggle-favourite',
+  deleteVideos: '/videos/delete-videos',
   searchByTag: (tag: string) => `/videos/search?tag=${encodeURIComponent(tag)}`,
   semanticSearch: (query: string) =>
     `/videos/semantic-search?query=${encodeURIComponent(query)}`,
@@ -32,6 +33,8 @@ export const faceClustersEndpoints = {
   renameCluster: (clusterId: string) => `/face-clusters/${clusterId}`,
   getClusterImages: (clusterId: string) => `/face-clusters/${clusterId}/images`,
   globalRecluster: '/face-clusters/global-recluster',
+  globalReclusterStatus: (taskId: string) =>
+    `/face-clusters/global-recluster/${encodeURIComponent(taskId)}`,
   multiPersonSearch: '/face-clusters/multi-search',
 };
 
