@@ -67,6 +67,7 @@ const StatTile: React.FC<{
 const StorageCard: React.FC = () => {
   const [clearing, setClearing] = useState(false);
   const [lastReclaimed, setLastReclaimed] = useState<number | null>(null);
+  const [clearError, setClearError] = useState<string | null>(null);
 
   const statsQuery = usePictoQuery({
     queryKey: ['storage', 'stats'],
@@ -81,11 +82,16 @@ const StorageCard: React.FC = () => {
 
   const handleClear = useCallback(async () => {
     setClearing(true);
+    setClearError(null);
+    setLastReclaimed(null);
     try {
       const res = await clearMutation.mutateAsync(undefined);
       setLastReclaimed(res?.data?.reclaimed_bytes ?? 0);
     } catch (err) {
       console.error('Failed to clear app cache', err);
+      setClearError(
+        'Could not clear the cache. Some files may not have been removed.',
+      );
     }
     await statsQuery.refetch();
     setClearing(false);
@@ -102,6 +108,31 @@ const StorageCard: React.FC = () => {
   const cacheTotal = stats?.cache.total_bytes ?? 0;
 
   const loading = statsQuery.isLoading;
+  const statsError = statsQuery.isError;
+
+  if (statsError) {
+    return (
+      <SettingsCard
+        icon={HardDrive}
+        title="Storage"
+        description="See where your disk space goes and clear PictoPy's cache"
+      >
+        <div className="flex flex-col items-start gap-3">
+          <p className="text-destructive text-sm">
+            Couldn't load storage stats
+            {statsQuery.errorMessage ? `: ${statsQuery.errorMessage}` : '.'}
+          </p>
+          <Button
+            variant="outline"
+            className="cursor-pointer"
+            onClick={() => statsQuery.refetch()}
+          >
+            Retry
+          </Button>
+        </div>
+      </SettingsCard>
+    );
+  }
 
   return (
     <SettingsCard
@@ -218,7 +249,12 @@ const StorageCard: React.FC = () => {
               clusters, and database records remain untouched.
               {lastReclaimed !== null && (
                 <span className="mt-1 block text-green-600 dark:text-green-500">
-                  Freed {formatBytes(lastReclaimed)}.
+                  Freed {formatBytes(lastReclaimed)}. Thumbnails are rebuilding.
+                </span>
+              )}
+              {clearError && (
+                <span className="text-destructive mt-1 block">
+                  {clearError}
                 </span>
               )}
             </p>
@@ -266,8 +302,9 @@ const StorageCard: React.FC = () => {
           <div className="text-muted-foreground mt-4 flex items-start gap-2 text-xs">
             <Info className="text-primary mt-0.5 h-4 w-4 flex-shrink-0" />
             <span>
-              AI models ({formatBytes(stats?.models_bytes ?? 0)}) are the
-              largest component but are managed separately and not cleared here.
+              Database {formatBytes(stats?.database_bytes ?? 0)} · AI models{' '}
+              {formatBytes(stats?.models_bytes ?? 0)}. Both are managed
+              separately and not cleared here.
             </span>
           </div>
         </section>

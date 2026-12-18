@@ -171,9 +171,10 @@ class TestClearCache:
         _write_file(storage_env["thumbnails"] / "t1.webp", 400)
         _write_file(storage_env["video_frames"] / "f1.jpg", 100)
 
-        reclaimed = storage_util_clear_cache()
+        reclaimed, ok = storage_util_clear_cache()
 
         assert reclaimed == 500
+        assert ok is True
         assert not storage_env["thumbnails"].exists()
         assert not storage_env["video_frames"].exists()
 
@@ -188,10 +189,90 @@ class TestClearCache:
 
         assert model_file.exists()
 
-    def test_clear_cache_endpoint_returns_envelope(self, storage_env):
+    def test_clear_reports_failure_when_purge_fails(self, storage_env, monkeypatch):
+        # If rmtree fails, clear must report ok=False, not a false success.
+        from app.utils import storage as storage_mod
+
+        _write_file(storage_env["thumbnails"] / "t1.webp", 100)
+
+        def boom(path):
+            raise OSError("permission denied")
+
+        monkeypatch.setattr(storage_mod.shutil, "rmtree", boom)
+
+        reclaimed, ok = storage_mod.storage_util_clear_cache()
+
+        assert ok is False
+
+    def test_clear_cache_endpoint_returns_envelope(self, storage_env, monkeypatch):
+        # Don't spawn the real regeneration thread in a unit test; it would race
+        # the fixture's temp-DB teardown. Regeneration has its own tests below.
+        monkeypatch.setattr(
+            "app.routes.storage.storage_util_regenerate_thumbnails",
+            lambda: (0, 0),
+        )
         _write_file(storage_env["thumbnails"] / "t1.webp", 100)
         resp = _client().post("/storage/clear-cache")
         assert resp.status_code == 200
         body = resp.json()
         assert body["success"] is True
         assert body["data"]["reclaimed_bytes"] >= 100
+        assert body["data"]["regenerating"] is True
+
+    def test_clear_cache_endpoint_reports_failure(self, storage_env, monkeypatch):
+        from app.utils import storage as storage_mod
+
+        _write_file(storage_env["thumbnails"] / "t1.webp", 100)
+
+        def boom(path):
+            raise OSError("permission denied")
+
+        monkeypatch.setattr(storage_mod.shutil, "rmtree", boom)
+
+        resp = _client().post("/storage/clear-cache")
+        assert resp.status_code == 500
+
+
+class TestRegenerateThumbnails:
+    def test_regenerates_from_indexed_records(self, storage_env):
+        from app.utils.storage import storage_util_regenerate_thumbnails
+
+        # A real image on disk, indexed with a target thumbnail path.
+        from PIL import Image
+
+        src = storage_env["tmp_path"] / "real.jpg"
+        Image.new("RGB", (32, 32), "red").save(src)
+        thumb = storage_env["thumbnails"] / "real_thumb.jpg"
+        db_bulk_insert_images([_image_record("img-1", str(src))])
+        # Point the record's thumbnailPath at our target.
+        import sqlite3
+
+        conn = sqlite3.connect(storage_env["db_path"])
+        conn.execute(
+            "UPDATE images SET thumbnailPath = ? WHERE id = ?",
+            (str(thumb), "img-1"),
+        )
+        conn.commit()
+        conn.close()
+
+        # Clear the thumbnail folder, then regenerate.
+        import shutil as _shutil
+
+        _shutil.rmtree(storage_env["thumbnails"])
+
+        regenerated, failed = storage_util_regenerate_thumbnails()
+
+        assert regenerated == 1
+        assert failed == 0
+        assert thumb.exists()
+
+    def test_missing_source_is_skipped(self, storage_env):
+        from app.utils.storage import storage_util_regenerate_thumbnails
+
+        db_bulk_insert_images([_image_record("img-1", "/does/not/exist.jpg")])
+
+        regenerated, failed = storage_util_regenerate_thumbnails()
+
+        # Nonexistent source is skipped, not counted as a failure.
+        assert regenerated == 0
+        assert failed == 0
