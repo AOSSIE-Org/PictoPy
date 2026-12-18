@@ -416,6 +416,14 @@
           <path d="M7 6v12M17 6v12"></path>
         </svg>
       </button>
+      <button id="lbDownload" class="icon-btn" type="button" aria-label="Download photo">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="7 10 12 15 17 10"></polyline>
+          <line x1="12" y1="15" x2="12" y2="3"></line>
+        </svg>
+      </button>
       <button id="lbClose" class="icon-btn" type="button" aria-label="Close viewer">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -465,6 +473,7 @@
 
   var TOKEN = {{ token | tojson }};
   var IMAGE_IDS = {{ image_ids | tojson }};
+  var ALBUM_NAME = {{ album_name | tojson }};
   var THEME_KEY = 'pictopy-share-theme';
 
   var root = document.documentElement;
@@ -598,6 +607,41 @@
     }
   }
 
+  function savePhoto(href, filename) {
+    var link = document.createElement('a');
+    link.href = href;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+
+  function downloadPhoto() {
+    // Capture the photo and its name at click time: the viewer can move to
+    // another slide while the request is in flight.
+    var src = lbImage.src;
+    var base = (ALBUM_NAME || 'photo').replace(/[^a-z0-9_-]/gi, '_') + '_' + (current + 1);
+    // The photo URL carries no suffix, and Firefox and Safari save the download
+    // attribute verbatim, so read the type from the response instead of guessing.
+    fetch(src)
+      .then(function (response) {
+        if (!response.ok) throw new Error('photo unavailable');
+        return response.blob();
+      })
+      .then(function (blob) {
+        // Only trust a real image type; an unknown one gets no suffix rather
+        // than a wrong one.
+        var type = blob.type.indexOf('image/') === 0 ? blob.type.slice(6) : '';
+        var url = URL.createObjectURL(blob);
+        savePhoto(url, type ? base + '.' + (type === 'jpeg' ? 'jpg' : type) : base);
+        // Safari cancels a download whose blob URL is revoked in the same tick.
+        setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+      })
+      .catch(function () {
+        savePhoto(src, base);
+      });
+  }
+
   function openLightbox(index) {
     lastFocus = document.activeElement;
     lightbox.classList.add('active');
@@ -630,6 +674,7 @@
   }
 
   document.getElementById('lbClose').addEventListener('click', closeLightbox);
+  document.getElementById('lbDownload').addEventListener('click', downloadPhoto);
   document.getElementById('lbPrev').addEventListener('click', function () { show(current - 1); });
   document.getElementById('lbNext').addEventListener('click', function () { show(current + 1); });
 
