@@ -2,16 +2,22 @@ import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { ImageCard } from '@/components/Media/ImageCard';
 import { MediaView } from '@/components/Media/MediaView';
-import { Image } from '@/types/Media';
+import { VideoCard } from '@/components/Media/VideoCard';
+import { VideoPlayerOverlay } from '@/components/VideoPlayer/VideoPlayerOverlay';
+import { facePhotoToImage } from '@/utils/personUtils';
 import { setCurrentViewIndex, setImages } from '@/features/imageSlice';
+import {
+  setCurrentViewIndex as setCurrentVideoViewIndex,
+  setVideos,
+} from '@/features/videoSlice';
 import { showLoader, hideLoader } from '@/features/loaderSlice';
 import { selectImages, selectIsImageViewOpen } from '@/features/imageSelectors';
+import { selectIsVideoViewOpen, selectVideos } from '@/features/videoSelectors';
 import { usePictoQuery, usePictoMutation } from '@/hooks/useQueryExtension';
 import { fetchClusterImages, renameCluster } from '@/api/api-functions';
 import { useNavigate, useParams } from 'react-router';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { ROUTES } from '@/constants/routes';
 import { Check, Pencil, ArrowLeft } from 'lucide-react';
 
 export const PersonImages = () => {
@@ -20,8 +26,14 @@ export const PersonImages = () => {
   const { clusterId } = useParams<{ clusterId: string }>();
   const isImageViewOpen = useSelector(selectIsImageViewOpen);
   const images = useSelector(selectImages);
+  const isVideoViewOpen = useSelector(selectIsVideoViewOpen);
+  const videos = useSelector(selectVideos);
   const [clusterName, setClusterName] = useState<string>('random_name');
   const [isEditing, setIsEditing] = useState<boolean>(false);
+
+  const [loadedClusterId, setLoadedClusterId] = useState<string | undefined>(
+    undefined,
+  );
   const { data, isLoading, isSuccess, isError } = usePictoQuery({
     queryKey: ['person-images', clusterId],
     queryFn: async () => fetchClusterImages({ clusterId: clusterId || '' }),
@@ -38,13 +50,28 @@ export const PersonImages = () => {
     } else if (isError) {
       dispatch(hideLoader());
     } else if (isSuccess) {
-      const res: any = data?.data;
-      const images = (res?.images || []) as Image[];
-      dispatch(setImages(images));
+      const res = data?.data;
+      dispatch(setImages((res?.images ?? []).map(facePhotoToImage)));
+      dispatch(setVideos(res?.videos ?? []));
       setClusterName(res?.cluster_name || 'random_name');
+      setLoadedClusterId(clusterId);
       dispatch(hideLoader());
     }
-  }, [data, isSuccess, isError, isLoading, dispatch]);
+  }, [data, isSuccess, isError, isLoading, dispatch, clusterId]);
+
+  // Fallback to query data until Redux slice syncs for this cluster (#1315)
+  const personImages =
+    clusterId !== undefined && loadedClusterId === clusterId
+      ? images
+      : (data?.data?.images ?? []).map(facePhotoToImage);
+  const personVideos =
+    clusterId !== undefined && loadedClusterId === clusterId
+      ? videos
+      : (data?.data?.videos ?? []);
+  const displayName =
+    clusterId !== undefined && loadedClusterId === clusterId
+      ? clusterName
+      : (data?.data?.cluster_name ?? 'random_name');
 
   const handleEditName = () => {
     setClusterName(clusterName);
@@ -67,15 +94,15 @@ export const PersonImages = () => {
     }
   };
   return (
-    <div className="p-6">
-      <div className="mb-6 flex items-center justify-between">
+    <div>
+      <div className="my-6 flex items-center justify-between">
         <Button
           variant="outline"
-          onClick={() => navigate(`/${ROUTES.AI}`)}
+          onClick={() => navigate(-1)} //Navigate 1 page back
           className="flex cursor-pointer items-center gap-2"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back to AI Tagging
+          Back
         </Button>
 
         {isEditing ? (
@@ -107,21 +134,41 @@ export const PersonImages = () => {
           </Button>
         )}
       </div>
-      <h1 className="mb-6 text-2xl font-bold">{clusterName}</h1>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-        {images.map((image, index) => (
-          <ImageCard
-            key={image.id}
-            image={image}
-            imageIndex={index}
-            className="w-full"
-            onClick={() => dispatch(setCurrentViewIndex(index))}
-          />
+      <h1 className="mb-6 text-2xl font-bold">{displayName}</h1>
+      <div className="grid grid-cols-1 gap-4 pb-6 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+        {personImages.map((image, index) => (
+          <div key={image.id} className="group relative">
+            <ImageCard
+              image={image}
+              imageIndex={index}
+              className="w-full transition-transform duration-200 group-hover:scale-105"
+              onClick={() => dispatch(setCurrentViewIndex(index))}
+            />
+          </div>
         ))}
       </div>
 
-      {/* Media Viewer Modal */}
-      {isImageViewOpen && <MediaView images={images} />}
+      {/* Videos the same person was found in, via their keyframes */}
+      {personVideos.length > 0 && (
+        <>
+          <h2 className="mb-4 text-xl font-semibold">Videos</h2>
+          <div className="grid grid-cols-1 gap-4 pb-6 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+            {personVideos.map((video, index) => (
+              <div key={video.id} className="group relative">
+                <VideoCard
+                  video={video}
+                  className="w-full transition-transform duration-200 group-hover:scale-105"
+                  onClick={() => dispatch(setCurrentVideoViewIndex(index))}
+                />
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {/* Media Viewer Modals */}
+      {isImageViewOpen && <MediaView images={personImages} />}
+      {isVideoViewOpen && <VideoPlayerOverlay videos={personVideos} />}
     </div>
   );
 };

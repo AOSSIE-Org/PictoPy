@@ -1,5 +1,7 @@
 from pydantic import BaseModel
-from typing import List, Optional, Dict, Union, Any
+from typing import List, Literal, Optional, Dict, Union, Any
+
+from app.schemas.videos import VideoData
 
 
 # Request Models
@@ -30,7 +32,8 @@ class ClusterMetadata(BaseModel):
     cluster_id: str
     cluster_name: Optional[str]
     face_image_base64: Optional[str]
-    face_count: int
+    face_count: int  # photos only; videos are counted separately
+    video_count: int = 0
 
 
 class GetClustersData(BaseModel):
@@ -63,6 +66,9 @@ class GetClusterImagesData(BaseModel):
     cluster_name: Optional[str] = None
     images: List[ImageInCluster]
     total_images: int
+    # Videos the same person was found in, as the videos routes return them.
+    videos: List[VideoData] = []
+    total_videos: int = 0
 
 
 class GetClusterImagesResponse(BaseModel):
@@ -74,12 +80,63 @@ class GetClusterImagesResponse(BaseModel):
     data: Optional[GetClusterImagesData] = None
 
 
-class GlobalReclusterData(BaseModel):
-    clusters_created: Optional[int] = None
+class GlobalReclusterStartData(BaseModel):
+    task_id: str
 
 
-class GlobalReclusterResponse(BaseModel):
+class GlobalReclusterStartResponse(BaseModel):
+    """Returned immediately when a global reclustering job is started."""
+
     success: bool
     message: Optional[str] = None
     error: Optional[str] = None
-    data: Optional[GlobalReclusterData] = None
+    data: Optional[GlobalReclusterStartData] = None
+
+
+class GlobalReclusterStatusData(BaseModel):
+    status: Literal["running", "complete", "error"]
+    clusters_created: Optional[int] = None
+    faces_skipped: Optional[int] = None
+
+
+class GlobalReclusterStatusResponse(BaseModel):
+    """Polled to check on the progress of a global reclustering job."""
+
+    success: bool
+    message: Optional[str] = None
+    error: Optional[str] = None
+    data: Optional[GlobalReclusterStatusData] = None
+
+
+class MultiPersonSearchRequest(BaseModel):
+    cluster_ids: List[str]
+    match_mode: str = "match_any"
+
+
+class MultiPersonSearchImage(BaseModel):
+    id: str
+    path: str
+    thumbnailPath: Optional[str] = None
+    metadata: Optional[Dict[str, Any]] = None
+    match_count: int
+
+
+class MultiPersonSearchVideo(VideoData):
+    """A matching video, as the videos routes return them plus the rank."""
+
+    match_count: int
+
+
+class MultiPersonSearchData(BaseModel):
+    images: List[MultiPersonSearchImage]
+    total: int
+    match_mode: str
+    videos: List[MultiPersonSearchVideo] = []
+    total_videos: int = 0
+
+
+class MultiPersonSearchResponse(BaseModel):
+    success: bool
+    message: Optional[str] = None
+    error: Optional[str] = None
+    data: Optional[MultiPersonSearchData] = None

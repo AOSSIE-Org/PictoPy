@@ -10,6 +10,25 @@ on:
         type: string
 
 jobs:
+  validate-changelog:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Check CHANGELOG entry exists for this release
+        run: |
+          RAW_TAG="${{ github.event.release.tag_name || github.event.inputs.tag }}"
+          VERSION="${RAW_TAG#v}"
+          if ! grep -q "## \[${VERSION}\]" CHANGELOG.md; then
+            echo "Error: No entry found for version [${VERSION}] in CHANGELOG.md"
+            echo "Add a '## [${VERSION}]' section to CHANGELOG.md before releasing."
+            exit 1
+          fi
+          echo "CHANGELOG.md entry for [${VERSION}] verified."
+
   build-server-windows:
     runs-on: windows-latest
     steps:
@@ -32,14 +51,17 @@ jobs:
       - name: Build executable with PyInstaller
         run: |
           cd backend
-          pyinstaller main.py --name PictoPy_Server --onedir --distpath dist
+          pyinstaller PictoPy.spec
 
-      - name: Copy app folder
+      - name: Verify no .onnx artifacts
+        shell: pwsh
         run: |
-          cd backend
-          mkdir dist/PictoPy_Server/images
-          robocopy app dist\PictoPy_Server\app /e
-          if ($LASTEXITCODE -le 1) { exit 0 }
+          $onnxFiles = Get-ChildItem -Path "backend/dist/PictoPy_Server" -Recurse -Filter "*.onnx" -File
+          if ($onnxFiles) {
+            Write-Error "Found bundled .onnx artifacts in backend/dist/PictoPy_Server:"
+            $onnxFiles | ForEach-Object { Write-Error $_.FullName }
+            exit 1
+          }
 
       - name: Create ZIP package
         run: |
@@ -74,14 +96,17 @@ jobs:
       - name: Build executable with PyInstaller
         run: |
           cd backend
-          pyinstaller main.py --name PictoPy_Server --onedir --distpath dist
+          pyinstaller PictoPy.spec
 
-      - name: Copy app folder
+      - name: Verify no .onnx artifacts
+        shell: bash
         run: |
-          cd backend
-          mkdir -p dist/PictoPy_Server/images
-          mkdir -p dist/PictoPy_Server/app
-          cp -r app/* dist/PictoPy_Server/app/
+          onnx_files=$(find backend/dist/PictoPy_Server -type f -name "*.onnx")
+          if [ -n "$onnx_files" ]; then
+            echo "Found bundled .onnx artifacts in backend/dist/PictoPy_Server:"
+            echo "$onnx_files"
+            exit 1
+          fi
 
       - name: Create ZIP package
         run: |
@@ -114,14 +139,17 @@ jobs:
       - name: Build executable with PyInstaller
         run: |
           cd backend
-          pyinstaller main.py --name PictoPy_Server --onedir --distpath dist
+          pyinstaller PictoPy.spec
 
-      - name: Copy app folder
+      - name: Verify no .onnx artifacts
+        shell: bash
         run: |
-          cd backend
-          mkdir -p dist/PictoPy_Server/images
-          mkdir -p dist/PictoPy_Server/app
-          cp -r app/* dist/PictoPy_Server/app/
+          onnx_files=$(find backend/dist/PictoPy_Server -type f -name "*.onnx")
+          if [ -n "$onnx_files" ]; then
+            echo "Found bundled .onnx artifacts in backend/dist/PictoPy_Server:"
+            echo "$onnx_files"
+            exit 1
+          fi
 
       - name: Create ZIP package
         run: |
@@ -259,6 +287,7 @@ jobs:
       contents: write
     needs:
       [
+        validate-changelog,
         build-server-windows,
         build-server-ubuntu,
         build-server-macos,

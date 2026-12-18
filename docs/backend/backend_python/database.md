@@ -6,18 +6,8 @@ PictoPy uses several SQLite databases to manage various aspects of the applicati
 
 ## Database Schema
 
-You can view the interactive DB schema below:
-<br>
-<br>
+<!-- markdownlint-disable MD033 -->
+<iframe width="560" height="315" src='https://dbdiagram.io/e/6a593dd1c3a90dd98d55554d/6a5b4a02067336e1dea2347a'> </iframe>
+<!-- markdownlint-enable MD033 -->
 
-<iframe 
-  src="https://dbdiagram.io/e/685704c4f039ec6d364647e1/68701a53f413ba350850acf9" 
-  width="100%" 
-  height="700px" 
-  style="border: 1px solid #ccc; border-radius: 8px;"
-  loading="lazy"
-  allowfullscreen>
-</iframe>
-<br>
-
-Alternatively, [click here to open the DB diagram in a new tab](https://dbdiagram.io/d/PictoPy-685704c4f039ec6d364647e1).
+Alternatively, [click here to view the interactive DB schema diagram in a new tab](https://dbdiagram.io/d/PictoPy-6a593dd1c3a90dd98d55554d).

@@ -1,31 +1,22 @@
-import { render } from '@testing-library/react';
+import { render, act } from '@testing-library/react';
 import { AITagging } from '@/pages/AITagging/AITagging';
 import Album from '../Album/Album';
 import { Home } from '@/pages/Home/Home';
+import { MyFav } from '@/pages/Home/MyFav';
 import Memories from '../Memories/Memories';
 import Settings from '../SettingsPage/Settings';
-import Videos from '../VideosPage/Videos';
+import { Videos } from '../VideosPage/Videos';
 import { ROUTES } from '@/constants/routes';
 import QueryClientProviders from '@/config/QueryClientProvider';
 import { BrowserRouter } from 'react-router';
 import { ThemeProvider } from '@/contexts/ThemeContext';
 import { Provider } from 'react-redux';
 import { store } from '@/app/store';
-beforeAll(() => {
-  window.matchMedia =
-    window.matchMedia ||
-    function () {
-      return {
-        matches: false,
-        addListener: () => {}, // deprecated
-        removeListener: () => {}, // deprecated
-      };
-    };
-});
 
 const pages = [
   { path: ROUTES.HOME, Component: Home },
   { path: ROUTES.VIDEOS, Component: Videos },
+  { path: ROUTES.FAVOURITES, Component: MyFav },
   { path: ROUTES.SETTINGS, Component: Settings },
   { path: ROUTES.AI, Component: AITagging },
   { path: ROUTES.ALBUMS, Component: Album },
@@ -34,7 +25,7 @@ const pages = [
 
 describe('Page rendering tests', () => {
   pages.forEach(({ path, Component }) => {
-    test(`renders ${path} without crashing`, () => {
+    test(`renders ${path} without crashing`, async () => {
       render(
         <Provider store={store}>
           <ThemeProvider>
@@ -46,6 +37,9 @@ describe('Page rendering tests', () => {
           </ThemeProvider>
         </Provider>,
       );
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
     });
   });
 });

@@ -245,7 +245,9 @@ class InterceptHandler(logging.Handler):
         """
         # Get the appropriate module name
         module_name = record.name
-        if "." in module_name:
+        if module_name.startswith("uvicorn"):
+            module_name = "uvicorn"
+        elif "." in module_name:
             module_name = module_name.split(".")[-1]
 
         # Create a message that includes the original module in the format
@@ -253,7 +255,7 @@ class InterceptHandler(logging.Handler):
 
         record.msg = f"[{module_name}] {msg}"
         record.args = ()
-        # Clear exception / stack info to avoid duplicate traces
+        # Cleared so the same traceback is not printed twice.
         record.exc_info = None
         record.stack_info = None
 

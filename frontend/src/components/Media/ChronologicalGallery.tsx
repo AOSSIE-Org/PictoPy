@@ -1,12 +1,13 @@
 import { useMemo, useRef, useEffect, useCallback } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { ImageCard } from '@/components/Media/ImageCard';
+import { MEDIA_GRID_CLASS } from '@/constants/layout';
+import { cn } from '@/lib/utils';
 import { Image } from '@/types/Media';
 import { groupImagesByYearMonthFromMetadata } from '@/utils/dateUtils';
 import { setCurrentViewIndex } from '@/features/imageSlice';
 import { MediaView } from './MediaView';
 import { selectIsImageViewOpen } from '@/features/imageSelectors';
-import { useSidebar } from '@/components/ui/sidebar';
 
 export type MonthMarker = {
   offset: number;
@@ -18,6 +19,7 @@ type ChronologicalGalleryProps = {
   images: Image[];
   showTitle?: boolean;
   title?: string;
+  titleRight?: React.ReactNode;
   className?: string;
   onMonthOffsetsChange?: (markers: MonthMarker[]) => void;
   scrollContainerRef?: React.RefObject<HTMLElement | null>;
@@ -27,6 +29,7 @@ export const ChronologicalGallery = ({
   images,
   showTitle = false,
   title = 'Image Gallery',
+  titleRight,
   className = '',
   onMonthOffsetsChange,
   scrollContainerRef,
@@ -35,11 +38,6 @@ export const ChronologicalGallery = ({
   const monthHeaderRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
   const galleryRef = useRef<HTMLDivElement>(null);
   const isImageViewOpen = useSelector(selectIsImageViewOpen);
-  const { open: sidebarOpen } = useSidebar();
-
-  // Adjust grid minmax based on sidebar state
-  // When sidebar is collapsed, reduce min size to fit more images per row
-  const gridMinSize = sidebarOpen ? '224px' : '200px';
 
   // Optimized grouping with proper date handling
   const grouped = useMemo(
@@ -122,8 +120,9 @@ export const ChronologicalGallery = ({
       <div ref={galleryRef} className={`space-y-0 ${className}`}>
         {/* Title */}
         {showTitle && (
-          <div className="mb-6">
-            <h1 className="mt-6 text-2xl font-bold">{title}</h1>
+          <div className="mt-6 mb-6 flex items-center justify-between">
+            <h1 className="text-2xl font-bold">{title}</h1>
+            {titleRight && <div>{titleRight}</div>}
           </div>
         )}
 
@@ -163,12 +162,7 @@ export const ChronologicalGallery = ({
                   </div>
 
                   {/* Images Grid */}
-                  <div
-                    className="grid gap-4 p-2 transition-all duration-300"
-                    style={{
-                      gridTemplateColumns: `repeat(auto-fill, minmax(${gridMinSize}, 1fr))`,
-                    }}
-                  >
+                  <div className={cn(MEDIA_GRID_CLASS, 'p-2')}>
                     {imgs.map((img) => {
                       const chronologicalIndex =
                         imageIndexMap.get(img.id) ?? -1;

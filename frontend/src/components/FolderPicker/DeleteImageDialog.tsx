@@ -26,7 +26,7 @@ const DeleteImagesDialog: FC<DeleteImagesDialogProps> = ({
 
   return (
     <Dialog open={isOpen} onOpenChange={setIsOpen}>
-      <DialogContent>
+      <DialogContent aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>
             Do you also want to delete these images from Device ?
@@ -38,7 +38,6 @@ const DeleteImagesDialog: FC<DeleteImagesDialogProps> = ({
             className="cursor-pointer"
             onClick={() => handleDeleteImages(true)}
           >
-            {/* {isEditing ? 'Saving...' : 'Yes'} */}
             Yes
           </Button>
           <Button variant="outline" onClick={() => handleDeleteImages(false)}>

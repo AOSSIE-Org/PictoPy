@@ -1,181 +1,290 @@
-## Manual Setup Guide
+# Manual Setup Guide
 
-### Initial Steps:
+## Initial Steps
 
-#### 1. Fork the PictoPy repository: https://github.com/AOSSIE-Org/PictoPy
+### 1. Fork the PictoPy repository: <https://github.com/AOSSIE-Org/PictoPy>
 
-#### 2. Open your Terminal (Linux/MacOS) or Powershell (Windows)
+### 2. Open your Terminal (Linux/MacOS) or Powershell (Windows)
 
-#### 3. Clone your forked repository:
+### 3. Clone your forked repository
 
 ```bash
 git clone https://github.com/yourUsername/PictoPy
 ```
 
-#### 4. Change to the repository directory:
+### 4. Change to the repository directory
 
 ```bash
 cd PictoPy
 ```
 
-#### 5. Add the main repository as "upstream":
+### 5. Add the main repository as "upstream"
 
 ```bash
 git remote add upstream https://github.com/AOSSIE-Org/PictoPy
 ```
 
-### Prerequisites:
+## Prerequisites
 
-#### Install and Setup Miniconda
+### Python 3.12
 
-Before setting up the Python backend and sync-microservice, you need to have **Miniconda** installed and set up on your system.
+The backend and sync-microservice need **Python 3.12**. Newer versions (3.13 and later) do not work yet, because some pinned dependencies do not publish packages for them. Each service gets its own virtual environment (`venv`), so the Python version only matters when you create it.
 
-1. **Download and Install Miniconda:**
+Use **one** of the two options below.
 
-   - Visit the [Miniconda installation guide](https://www.anaconda.com/docs/getting-started/miniconda/install#quickstart-install-instructions)
-   - Follow the quickstart install instructions for your operating system
-   - Make sure `conda` is available in your terminal after installation
+#### Option A: Python 3.12 from your system
 
-2. **Verify Installation:**
-   ```bash
-   conda --version
-   ```
-   You should see the conda version number if installed correctly.
+Use this if your operating system provides Python 3.12:
 
-### Tauri Frontend Setup:
+| System | Install command | Python command used below |
+| --- | --- | --- |
+| Ubuntu 24.04 | `sudo apt install python3.12 python3.12-venv` | `python3.12` |
+| Fedora | `sudo dnf install python3.12` | `python3.12` |
+| macOS (Homebrew) | `brew install python@3.12` | `python3.12` |
+| Windows | `winget install Python.Python.3.12`, or the installer from [python.org](https://www.python.org/downloads/) | `py -3.12` |
+
+#### Option B: Python 3.12 through uv
+
+Use this if your system does not provide Python 3.12, for example Debian 12 or 13, Ubuntu 26.04, or Arch Linux. [uv](https://docs.astral.sh/uv/) downloads a standalone Python 3.12 without changing your system Python.
+
+Install uv:
+
+- **Linux/macOS:**
+
+  ```bash
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+  ```
+
+- **Windows (Powershell):**
+
+  ```powershell
+  powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+  ```
+
+Open a new terminal afterwards, then check that it works:
+
+```bash
+uv --version
+```
+
+## Tauri Frontend Setup
 
 1. **Install Tauri prerequisites based on your OS using this** [guide](https://tauri.app/start/prerequisites/).
 
 2. **Navigate to the Frontend Directory:** Open your terminal and use `cd` to change directories:
-   ```
+
+   ```bash
    cd frontend
    ```
-3. **Install Dependencies**:
-   ```
+
+3. **Install Dependencies:**
+
+   ```bash
    npm install
    ```
-4. **Start the Tauri desktop app in development mode**
-   ```
+
+4. **Start the Tauri desktop app in development mode:**
+
+   ```bash
    npm run tauri dev
    ```
 
-### Python (FastAPI) Backend Setup Steps:
+## Python (FastAPI) Backend Setup Steps
 
-> **Note:** For backend setup make sure that you have **Miniconda installed** (see Prerequisites section above). Additionally, for Windows, make sure that you are using Powershell for the setup, not command prompt.
+> **Note:** Make sure you have completed one of the Python 3.12 options in the Prerequisites section above. On Windows, use Powershell for the setup, not Command Prompt.
 
-1.  **Navigate to the Backend Directory:** Open your terminal and use `cd` to change directories:
+1. **Navigate to the Backend Directory:** Open your terminal and use `cd` to change directories:
 
-    Bash
+   ```bash
+   cd backend
+   ```
 
-    ```
-    cd backend
-    ```
+2. **Create a Virtual Environment:**
 
-2.  **Create a Conda Environment:** Create a new conda environment with Python 3.12:
+   - **Option A (system Python), Linux/macOS:**
 
-    Bash/Powershell
+     ```bash
+     python3.12 -m venv .env
+     ```
 
-    ```
-    conda create -p .env python=3.12
-    ```
+   - **Option A (system Python), Windows:**
 
-3.  **Activate the Conda Environment:**
+     ```powershell
+     py -3.12 -m venv .env
+     ```
 
-    Bash/Powershell
+   - **Option B (uv), any OS:**
 
-    ```
-    conda activate ./.env
-    ```
+     ```bash
+     uv venv --seed --python 3.12 .env
+     ```
 
-4.  **Install Dependencies:** The `requirements.txt` file lists required packages. Install them using pip:
+3. **Activate the Virtual Environment:**
 
-    Bash/Powershell
+   - **Linux/macOS:**
 
-    ```
-    pip install -r requirements.txt
-    ```
+     ```bash
+     source .env/bin/activate
+     ```
 
-5.  **Running the backend:**: To start the backend in development mode, run this command while being in the backend folder and the conda environment activated:
+   - **Windows (Powershell):**
 
-    Bash/Powershell
+     ```powershell
+     .env\Scripts\Activate.ps1
+     ```
 
-    ```
-    fastapi dev --port 52123
-    ```
+     If Powershell refuses to run the script, allow local scripts once with `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
-    The server will start on `http://localhost:52123` by default. In test mode, the server will automatically restart if any errors are detected or if source files are modified.
+4. **Install Dependencies:** The `requirements.txt` file lists required packages. Install them using pip:
 
-    ![alt text](/docs/assets/screenshots/serverRunning.png)
+   ```bash
+   pip install -r requirements.txt
+   ```
 
-### Sync-Microservice Setup Steps:
+   > Local development keeps the CPU-only `onnxruntime` package. GPU acceleration is enabled per-platform in the release workflow, while the model recommendation step uses direct hardware detection instead of ONNX Runtime providers.
 
-> **Note:** For sync-microservice setup make sure that you have **Miniconda installed** (see Prerequisites section above). Additionally, for Windows, make sure that you are using Powershell for the setup, not command prompt.
+5. **Run the backend:** To start the backend in development mode, run this command while you are in the backend folder and the virtual environment is activated:
 
-1.  **Navigate to the Sync-Microservice Directory:** Open your terminal and use `cd` to change directories:
+   ```bash
+   fastapi dev --port 52123
+   ```
 
-    Bash
+   The server will start on `http://localhost:52123` by default. In test mode, the server will automatically restart if any errors are detected or if source files are modified.
 
-    ```
-    cd sync-microservice
-    ```
+   ![Server running screenshot](assets/screenshots/serverRunning.png)
 
-2.  **Create a Conda Environment:** Create a new conda environment with Python 3.12:
+## Sync-Microservice Setup Steps
 
-    Bash/Powershell
+> **Note:** Make sure you have completed one of the Python 3.12 options in the Prerequisites section above. On Windows, use Powershell for the setup, not Command Prompt.
 
-    ```
-    conda create -p .sync-env python=3.12
-    ```
+1. **Navigate to the Sync-Microservice Directory:** Open your terminal and use `cd` to change directories:
 
-3.  **Activate the Conda Environment:**
+   ```bash
+   cd sync-microservice
+   ```
 
-    Bash/Powershell
+2. **Create a Virtual Environment:**
 
-    ```
-    conda activate ./.sync-env
-    ```
+   - **Option A (system Python), Linux/macOS:**
 
-4.  **Install Dependencies:** The `requirements.txt` file lists required packages. Install them using pip:
+     ```bash
+     python3.12 -m venv .sync-env
+     ```
 
-    Bash/Powershell
+   - **Option A (system Python), Windows:**
 
-    ```
-    pip install -r requirements.txt
-    ```
+     ```powershell
+     py -3.12 -m venv .sync-env
+     ```
 
-5.  **Running the sync-microservice:** To start the sync-microservice in development mode, run this command while being in the sync-microservice folder and the conda environment activated:
+   - **Option B (uv), any OS:**
 
-    Bash/Powershell
+     ```bash
+     uv venv --seed --python 3.12 .sync-env
+     ```
 
-    ```
-    fastapi dev --port 52124
-    ```
+3. **Activate the Virtual Environment:**
 
-    The server will start on `http://localhost:52124` by default. In development mode, the server will automatically restart if any errors are detected or if source files are modified.
+   - **Linux/macOS:**
 
-### Troubleshooting Common Issues:
+     ```bash
+     source .sync-env/bin/activate
+     ```
 
-1.  **Missing System Dependencies:** Some dependencies might need system-level libraries like `libGL.so.1` (often needed by OpenCV). Install the appropriate packages based on your distribution:
+   - **Windows (Powershell):**
 
-    **Debian/Ubuntu:**
+     ```powershell
+     .sync-env\Scripts\Activate.ps1
+     ```
 
-    Bash
+4. **Install Dependencies:** The `requirements.txt` file lists required packages. Install them using pip:
 
-    ```
-    sudo apt update
-    sudo apt install -y libglib2.0-dev libgl1-mesa-glx
+   ```bash
+   pip install -r requirements.txt
+   ```
 
+5. **Run the sync-microservice:** To start the sync-microservice in development mode, run this command while you are in the sync-microservice folder and the virtual environment is activated:
+
+   ```bash
+   fastapi dev --port 52124
+   ```
+
+   The server will start on `http://localhost:52124` by default. In development mode, the server will automatically restart if any errors are detected or if source files are modified.
+
+## Running the Complete Application
+
+To run PictoPy in development mode with live data, all three services must run concurrently in separate terminal sessions. Open three terminals from the project root. On Windows, replace `source <env>/bin/activate` with `<env>\Scripts\Activate.ps1`.
+
+1. **Terminal 1: Start the Backend Server (port 52123)**
+
+   ```bash
+   cd backend
+   source .env/bin/activate
+   fastapi dev --port 52123
+   ```
+
+2. **Terminal 2: Start the Sync-Microservice (port 52124)**
+
+   ```bash
+   cd sync-microservice
+   source .sync-env/bin/activate
+   fastapi dev --port 52124
+   ```
+
+3. **Terminal 3: Start the Frontend Desktop App**
+
+   ```bash
+   cd frontend
+   npm run tauri dev
+   ```
+
+> **Note:** If the frontend is launched before the backend and sync services are up and listening, the desktop window will display *"Waiting for servers to start"*. Always ensure Terminals 1 and 2 are running with Terminal 3.
+
+## Pre-commit Setup
+
+The pre-commit hooks run `ruff`, `black`, and `mypy`. Install the same pinned versions CI uses into the backend virtual environment:
+
+```bash
+cd backend
+source .env/bin/activate
+pip install -r requirements-lint.txt
+```
+
+Keep the backend virtual environment activated when you run `git commit`, so the hooks can find these tools.
+
+## Troubleshooting Common Issues
+
+1. **Missing System Dependencies:** Some dependencies might need system-level libraries like `libGL.so.1`, which is often needed by OpenCV. Desktop installations usually have it already; minimal installations and containers may not. Install the appropriate packages based on your distribution:
+
+   **Debian/Ubuntu:**
+
+   ```bash
+   sudo apt update
+   sudo apt install -y libglib2.0-dev libgl1
+   ```
+
+    **Fedora/RedHat:**
+
+    ```bash
+    sudo dnf install -y glib2-devel mesa-libGL
     ```
 
     **Other Systems:** Consult your distribution's documentation for installation instructions.
 
-2.  **`gobject-2.0` Not Found Error:** Resolve this error by installing `libglib2.0-dev` (Debian/Ubuntu):
+2. **`gobject-2.0` Not Found Error:** Resolve this error by installing `libglib2.0-dev` on Debian/Ubuntu:
 
-    Bash
+    **Debian/Ubuntu:**
 
-    ```
+    ```bash
     sudo apt install -y libglib2.0-dev pkg-config
+    ```
 
+    **Fedora/RedHat:**
+
+    ```bash
+    sudo dnf install -y glib2-devel pkgconf-pkg-config
     ```
 
     For other systems, consult your distribution's documentation.
+
+3. **Dependency installation fails with compiler errors:** `pip` is trying to build packages from source, which usually means the virtual environment uses a Python version newer than 3.12. Check with `python --version` inside the activated environment. If it is not 3.12, delete the environment folder and recreate it using one of the Python 3.12 options above.

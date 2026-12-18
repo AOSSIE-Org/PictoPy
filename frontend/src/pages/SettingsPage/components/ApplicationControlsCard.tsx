@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Settings as SettingsIcon, RefreshCw, Users } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -9,9 +9,9 @@ import { useUpdater } from '@/hooks/useUpdater';
 import { useDispatch } from 'react-redux';
 import { showLoader, hideLoader } from '@/features/loaderSlice';
 import { showInfoDialog } from '@/features/infoDialogSlice';
-import { triggerGlobalReclustering } from '@/api/api-functions/face_clusters';
-import { usePictoMutation } from '@/hooks/useQueryExtension';
+import { useGlobalRecluster } from '@/hooks/useGlobalRecluster';
 import { useMutationFeedback } from '@/hooks/useMutationFeedback';
+import { showGlobalAlert } from '@/features/globalAlertSlice';
 
 /**
  * Component for application controls in settings
@@ -31,36 +31,43 @@ const ApplicationControlsCard: React.FC = () => {
 
   const [updateDialogOpen, setUpdateDialogOpen] = useState<boolean>(false);
 
-  const reclusterMutation = usePictoMutation({
-    mutationFn: triggerGlobalReclustering,
-    autoInvalidateTags: ['clusters'],
-  });
+  const reclusterJob = useGlobalRecluster();
+
+  useEffect(() => {
+    if (reclusterJob.isSuccess) {
+      const facesSkipped = reclusterJob.successData?.faces_skipped;
+
+      if (facesSkipped != null && facesSkipped > 0) {
+        dispatch(
+          showGlobalAlert({
+            title: 'Faces Skipped',
+            message: `${facesSkipped} face(s) were skipped during clustering due to invalid embeddings.`,
+          }),
+        );
+      }
+    }
+  }, [reclusterJob.isSuccess, reclusterJob.successData, dispatch]);
 
   const feedbackOptions = React.useMemo(
     () => ({
-      loadingMessage: 'Starting global face reclustering...',
+      loadingMessage:
+        'Reclustering faces... this can take a while on large libraries.',
       successTitle: 'Reclustering Completed',
       successMessage:
-        reclusterMutation.successMessage ||
+        reclusterJob.successMessage ||
         'Global face reclustering completed successfully.',
       errorTitle: 'Reclustering Failed',
       errorMessage:
-        reclusterMutation.errorMessage ||
+        reclusterJob.errorMessage ||
         'Failed to complete global face reclustering.',
-      // You can use reclusterMutation.successData?.clusters_created to show the number of clusters created if needed
-      // Example: `Clusters created: ${reclusterMutation.successData?.clusters_created}`
     }),
-    [
-      reclusterMutation.successMessage,
-      reclusterMutation.errorMessage,
-      reclusterMutation.successData,
-    ],
+    [reclusterJob.successMessage, reclusterJob.errorMessage],
   );
 
-  useMutationFeedback(reclusterMutation, feedbackOptions);
+  useMutationFeedback(reclusterJob, feedbackOptions);
 
   const onGlobalReclusterClick = () => {
-    reclusterMutation.mutate(undefined);
+    reclusterJob.trigger();
   };
 
   const onCheckUpdatesClick = () => {
@@ -106,9 +113,6 @@ const ApplicationControlsCard: React.FC = () => {
             }),
           );
         }, 50);
-      } finally {
-        // We've moved the hideLoader calls into each specific branch to control timing
-        // This empty finally block is kept for clarity and potential future use
       }
     };
 
