@@ -117,7 +117,7 @@ export const MyFav = () => {
   }, [videoData, isVideosSuccess, dispatch]);
 
   const favouriteImages = useMemo(
-    () => images.filter((image) => image.isFavourite === true),
+    () => images.filter((image) => image.isFavourite),
     [images],
   );
 
