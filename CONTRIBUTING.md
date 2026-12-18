@@ -72,6 +72,12 @@ how to add rules and playbooks of your own.
 
 You remain the author of everything you submit — read your diff before opening a PR.
 
+## Code comments
+
+Keep comments to one or two lines that say *why*. Three or four are fine for a section
+separator or a reason that needs the room. A bot comments on your PR with a link to any
+comment block of four or more lines, so you can trim it. It never blocks the merge.
+
 ## Testing
 
 ### Frontend
