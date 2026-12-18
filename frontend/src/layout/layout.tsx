@@ -6,9 +6,11 @@ import { clearSearch } from '@/features/searchSlice';
 import { useDispatch } from 'react-redux';
 import { useEffect } from 'react';
 import { isFaceSearchLocation } from '@/utils/faceSearch';
+import { useSidebarOpen } from '@/hooks/useSidebarOpen';
 const Layout: React.FC = () => {
   const dispatch = useDispatch();
   const location = useLocation();
+  const [sidebarOpen, setSidebarOpen] = useSidebarOpen();
   useEffect(() => {
     // The face search results page owns the search state while it is open;
     // leaving it for any other page resets the search.
@@ -18,7 +20,7 @@ const Layout: React.FC = () => {
   }, [location, dispatch]);
 
   return (
-    <SidebarProvider>
+    <SidebarProvider open={sidebarOpen} onOpenChange={setSidebarOpen}>
       <div className="flex w-full flex-col">
         <Navbar />
         <div className="flex" style={{ height: 'calc(100vh - 56px)' }}>

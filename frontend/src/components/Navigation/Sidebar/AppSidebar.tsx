@@ -29,11 +29,13 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import { cn } from '@/lib/utils';
 
 export function AppSidebar() {
   const location = useLocation();
   const [version, setVersion] = useState<string>('1.0.0');
   const { open, toggleSidebar } = useSidebar();
+  const toggleLabel = open ? 'Collapse sidebar' : 'Expand sidebar';
 
   useEffect(() => {
     getVersion().then((version) => {
@@ -75,7 +77,7 @@ export function AppSidebar() {
       </SidebarHeader>
       <SidebarSeparator className="mx-3 opacity-50" />
       <SidebarContent className="py-4">
-        <SidebarMenu className="space-y-2 px-3">
+        <SidebarMenu className="space-y-2 px-3 transition-[padding] duration-300 group-data-[collapsible=icon]:px-2">
           {menuItems.map((item) => (
             <SidebarMenuItem key={item.path}>
               <SidebarMenuButton
@@ -94,44 +96,40 @@ export function AppSidebar() {
         </SidebarMenu>
       </SidebarContent>
       <SidebarFooter className="border-border/40 mt-auto border-t py-4">
-        <div className="space-y-3">
+        <div className="flex items-center pr-1 transition-[padding] duration-300 group-data-[collapsible=icon]:pr-0">
+          {/* Shrinks to nothing when collapsed, so the toggle keeps its height. */}
           <div
-            className={`text-muted-foreground space-y-1 px-4 text-xs transition-all duration-300 ${
-              open
-                ? 'translate-x-0 opacity-100'
-                : 'pointer-events-none absolute -translate-x-2 opacity-0'
-            }`}
+            className={cn(
+              'min-w-0 flex-1 overflow-hidden transition-[opacity,visibility] duration-200',
+              !open && 'invisible opacity-0',
+            )}
           >
-            <div className="font-medium whitespace-nowrap">
-              PictoPy v{version}
-            </div>
-            <div className="whitespace-nowrap">
-              © {new Date().getFullYear()} PictoPy
+            <div className="text-muted-foreground space-y-1 pl-4 text-xs whitespace-nowrap">
+              <div className="font-medium">PictoPy v{version}</div>
+              <div>© {new Date().getFullYear()} PictoPy</div>
             </div>
           </div>
-          <div
-            className={`flex transition-all duration-300 ${open ? 'justify-end px-4' : 'justify-center'}`}
-          >
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={toggleSidebar}
-                  className="hover:bg-accent h-8 w-8 transition-transform duration-300 ease-in-out"
-                >
-                  <ChevronLeft
-                    className={`h-5 w-5 transition-transform duration-300 ease-in-out ${
-                      !open ? 'rotate-180' : ''
-                    }`}
-                  />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="right">
-                <p>{open ? 'Collapse sidebar' : 'Expand sidebar'}</p>
-              </TooltipContent>
-            </Tooltip>
-          </div>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={toggleSidebar}
+                aria-label={toggleLabel}
+                className="hover:bg-accent h-8 w-8"
+              >
+                <ChevronLeft
+                  className={cn(
+                    'h-5 w-5 transition-transform duration-300 ease-in-out',
+                    !open && 'rotate-180',
+                  )}
+                />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="right">
+              <p>{toggleLabel}</p>
+            </TooltipContent>
+          </Tooltip>
         </div>
       </SidebarFooter>
     </Sidebar>

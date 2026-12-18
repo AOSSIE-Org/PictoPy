@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { Routes, Route, useLocation } from 'react-router';
 import { AppSidebar } from '../Navigation/Sidebar/AppSidebar';
 import { SidebarProvider } from '@/components/ui/sidebar';
+import { useSidebarOpen } from '@/hooks/useSidebarOpen';
 import { ROUTES } from '@/constants/routes';
 
 // Display current routes
@@ -30,7 +31,50 @@ const SidebarWithRoutes = () => (
   </SidebarProvider>
 );
 
+const PersistedSidebar = () => {
+  const [open, setOpen] = useSidebarOpen();
+  return (
+    <SidebarProvider open={open} onOpenChange={setOpen}>
+      <AppSidebar />
+    </SidebarProvider>
+  );
+};
+
 describe('Sidebar', () => {
+  describe('Collapse Tests', () => {
+    beforeEach(() => {
+      localStorage.clear();
+    });
+
+    test('toggle button is labelled with the action it performs', async () => {
+      const user = userEvent.setup();
+      render(<PersistedSidebar />);
+
+      await user.click(
+        screen.getByRole('button', { name: 'Collapse sidebar' }),
+      );
+
+      expect(
+        screen.getByRole('button', { name: 'Expand sidebar' }),
+      ).toBeInTheDocument();
+    });
+
+    test('stays collapsed after a remount', async () => {
+      const user = userEvent.setup();
+      const { unmount } = render(<PersistedSidebar />);
+      await user.click(
+        screen.getByRole('button', { name: 'Collapse sidebar' }),
+      );
+      unmount();
+
+      render(<PersistedSidebar />);
+
+      expect(
+        screen.getByRole('button', { name: 'Expand sidebar' }),
+      ).toBeInTheDocument();
+    });
+  });
+
   describe('Structure Tests', () => {
     test('renders all main navigation links', () => {
       render(
