@@ -1,7 +1,7 @@
 import sqlite3
 import os
 import uuid
-from typing import List, Tuple, Dict, Optional
+from typing import List, Tuple, Dict, Optional, Set
 from app.config.settings import DATABASE_PATH
 from app.logging.setup_logging import get_logger
 
@@ -29,6 +29,16 @@ INDEXING_STATUSES = (
 )
 
 
+def _connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(DATABASE_PATH)
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def _normalise_path(path: FolderPath) -> FolderPath:
+    return os.path.normcase(os.path.abspath(path))
+
+
 def db_create_folders_table() -> None:
     conn = None
     try:
@@ -45,6 +55,16 @@ def db_create_folders_table() -> None:
                 taggingCompleted BOOLEAN,
                 indexing_status TEXT DEFAULT 'not_started',
                 FOREIGN KEY (parent_folder_id) REFERENCES folders(folder_id) ON DELETE CASCADE
+            )
+            """
+        )
+        # Subfolders the user removed, so a sync of an ancestor leaves them out.
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS excluded_folders (
+                folder_path TEXT PRIMARY KEY,
+                ancestor_folder_id TEXT,
+                FOREIGN KEY (ancestor_folder_id) REFERENCES folders(folder_id) ON DELETE CASCADE
             )
             """
         )
@@ -176,6 +196,37 @@ def db_get_all_folder_ids() -> List[FolderId]:
         conn.close()
 
 
+def _exclude_removed_folders(
+    cursor: sqlite3.Cursor, folder_ids: List[FolderId]
+) -> None:
+    """
+    Remember folders being removed that sync could otherwise import again: still
+    on disk, with an ancestor that stays in the library. Call before deleting.
+    """
+    parents: Dict[FolderId, Tuple[FolderPath, Optional[FolderId]]] = {
+        folder_id: (folder_path, parent_id)
+        for folder_id, folder_path, parent_id in cursor.execute(
+            "SELECT folder_id, folder_path, parent_folder_id FROM folders"
+        ).fetchall()
+    }
+    deleted = set(folder_ids)
+    entries = []
+    for folder_id in deleted & parents.keys():
+        folder_path, ancestor_id = parents[folder_id]
+        while ancestor_id in deleted and ancestor_id in parents:
+            ancestor_id = parents[ancestor_id][1]
+        if ancestor_id in parents and os.path.isdir(folder_path):
+            entries.append((_normalise_path(folder_path), ancestor_id))
+
+    cursor.executemany(
+        """
+        INSERT OR REPLACE INTO excluded_folders (folder_path, ancestor_folder_id)
+        VALUES (?, ?)
+        """,
+        entries,
+    )
+
+
 def db_delete_folders_batch(
     folder_ids: List[FolderId], keep_subfolders: bool = False
 ) -> int:
@@ -199,6 +250,9 @@ def db_delete_folders_batch(
 
         # Create placeholders for the IN clause
         placeholders = ",".join("?" * len(folder_ids))
+
+        # Needs the parent links as they are before any re-attaching.
+        _exclude_removed_folders(cursor, folder_ids)
 
         if keep_subfolders:
             # Hop children up one level per pass so they skip every deleted
@@ -231,6 +285,65 @@ def db_delete_folders_batch(
         logger.error(f"Error deleting folders batch: {e}")
         conn.rollback()
         raise e
+    finally:
+        conn.close()
+
+
+def db_get_excluded_folders() -> Set[FolderPath]:
+    """Folders a sync must not add back, as normalised paths."""
+    conn = _connect()
+    try:
+        rows = conn.execute("SELECT folder_path FROM excluded_folders").fetchall()
+        return {row[0] for row in rows}
+    finally:
+        conn.close()
+
+
+def db_remove_excluded_folders(folder_paths: Set[FolderPath]) -> None:
+    """Forget exclusions, given the normalised paths they were stored under."""
+    if not folder_paths:
+        return
+
+    conn = _connect()
+    try:
+        conn.executemany(
+            "DELETE FROM excluded_folders WHERE folder_path = ?",
+            [(path,) for path in folder_paths],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def db_reattach_subfolders(root_path: FolderPath) -> None:
+    """
+    Point folders under root_path back at their real parent, if it is in the
+    library. Removing a folder but keeping its subfolders moves them higher up.
+    """
+    root = _normalise_path(root_path)
+    # join, not + os.sep: a filesystem root already ends in a separator.
+    prefix = os.path.join(root, "")
+    conn = _connect()
+    try:
+        # A list, so rows differing only by case are each re-attached.
+        rows = [
+            (folder_id, _normalise_path(path))
+            for folder_id, path in conn.execute(
+                "SELECT folder_id, folder_path FROM folders"
+            ).fetchall()
+        ]
+        ids = {path: folder_id for folder_id, path in rows}
+        conn.executemany(
+            "UPDATE folders SET parent_folder_id = ? WHERE folder_id = ?",
+            [
+                (ids[os.path.dirname(path)], folder_id)
+                for folder_id, path in rows
+                if path != root
+                and path.startswith(prefix)
+                and os.path.dirname(path) in ids
+            ],
+        )
+        conn.commit()
     finally:
         conn.close()
 
