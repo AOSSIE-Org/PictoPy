@@ -1,6 +1,8 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
+import asyncio
 import time
+import app.config.settings as settings
 from app.database.folders import (
     db_check_database_connection,
 )
@@ -26,6 +28,9 @@ async def lifespan(app: FastAPI):
     try:
         # Startup
         logger.info("Starting PictoPy Sync Microservice...")
+
+        if not settings.SHUTDOWN_TOKEN:
+            logger.warning("PICTOPY_SHUTDOWN_TOKEN not set; /shutdown will be disabled")
 
         # Check database connection
         logger.info("Checking database connection...")
@@ -54,7 +59,7 @@ async def lifespan(app: FastAPI):
             logger.warning(
                 f"Database connection attempt {attempt} failed. Retrying in {retry_interval} seconds... ({elapsed_time:.1f}s elapsed)"
             )
-            time.sleep(retry_interval)
+            await asyncio.sleep(retry_interval)
 
         watcher_started = watcher_util_start_folder_watcher()
 
