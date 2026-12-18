@@ -1,11 +1,16 @@
 import { useRef, useImperativeHandle, forwardRef } from 'react';
-import { ZoomableImage, ZoomableImageRef } from './ZoomableImage';
+import {
+  ZoomableImage,
+  ZoomableImageRef,
+  OverlayRenderProps,
+} from './ZoomableImage';
 
 interface ImageViewerProps {
   imagePath: string;
   alt: string;
   rotation: number;
   resetSignal?: number;
+  renderOverlay?: (props: OverlayRenderProps) => React.ReactNode;
 }
 
 export interface ImageViewerRef {
@@ -15,7 +20,7 @@ export interface ImageViewerRef {
 }
 
 export const ImageViewer = forwardRef<ImageViewerRef, ImageViewerProps>(
-  ({ imagePath, alt, rotation, resetSignal }, ref) => {
+  ({ imagePath, alt, rotation, resetSignal, renderOverlay }, ref) => {
     const zoomableImageRef = useRef<ZoomableImageRef>(null);
 
     useImperativeHandle(
@@ -35,6 +40,7 @@ export const ImageViewer = forwardRef<ImageViewerRef, ImageViewerProps>(
         alt={alt}
         rotation={rotation}
         resetSignal={resetSignal}
+        renderOverlay={renderOverlay}
       />
     );
   },

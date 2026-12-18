@@ -59,6 +59,7 @@ Find out more at [https://pictopy.aossie.org/](https://pictopy.aossie.org/).
 * Smart tagging based on detected faces and objects
 * Advanced image analysis with object detection and facial recognition
 * Smart search and retrieval
+* On-device OCR Lens to extract and copy text from photos
 
 ### Gallery management
 
