@@ -26,6 +26,7 @@ export function Navbar() {
   const [isExpanded, setIsExpanded] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const handleOutsideClick = (event: MouseEvent) => {
@@ -93,6 +94,12 @@ export function Navbar() {
     setSearchQuery('');
   };
 
+  const handleClearText = () => {
+    setSearchQuery('');
+    // The clear button unmounts with the text, which would drop keyboard focus.
+    inputRef.current?.focus();
+  };
+
   const handleNavigate = (path: string) => {
     navigate(path);
     setIsExpanded(false);
@@ -117,6 +124,7 @@ export function Navbar() {
           {/* Input */}
           <div className="relative mr-2 flex flex-1 items-center">
             <Input
+              ref={inputRef}
               type="search"
               placeholder="Add to your search"
               className="w-full border-0 bg-neutral-200 pr-8"
@@ -131,7 +139,7 @@ export function Navbar() {
             {searchQuery && (
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
+                onClick={handleClearText}
                 className="text-muted-foreground hover:text-foreground absolute top-1/2 right-2.5 flex h-4 w-4 -translate-y-1/2 cursor-pointer items-center justify-center transition-colors"
                 title="Clear text"
                 aria-label="Clear text"
