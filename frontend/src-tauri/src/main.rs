@@ -284,7 +284,26 @@ fn set_close_to_tray(app: tauri::AppHandle, enabled: bool) -> Result<(), String>
 }
 
 fn main() {
-    tauri::Builder::default()
+    #[cfg_attr(debug_assertions, allow(unused_mut))]
+    let mut builder = tauri::Builder::default();
+
+    // Release-only: in `tauri dev` this would hand off to an already-running
+    // installed instance in the tray instead of launching the dev build.
+    #[cfg(not(debug_assertions))]
+    {
+        // Must be the first plugin registered: a second launch hands off to this
+        // instance instead of starting a new process, so a window hidden to the
+        // tray gets restored rather than duplicated.
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }));
+    }
+
+    builder
         // Auto-start: pass --minimized so the window starts hidden when launched at boot
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
