@@ -1,6 +1,6 @@
 # Setting Up using Script
 
-The automated setup script supports **Windows**, **Debian-based Linux (e.g., Ubuntu)**, and **Fedora/RedHat-based Linux**.
+The automated setup script supports **Windows (x64 and ARM64/Snapdragon)**, **Debian-based Linux (e.g., Ubuntu)**, and **Fedora/RedHat-based Linux**.
 
 ## Video Setup Guide
 
@@ -15,7 +15,7 @@ The automated setup script supports **Windows**, **Debian-based Linux (e.g., Ubu
 - [Git](https://git-scm.com/downloads) version control system
 - **Linux only:** an account with `sudo` access, used to install system packages
 
-You do not need to install Python yourself. On Linux, the script installs [uv](https://docs.astral.sh/uv/) and uses it to create the Python 3.12 virtual environments, whatever Python version your distribution ships. On Windows, the script installs Python 3.12 if it is missing.
+You do not need to install Python yourself. On Linux, the script installs [uv](https://docs.astral.sh/uv/) and uses it to create the Python 3.12 virtual environments, whatever Python version your distribution ships. On Windows, the script installs Python 3.12 if it is missing. On Windows ARM64 (Snapdragon), `scripts/setup.ps1` detects ARM64 hardware, adds the ARM64 MSVC C++ build tools (`Microsoft.VisualStudio.Component.VC.Tools.ARM64`), downloads the `aarch64` Rust toolchain when Rust is missing, and uses x64 Python 3.12 so pinned wheels install cleanly without building from source.
 
 ## Steps Performed in the Video
 
