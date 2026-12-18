@@ -82,6 +82,8 @@ describe('Home gallery tile sizing and hover clearance', () => {
       const card = screen.getAllByTestId('image-card')[0];
       expect(card).toHaveClass('group-hover:scale-105', 'hover:z-10');
       expect(card.parentElement).toHaveStyle({ width: tileWidth });
+      expect(card.parentElement).toHaveClass('shrink-0');
+      expect(card.parentElement).not.toHaveStyle({ maxWidth: '100%' });
     }
   });
 });

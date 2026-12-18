@@ -70,7 +70,7 @@ export function GalleryGrid({
   const style: CSSProperties = balanced
     ? { gap: `${gap}px` }
     : {
-        gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${tileSize}px), min(100%, ${tileSize}px)))`,
+        gridTemplateColumns: `repeat(auto-fill, ${tileSize}px)`,
         gap: `${gap}px`,
       };
 

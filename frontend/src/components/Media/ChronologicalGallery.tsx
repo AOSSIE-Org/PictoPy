@@ -182,8 +182,8 @@ export const ChronologicalGallery = ({
                       return (
                         <div
                           key={img.id}
-                          className="group relative"
-                          style={{ width: `${tileSize}px`, maxWidth: '100%' }}
+                          className="group relative shrink-0"
+                          style={{ width: `${tileSize}px` }}
                         >
                           <ImageCard
                             image={img}

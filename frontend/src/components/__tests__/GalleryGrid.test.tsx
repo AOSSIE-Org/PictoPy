@@ -6,7 +6,7 @@ import { GalleryViewSelector } from '../GalleryViewSelector';
 describe('GalleryGrid', () => {
   beforeEach(() => localStorage.clear());
 
-  it('responds to shared view and size changes with a responsive minimum width', async () => {
+  it('responds to shared size changes while keeping fixed thumbnail tracks', async () => {
     const user = userEvent.setup();
     render(
       <>
@@ -19,6 +19,7 @@ describe('GalleryGrid', () => {
     if (!(grid instanceof HTMLElement)) throw new Error('Gallery grid missing');
     expect(grid).toHaveAttribute('data-gallery-size', 'medium');
     expect(grid).toHaveStyle({ gap: '12px' });
+    expect(grid.style.gridTemplateColumns).toBe('repeat(auto-fill, 224px)');
 
     const sizeSelector = screen.getByRole('button', {
       name: 'Thumbnail size',
@@ -30,20 +31,20 @@ describe('GalleryGrid', () => {
 
     expect(grid).toHaveAttribute('data-gallery-size', 'small');
     expect(grid).toHaveStyle({ gap: '12px' });
-    expect(grid.style.gridTemplateColumns).toContain('min(100%, 160px)');
+    expect(grid.style.gridTemplateColumns).toBe('repeat(auto-fill, 160px)');
 
     await user.click(sizeSelector);
     await user.click(screen.getByRole('menuitem', { name: /Large/ }));
 
     expect(grid).toHaveAttribute('data-gallery-size', 'large');
     expect(grid).toHaveStyle({ gap: '12px' });
-    expect(grid.style.gridTemplateColumns).toContain('min(100%, 288px)');
+    expect(grid.style.gridTemplateColumns).toBe('repeat(auto-fill, 288px)');
 
     await user.click(sizeSelector);
     await user.click(screen.getByRole('menuitem', { name: /Medium/ }));
 
     expect(grid).toHaveAttribute('data-gallery-size', 'medium');
     expect(grid).toHaveStyle({ gap: '12px' });
-    expect(grid.style.gridTemplateColumns).toContain('min(100%, 224px)');
+    expect(grid.style.gridTemplateColumns).toBe('repeat(auto-fill, 224px)');
   });
 });
