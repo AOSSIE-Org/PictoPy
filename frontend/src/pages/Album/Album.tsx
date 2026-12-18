@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import axios from 'axios';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router';
 import { Button } from '@/components/ui/button';
@@ -22,7 +23,12 @@ import {
   usePictoMutation,
   type BackendRes,
 } from '@/hooks/useQueryExtension';
-import { getAllAlbums, deleteAlbum, getShares } from '@/api/api-functions';
+import {
+  getAllAlbums,
+  deleteAlbum,
+  getShares,
+  getAlbumImages,
+} from '@/api/api-functions';
 import { setAlbums } from '@/features/albumsSlice';
 import { selectAlbums } from '@/features/albumSelectors';
 import { showInfoDialog } from '@/features/infoDialogSlice';
@@ -80,6 +86,10 @@ function Albums() {
   const [selectedAlbum, setSelectedAlbum] = useState<Album | null>(null);
   const [albumToAccess, setAlbumToAccess] = useState<Album | null>(null);
   const [isPasswordDialogOpen, setIsPasswordDialogOpen] = useState(false);
+  const [passwordPurpose, setPasswordPurpose] = useState<'open' | 'share'>(
+    'open',
+  );
+  const shareAttemptRef = useRef(0);
   const [albumToDelete, setAlbumToDelete] = useState<Album | null>(null);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [albumToShare, setAlbumToShare] = useState<Album | null>(null);
@@ -154,6 +164,39 @@ function Albums() {
     autoInvalidateTags: ['albums'],
   });
 
+  const verifySharePasswordMutation = usePictoMutation({
+    mutationFn: ({
+      album,
+      password,
+    }: {
+      album: Album;
+      password: string;
+      attempt: number;
+    }) => getAlbumImages(album.id, { password }),
+    retry: false,
+    onSuccess: (_data, { album, attempt }) => {
+      if (attempt !== shareAttemptRef.current) return;
+      closePasswordDialog();
+      setAlbumToShare(album);
+      setIsShareDialogOpen(true);
+    },
+    onError: (error, { attempt }) => {
+      if (attempt !== shareAttemptRef.current) return;
+      closePasswordDialog();
+      const isWrongPassword =
+        axios.isAxiosError(error) && error.response?.status === 401;
+      dispatch(
+        showInfoDialog({
+          title: isWrongPassword ? 'Incorrect Password' : 'Error',
+          message: isWrongPassword
+            ? 'The password is incorrect, so the album was not shared.'
+            : 'Could not check the album password. Please try again.',
+          variant: 'error',
+        }),
+      );
+    },
+  });
+
   useMutationFeedback(deleteAlbumMutation, {
     loadingMessage: 'Deleting album...',
     successTitle: 'Success',
@@ -191,16 +234,35 @@ function Albums() {
   const handleAlbumClick = (album: Album) => {
     if (album.is_locked) {
       setAlbumToAccess(album);
+      setPasswordPurpose('open');
       setIsPasswordDialogOpen(true);
     } else {
       navigate(`/albums/${album.id}`);
     }
   };
 
+  const closePasswordDialog = () => {
+    setIsPasswordDialogOpen(false);
+    setAlbumToAccess(null);
+  };
+
+  const cancelPasswordDialog = () => {
+    shareAttemptRef.current += 1;
+    verifySharePasswordMutation.reset();
+    closePasswordDialog();
+  };
+
   const handlePasswordSubmit = (password: string) => {
-    if (albumToAccess) {
-      navigate(`/albums/${albumToAccess.id}`, { state: { password } });
+    if (!albumToAccess) return;
+    if (passwordPurpose === 'share') {
+      verifySharePasswordMutation.mutate({
+        album: albumToAccess,
+        password,
+        attempt: ++shareAttemptRef.current,
+      });
+      return;
     }
+    navigate(`/albums/${albumToAccess.id}`, { state: { password } });
   };
 
   const handleEditAlbum = (album: Album) => {
@@ -209,6 +271,12 @@ function Albums() {
   };
 
   const handleShareAlbum = (album: Album) => {
+    if (album.is_locked) {
+      setAlbumToAccess(album);
+      setPasswordPurpose('share');
+      setIsPasswordDialogOpen(true);
+      return;
+    }
     setAlbumToShare(album);
     setIsShareDialogOpen(true);
   };
@@ -323,13 +391,15 @@ function Albums() {
         onSuccess={refetch}
       />
       <AlbumPasswordDialog
+        // Remounts per album, clearing the password field
+        key={albumToAccess?.id ?? 'closed'}
         isOpen={isPasswordDialogOpen}
-        onClose={() => {
-          setIsPasswordDialogOpen(false);
-          setAlbumToAccess(null);
-        }}
+        onClose={cancelPasswordDialog}
         onSubmit={handlePasswordSubmit}
         albumName={albumToAccess?.name || ''}
+        isPending={
+          passwordPurpose === 'share' && verifySharePasswordMutation.isPending
+        }
       />
       <ShareAlbumDialog
         album={albumToShare}
