@@ -279,7 +279,7 @@ export function FaceCollections({ onSearchActivated }: FaceCollectionsProps) {
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-xl font-semibold">Face Collections</h2>
           <Button
-            variant="outline"
+            variant="ghost"
             size="sm"
             className="cursor-pointer"
             onClick={() => setIsSearchDialogOpen(true)}
@@ -337,29 +337,29 @@ export function FaceCollections({ onSearchActivated }: FaceCollectionsProps) {
             </div>
             {canScrollLeft && (
               <>
-                <div className="from-card pointer-events-none absolute inset-y-0 left-0 w-12 bg-linear-to-r to-transparent" />
+                <div className="from-card pointer-events-none absolute inset-y-0 left-0 w-16 bg-linear-to-r to-transparent" />
                 <Button
-                  variant="outline"
+                  variant="ghost"
                   size="icon"
-                  className="absolute top-1/2 left-0 -translate-y-1/2 cursor-pointer rounded-full shadow-md"
+                  className="text-muted-foreground hover:text-foreground absolute top-1/2 left-0 -translate-y-1/2 cursor-pointer hover:bg-transparent"
                   aria-label="Scroll people left"
                   onClick={() => scrollRow(-1)}
                 >
-                  <ChevronLeft className="h-4 w-4" />
+                  <ChevronLeft className="size-6" />
                 </Button>
               </>
             )}
             {canScrollRight && (
               <>
-                <div className="from-card pointer-events-none absolute inset-y-0 right-0 w-12 bg-linear-to-l to-transparent" />
+                <div className="from-card pointer-events-none absolute inset-y-0 right-0 w-16 bg-linear-to-l to-transparent" />
                 <Button
-                  variant="outline"
+                  variant="ghost"
                   size="icon"
-                  className="absolute top-1/2 right-0 -translate-y-1/2 cursor-pointer rounded-full shadow-md"
+                  className="text-muted-foreground hover:text-foreground absolute top-1/2 right-0 -translate-y-1/2 cursor-pointer hover:bg-transparent"
                   aria-label="Scroll people right"
                   onClick={() => scrollRow(1)}
                 >
-                  <ChevronRight className="h-4 w-4" />
+                  <ChevronRight className="size-6" />
                 </Button>
               </>
             )}
