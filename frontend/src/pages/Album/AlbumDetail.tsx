@@ -11,6 +11,7 @@ import { DetailPageHeader } from '@/components/DetailPage/DetailPageHeader';
 import { MediaView } from '@/components/Media/MediaView';
 import { AddImagesToAlbumDialog } from '@/components/Albums/AddImagesToAlbumDialog';
 import { usePictoQuery, usePictoMutation } from '@/hooks/useQueryExtension';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   getAlbumById,
   getAlbumImages,
@@ -50,6 +51,7 @@ const ImageCardSkeleton: React.FC = () => {
 };
 
 export const AlbumDetail = () => {
+  const queryClient = useQueryClient();
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const location = useLocation();
@@ -116,8 +118,15 @@ export const AlbumDetail = () => {
       albumId: string;
       imageIds: string[];
     }) => removeMultipleImagesFromAlbum(albumId, { image_ids: imageIds }),
-    // The list page shows a photo count per album, so it is stale now too.
     autoInvalidateTags: ['albums'],
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({
+        queryKey: ['album', variables.albumId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ['album-images', variables.albumId],
+      });
+    },
   });
 
   useMutationFeedback(removeImagesMutation, {

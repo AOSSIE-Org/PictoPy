@@ -23,6 +23,7 @@ from app.utils.videos import video_util_to_video_data
 from starlette.datastructures import State
 
 from app.routes.dependencies import get_state, request_metadata_export
+from app.utils.background_tasks import background_task_util_reap_forever
 from app.utils.face_clusters import cluster_util_face_clusters_sync
 from app.schemas.face_clusters import (
     RenameClusterRequest,
@@ -138,22 +139,17 @@ async def _run_global_recluster(task_id: str, app_state: State) -> None:
             _active_recluster_task_id = None
 
 
+def _recluster_result_expired(entry: ReclusterTask, now: datetime) -> bool:
+    # Running tasks stay: one can legitimately run long, and the guard caps them at one.
+    return (
+        entry.status != "running"
+        and entry.finished_at is not None
+        and (now - entry.finished_at).total_seconds() > RECLUSTER_TASK_TTL_MINUTES * 60
+    )
+
+
 async def _cleanup_stale_recluster_tasks() -> None:
-    """Drop finished reclustering results once they age out. Running tasks stay:
-    one can legitimately run long, and the concurrency guard caps them at one."""
-    while True:
-        await asyncio.sleep(300)  # run every 5 minutes
-        now = datetime.now(timezone.utc)
-        stale = [
-            tid
-            for tid, entry in recluster_tasks.items()
-            if entry.status != "running"
-            and entry.finished_at is not None
-            and (now - entry.finished_at).total_seconds()
-            > RECLUSTER_TASK_TTL_MINUTES * 60
-        ]
-        for tid in stale:
-            recluster_tasks.pop(tid, None)
+    await background_task_util_reap_forever(recluster_tasks, _recluster_result_expired)
 
 
 @router.put(
