@@ -3,8 +3,6 @@ import { ThemeSelector } from '@/components/ThemeToggle';
 import { Search, Heart, ArrowRight, X } from 'lucide-react';
 import { useDispatch, useSelector } from 'react-redux';
 import { selectAvatar, selectName } from '@/features/onboardingSelectors';
-import { clearSearch } from '@/features/searchSlice';
-import { convertFileSrc } from '@tauri-apps/api/core';
 import { FaceSearchDialog } from '@/components/Dialog/FaceSearchDialog';
 import { Link, useNavigate } from 'react-router';
 import { useState, useRef, useEffect } from 'react';
@@ -21,10 +19,6 @@ import { Cluster } from '@/types/Media';
 export function Navbar() {
   const userName = useSelector(selectName);
   const userAvatar = useSelector(selectAvatar);
-
-  const searchState = useSelector((state: any) => state.search);
-  const isSearchActive = searchState.active;
-  const queryImage = searchState.queryImage;
 
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -79,11 +73,12 @@ export function Navbar() {
 
   const handleSearchSubmit = () => {
     if (isClustersLoading) return;
-    const trimmed = searchQuery.trim();
-    if (!trimmed) return;
+    const normalized = searchQuery.trim().replace(/\s+/g, ' ');
+    if (!normalized) return;
 
     const match = clusters?.find(
-      (c: Cluster) => c.cluster_name?.toLowerCase() === trimmed.toLowerCase(),
+      (c: Cluster) =>
+        c.cluster_name?.toLowerCase() === normalized.toLowerCase(),
     );
 
     if (match) {
@@ -91,7 +86,7 @@ export function Navbar() {
         `/${ROUTES.PERSON.replace(':clusterId', String(match.cluster_id))}`,
       );
     } else {
-      navigate(`/${ROUTES.SEARCH}?value=${encodeURIComponent(trimmed)}`);
+      navigate(`/${ROUTES.SEARCH}?value=${encodeURIComponent(normalized)}`);
     }
 
     setIsExpanded(false);
@@ -119,32 +114,6 @@ export function Navbar() {
           ref={wrapperRef}
           className="dark:bg-muted/50 relative flex w-full items-center gap-1 rounded-md bg-neutral-100 px-1 py-1"
         >
-          {/* Query Image */}
-          {queryImage && (
-            <div className="relative mr-2 ml-2">
-              <img
-                src={
-                  queryImage?.startsWith('data:')
-                    ? queryImage
-                    : convertFileSrc(queryImage)
-                }
-                alt="Query"
-                className="h-7 w-7 rounded object-cover"
-              />
-              {isSearchActive && (
-                <button
-                  type="button"
-                  onClick={() => dispatch(clearSearch())}
-                  className="text-muted-foreground hover:text-foreground absolute -top-1.5 -right-1.5 flex h-4 w-4 cursor-pointer items-center justify-center transition-colors"
-                  title="Close"
-                  aria-label="Close"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-          )}
-
           {/* Input */}
           <div className="relative mr-2 flex flex-1 items-center">
             <Input
