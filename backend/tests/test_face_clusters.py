@@ -3,6 +3,7 @@ import contextlib
 import sqlite3
 from contextlib import closing
 
+from pathlib import Path
 import pytest
 import threading
 import time
@@ -1541,3 +1542,40 @@ class TestClusterCounts:
         ]
 
         assert listed.index("alice") < listed.index("bob")
+
+
+class TestCorruptClusterJson:
+    def test_corrupt_metadata_and_bbox_do_not_crash_cluster_image_queries(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db_file = tmp_path / "test_corrupt_cluster.db"
+        conn = sqlite3.connect(db_file)
+        conn.execute(
+            "CREATE TABLE images (id TEXT PRIMARY KEY, path TEXT, thumbnailPath TEXT, metadata TEXT)"
+        )
+        conn.execute(
+            "CREATE TABLE faces (face_id TEXT PRIMARY KEY, image_id TEXT, cluster_id TEXT, confidence REAL, bbox TEXT)"
+        )
+        conn.execute(
+            "INSERT INTO images VALUES (?, ?, ?, ?)",
+            ("img-1", "/tmp/a.jpg", "/tmp/a_thumb.jpg", "{not-json"),
+        )
+        conn.execute(
+            "INSERT INTO faces VALUES (?, ?, ?, ?, ?)",
+            ("face-1", "img-1", "cluster-1", 0.95, "[bad-bbox"),
+        )
+        conn.commit()
+        conn.close()
+
+        monkeypatch.setattr(face_clusters_db, "DATABASE_PATH", str(db_file))
+
+        by_cluster = face_clusters_db.db_get_images_by_cluster_id("cluster-1")
+        assert len(by_cluster) == 1
+        assert by_cluster[0]["image_id"] == "img-1"
+        assert by_cluster[0]["metadata"] is None
+        assert by_cluster[0]["bbox"] is None
+
+        by_clusters = face_clusters_db.db_get_images_by_face_clusters(["cluster-1"])
+        assert len(by_clusters) == 1
+        assert by_clusters[0]["image_id"] == "img-1"
+        assert by_clusters[0]["metadata"] is None
