@@ -139,61 +139,69 @@ export const AvatarSelectionStep: React.FC<AvatarNameSelectionStepProps> = ({
           </CardDescription>
         </CardHeader>
 
-        <CardContent className="flex-1 space-y-5 overflow-y-auto p-1 px-2 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {/* Use part of the footer gap to keep zoomed avatars clear of the scroll edge. */}
+        <CardContent className="-mb-1 flex-1 space-y-2 overflow-y-auto p-1 px-2 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {/* Avatar + Name row */}
-          <div className="bg-muted/50 border-border flex items-start gap-3 rounded-lg border p-3">
-            <button
-              type="button"
-              onClick={handleUploadClick}
-              aria-label="Change profile avatar"
-              className="group relative mt-5 inline-flex h-14 w-14 shrink-0 items-center justify-center rounded-full"
-            >
-              {selectedAvatar ? (
-                <img
-                  src={selectedAvatar}
-                  alt="Current avatar"
-                  className="h-14 w-14 rounded-full object-cover ring-2 ring-blue-500"
-                />
-              ) : (
-                <div className="bg-muted flex h-14 w-14 items-center justify-center rounded-full ring-2 ring-blue-500">
-                  <span className="text-muted-foreground text-[9px] font-medium tracking-wide uppercase select-none">
-                    Preview
-                  </span>
-                </div>
-              )}
-              <span className="border-background absolute right-0 bottom-0 flex h-5 w-5 items-center justify-center rounded-full border-2 bg-blue-500 text-white transition-transform group-hover:scale-105">
-                <Pencil className="h-3 w-3" aria-hidden="true" />
-              </span>
-            </button>
-
-            <div className="min-w-0 flex-1">
-              <Label
-                htmlFor="name"
-                className="text-muted-foreground mb-1 block text-xs font-medium tracking-wide"
+          <div className="bg-muted/50 border-border grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 rounded-lg border px-3 py-2">
+            <div className="relative col-start-1 row-start-2 w-14">
+              <button
+                type="button"
+                onClick={handleUploadClick}
+                aria-label="Change profile avatar"
+                className="group absolute top-1/2 left-0 inline-flex h-14 w-14 -translate-y-1/2 items-center justify-center rounded-full"
               >
-                Your Name
-              </Label>
-              <Input
-                id="name"
-                placeholder="Enter your name"
-                value={name}
-                onChange={(e) => handleNameChange(e.target.value)}
-                className="placeholder:text-md text-foreground placeholder:text-muted-foreground h-11 border-0 bg-transparent py-0 pr-0 pl-2 text-lg font-normal tracking-tight shadow-none placeholder:font-normal placeholder:tracking-normal focus-visible:ring-0"
-              />
-              {longWordError && (
-                <p className="mt-1.5 text-xs text-red-500">
-                  A single word cannot exceed 30 characters.
-                </p>
-              )}
+                {selectedAvatar ? (
+                  <img
+                    src={selectedAvatar}
+                    alt="Current avatar"
+                    className="h-14 w-14 rounded-full object-cover ring-2 ring-blue-500"
+                  />
+                ) : (
+                  <div className="bg-muted flex h-14 w-14 items-center justify-center rounded-full ring-2 ring-blue-500">
+                    <span className="text-muted-foreground text-[9px] font-medium tracking-wide uppercase select-none">
+                      Preview
+                    </span>
+                  </div>
+                )}
+                <span className="border-background absolute right-0 bottom-0 flex h-5 w-5 items-center justify-center rounded-full border-2 bg-blue-500 text-white transition-transform group-hover:scale-105">
+                  <Pencil className="h-3 w-3" aria-hidden="true" />
+                </span>
+              </button>
             </div>
+
+            <Label
+              htmlFor="name"
+              className="text-muted-foreground col-start-2 row-start-1 mb-1 block text-xs font-medium tracking-wide"
+            >
+              Your Name
+            </Label>
+            <Input
+              id="name"
+              aria-invalid={longWordError}
+              aria-describedby={
+                longWordError ? 'name-length-warning' : undefined
+              }
+              placeholder="Enter your name"
+              value={name}
+              onChange={(e) => handleNameChange(e.target.value)}
+              className="placeholder:text-md text-foreground placeholder:text-muted-foreground col-start-2 row-start-2 h-11 border-0 bg-transparent py-0 pr-0 pl-2 text-lg font-normal tracking-tight shadow-none placeholder:font-normal placeholder:tracking-normal focus-visible:ring-0"
+            />
+            {/* Keep a line available for validation so the avatar picker stays in place. */}
+            <p
+              id="name-length-warning"
+              aria-live="polite"
+              className="col-start-2 row-start-3 mt-1 min-h-4 text-xs text-red-500"
+            >
+              {longWordError && 'A single word cannot exceed 30 characters.'}
+            </p>
           </div>
 
           {/* Avatar Grid */}
           <div>
-            <div className="mb-3 pl-2">
+            <div className="mb-2 pl-2">
               <Label className="text-sm">Choose Your Avatar</Label>
             </div>
-            <div className="flex flex-wrap justify-center gap-x-6 gap-y-3">
+            <div className="flex flex-wrap justify-center gap-x-6 gap-y-2">
               {avatars.map((avatar) => {
                 const isSelected = selectedAvatar === avatar;
                 return (
@@ -201,7 +209,7 @@ export const AvatarSelectionStep: React.FC<AvatarNameSelectionStepProps> = ({
                     type="button"
                     key={avatar}
                     onClick={() => handleAvatarSelect(avatar)}
-                    className={`bg-background relative inline-flex h-15 w-15 items-center justify-center rounded-full transition-all duration-300 ${
+                    className={`bg-background relative inline-flex h-15 w-15 cursor-pointer items-center justify-center rounded-full transition-all duration-300 hover:z-10 motion-safe:hover:scale-110 ${
                       isSelected
                         ? 'border-primary ring-primary ring-offset-background ring-2 ring-offset-2'
                         : 'border-muted'

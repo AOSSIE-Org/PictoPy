@@ -85,7 +85,7 @@ class_names = [
     "toothbrush",
 ]
 
-# Create a list of colors for each class where each color is a tuple of 3 integer values
+# Fixed seed so each class keeps the same box color between runs.
 rng = np.random.default_rng(3)
 colors = rng.uniform(0, 255, size=(len(class_names), 3))
 
@@ -96,7 +96,7 @@ def YOLO_util_nms(boxes, scores, iou_threshold):
 
     keep_boxes = []
     while sorted_indices.size > 0:
-        # Pick the last box
+        # Keep the best remaining box and drop any that overlap it past iou_threshold.
         box_id = sorted_indices[0]
         keep_boxes.append(box_id)
 
@@ -106,7 +106,6 @@ def YOLO_util_nms(boxes, scores, iou_threshold):
         # Remove boxes with IoU over the threshold
         keep_indices = np.where(ious < iou_threshold)[0]
 
-        # print(keep_indices.shape, sorted_indices.shape)
         sorted_indices = sorted_indices[keep_indices + 1]
 
     return keep_boxes
@@ -149,7 +148,7 @@ def YOLO_util_compute_iou(box, boxes):
 
 
 def YOLO_util_xywh2xyxy(x):
-    # Convert bounding box (x, y, w, h) to bounding box (x1, y1, x2, y2)
+    # x, y is the box center.
     y = np.copy(x)
     y[..., 0] = x[..., 0] - x[..., 2] / 2
     y[..., 1] = x[..., 1] - x[..., 3] / 2
@@ -236,7 +235,7 @@ def YOLO_util_draw_masks(
 
         x1, y1, x2, y2 = box.astype(int)
 
-        # Draw fill rectangle in mask image
+        # Thickness -1 fills the rectangle.
         cv2.rectangle(mask_img, (x1, y1), (x2, y2), color, -1)
 
     return cv2.addWeighted(mask_img, mask_alpha, image, 1 - mask_alpha, 0)
