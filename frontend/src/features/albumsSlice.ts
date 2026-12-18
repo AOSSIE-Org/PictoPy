@@ -76,6 +76,10 @@ const albumsSlice = createSlice({
         state.albumImages = [];
       }
       state.selectedAlbum = action.payload;
+      // A refetch after adding or removing photos reports a fresh
+      // image_count. The list entry has to follow it, or the album card and
+      // the detail header disagree until the list page remounts.
+      syncSelectedAlbumCountIntoList(state);
     },
 
     setAlbumImages(state, action: PayloadAction<Image[]>) {

@@ -121,6 +121,44 @@ describe('albumsSlice', () => {
       expect(state.selectedAlbum?.image_count).toBe(1);
     });
 
+    it('syncs the refetched count into the list entry', () => {
+      // After removing a photo, AlbumDetail refetches the album and dispatches
+      // setSelectedAlbum with the new count. The list entry is a separate
+      // object built from the albums request, so it has to be updated too.
+      let state = reducer(
+        initialState,
+        setAlbums([makeAlbum('a', { image_count: 2 })]),
+      );
+      state = reducer(
+        state,
+        setSelectedAlbum(makeAlbum('a', { image_count: 2 })),
+      );
+      state = reducer(
+        state,
+        setSelectedAlbum(makeAlbum('a', { image_count: 1 })),
+      );
+
+      expect(state.selectedAlbum?.image_count).toBe(1);
+      expect(state.albums[0].image_count).toBe(1);
+    });
+
+    it('leaves other albums in the list untouched', () => {
+      let state = reducer(
+        initialState,
+        setAlbums([
+          makeAlbum('a', { image_count: 2 }),
+          makeAlbum('b', { image_count: 5 }),
+        ]),
+      );
+      state = reducer(
+        state,
+        setSelectedAlbum(makeAlbum('a', { image_count: 1 })),
+      );
+
+      expect(state.albums[0].image_count).toBe(1);
+      expect(state.albums[1].image_count).toBe(5);
+    });
+
     it('clears the photos when the selection is cleared', () => {
       let state = reducer(initialState, setSelectedAlbum(makeAlbum('a')));
       state = reducer(state, setAlbumImages([makeImage('1')]));
