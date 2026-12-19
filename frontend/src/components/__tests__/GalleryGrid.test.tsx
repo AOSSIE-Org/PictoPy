@@ -19,6 +19,7 @@ describe('GalleryGrid', () => {
     if (!(grid instanceof HTMLElement)) throw new Error('Gallery grid missing');
     expect(grid).toHaveAttribute('data-gallery-size', 'medium');
     expect(grid).toHaveStyle({ gap: '12px' });
+    expect(grid).toHaveClass('grid', 'justify-center', 'p-3');
     expect(grid.style.gridTemplateColumns).toBe('repeat(auto-fill, 224px)');
 
     const sizeSelector = screen.getByRole('button', {

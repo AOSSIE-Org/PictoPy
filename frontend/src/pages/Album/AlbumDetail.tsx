@@ -339,7 +339,7 @@ export const AlbumDetail = () => {
       {/* Images Grid */}
       <div className="flex-1 overflow-y-auto pt-2">
         {isLoadingContent ? (
-          <GalleryGrid className="justify-start pb-6">
+          <GalleryGrid className="pb-6">
             {Array.from({ length: 12 }).map((_, index) => (
               <ImageCardSkeleton key={index} />
             ))}
@@ -357,7 +357,7 @@ export const AlbumDetail = () => {
             </div>
           </div>
         ) : (
-          <GalleryGrid className="justify-start pb-6">
+          <GalleryGrid className="pb-6">
             {images.map((image, index) => (
               <div
                 key={image.id}

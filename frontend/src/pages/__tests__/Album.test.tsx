@@ -151,7 +151,8 @@ describe('Albums page', () => {
 
     expect(albumGrid).toHaveAttribute('data-gallery-size', 'medium');
     expect(albumGrid).toHaveStyle({ gap: '12px' });
-    expect(albumGrid.style.gridTemplateColumns).toContain('224px');
+    expect(albumGrid).toHaveClass('justify-center');
+    expect(albumGrid.firstElementChild).toHaveStyle({ width: '224px' });
   }, 30000);
 
   const chooseSort = async (

@@ -379,7 +379,7 @@ describe('AlbumDetail', () => {
     if (!(photoGrid instanceof HTMLElement)) {
       throw new Error('Album photo grid missing');
     }
-    expect(photoGrid).toHaveClass('justify-start');
+    expect(photoGrid).toHaveClass('justify-center');
 
     for (const [size, tileSize] of [
       ['Small', '160px'],

@@ -77,13 +77,13 @@ describe('Home gallery tile sizing and hover clearance', () => {
 
       expect(grid).toHaveAttribute('data-gallery-size', size);
       expect(grid).toHaveStyle({ gap: '12px' });
-      expect(grid).toHaveClass('justify-evenly');
+      expect(grid).toHaveClass('grid', 'justify-center', 'mr-4', 'p-2');
 
       const card = screen.getAllByTestId('image-card')[0];
       expect(card).toHaveClass('group-hover:scale-105', 'hover:z-10');
-      expect(card.parentElement).toHaveStyle({ width: tileWidth });
-      expect(card.parentElement).toHaveClass('shrink-0');
-      expect(card.parentElement).not.toHaveStyle({ maxWidth: '100%' });
+      expect(grid.style.gridTemplateColumns).toBe(
+        `repeat(auto-fill, ${tileWidth})`,
+      );
     }
   });
 });
@@ -150,12 +150,10 @@ describe.each([
     const grids = document.querySelectorAll('[data-gallery-size]');
     expect(grids.length).toBeGreaterThan(0);
     grids.forEach((grid) => {
-      expect(grid).toHaveClass(
-        name === 'ChronologicalGallery' ? 'flex' : 'grid',
-      );
-      expect(grid).toHaveClass(
-        name === 'ChronologicalGallery' ? 'justify-evenly' : 'justify-center',
-      );
+      expect(grid).toHaveClass('grid', 'justify-center', 'p-2');
+      if (name === 'ChronologicalGallery') {
+        expect(grid).toHaveClass('mr-4');
+      }
     });
 
     await waitFor(() =>
