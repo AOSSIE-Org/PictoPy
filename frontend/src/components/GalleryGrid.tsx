@@ -60,10 +60,7 @@ export function GalleryGrid({
       ? Array.from(
           { length: Math.ceil(childrenArray.length / columnCount) },
           (_, index) =>
-            childrenArray.slice(
-              index * columnCount,
-              (index + 1) * columnCount,
-            ),
+            childrenArray.slice(index * columnCount, (index + 1) * columnCount),
         )
       : [childrenArray];
 
