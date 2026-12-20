@@ -346,98 +346,100 @@ def image_util_prepare_image_records(
     folder_path_to_id: Dict[str, FolderId],
     known_state: Optional[Dict[str, ImageSyncState]] = None,
 ) -> List[ImageRecord]:
-    """Prepare image records and thumbnails for database insertion."""
+    """Prepare image records and thumbnails, rolling back on failure."""
     image_records = []
+    generated_thumbnails = []
     extractor = MetadataExtractor()
     known_state = known_state or {}
     skipped = 0
 
-    for image_path in image_files:
-        folder_id = image_util_find_folder_id_for_image(
-            image_path,
-            folder_path_to_id,
-        )
-
-        if not folder_id:
-            continue
-
-        recorded = known_state.get(os.path.normcase(os.path.abspath(image_path)))
-
-        if image_util_is_unchanged(image_path, recorded):
-            skipped += 1
-            continue
-
-        image_id = str(uuid.uuid4())
-        thumbnail_name = f"thumbnail_{image_id}.jpg"
-        thumbnail_path = os.path.abspath(
-            os.path.join(
-                THUMBNAIL_IMAGES_PATH,
-                thumbnail_name,
-            )
-        )
-
-        if not image_util_generate_thumbnail(
-            image_path,
-            thumbnail_path,
-        ):
-            continue
-
-        metadata = image_util_extract_metadata(image_path)
-
-        logger.debug(
-            "Extracted metadata for %s: %s",
-            image_path,
-            metadata,
-        )
-
-        metadata_json = json.dumps(metadata)
-        latitude = None
-        longitude = None
-        captured_at = None
-
-        try:
-            latitude, longitude, captured_at = extractor.extract_all(metadata_json)
-
-            if latitude is not None and longitude is not None:
-                logger.info(
-                    "GPS extracted for %s: (%s, %s)",
-                    os.path.basename(image_path),
-                    latitude,
-                    longitude,
-                )
-
-            if captured_at:
-                logger.debug(
-                    "Date extracted for %s: %s",
-                    os.path.basename(image_path),
-                    captured_at,
-                )
-
-        except Exception:
-            logger.warning(
-                "GPS extraction failed for %s",
-                os.path.basename(image_path),
-                exc_info=True,
+    try:
+        for image_path in image_files:
+            folder_id = image_util_find_folder_id_for_image(
+                image_path,
+                folder_path_to_id,
             )
 
-        image_record: ImageRecord = {
-            "id": image_id,
-            "path": image_path,
-            "folder_id": folder_id,
-            "thumbnailPath": thumbnail_path,
-            "metadata": metadata_json,
-            "isTagged": False,
-            "isEmbedded": False,
-            "latitude": latitude,
-            "longitude": longitude,
-            "captured_at": (
-                captured_at.isoformat()
-                if isinstance(captured_at, datetime.datetime)
-                else captured_at
-            ),
-        }
+            if not folder_id:
+                continue
 
-        image_records.append(image_record)
+            recorded = known_state.get(os.path.normcase(os.path.abspath(image_path)))
+
+            if image_util_is_unchanged(image_path, recorded):
+                skipped += 1
+                continue
+
+            image_id = str(uuid.uuid4())
+            thumbnail_name = f"thumbnail_{image_id}.jpg"
+            thumbnail_path = os.path.abspath(
+                os.path.join(THUMBNAIL_IMAGES_PATH, thumbnail_name)
+            )
+
+            if not image_util_generate_thumbnail(image_path, thumbnail_path):
+                continue
+
+            generated_thumbnails.append(thumbnail_path)
+
+            metadata = image_util_extract_metadata(image_path)
+
+            logger.debug(
+                "Extracted metadata for %s: %s",
+                image_path,
+                metadata,
+            )
+
+            metadata_json = json.dumps(metadata)
+            latitude = None
+            longitude = None
+            captured_at = None
+
+            try:
+                latitude, longitude, captured_at = extractor.extract_all(metadata_json)
+
+                if latitude is not None and longitude is not None:
+                    logger.info(
+                        "GPS extracted for %s: (%s, %s)",
+                        os.path.basename(image_path),
+                        latitude,
+                        longitude,
+                    )
+
+                if captured_at:
+                    logger.debug(
+                        "Date extracted for %s: %s",
+                        os.path.basename(image_path),
+                        captured_at,
+                    )
+
+            except Exception:
+                logger.warning(
+                    "GPS extraction failed for %s",
+                    os.path.basename(image_path),
+                    exc_info=True,
+                )
+
+            image_record: ImageRecord = {
+                "id": image_id,
+                "path": image_path,
+                "folder_id": folder_id,
+                "thumbnailPath": thumbnail_path,
+                "metadata": metadata_json,
+                "isTagged": False,
+                "isEmbedded": False,
+                "latitude": latitude,
+                "longitude": longitude,
+                "captured_at": (
+                    captured_at.isoformat()
+                    if isinstance(captured_at, datetime.datetime)
+                    else captured_at
+                ),
+            }
+
+            image_records.append(image_record)
+
+    except Exception:
+        image_util_remove_files(generated_thumbnails)
+        raise
 
     if skipped:
         logger.info(
@@ -553,11 +555,13 @@ def image_util_remove_obsolete_images(
     folder_paths_by_id: Optional[Dict[FolderId, str]] = None,
 ) -> int:
     """
-    Remove obsolete image records only when filesystem availability is known.
+    Remove obsolete image records only when storage availability is verifiable.
 
-    A missing image is considered obsolete only when its containing directory
-    and registered root folder can still be accessed. Any permission or I/O
-    error aborts cleanup before database records are deleted.
+    Missing files are not deleted from the database because an unmounted
+    external volume can leave its mount-point directory accessible. Without a
+    persisted storage identity, this function cannot safely distinguish an
+    actually deleted file from an unavailable volume, so it aborts cleanup.
+    Permission and other filesystem errors also abort cleanup.
     """
     folder_paths_by_id = folder_paths_by_id or {}
     existing_db_images = db_get_images_by_folder_ids(folder_id_list)
@@ -608,23 +612,17 @@ def image_util_remove_obsolete_images(
             os.stat(image_path)
 
         except FileNotFoundError:
-            # A missing file is only considered obsolete if its parent
-            # directory and registered root are still accessible.
-            parent_folder = os.path.dirname(image_path)
-
-            try:
-                os.stat(parent_folder)
-                os.stat(registered_folder)
-            except OSError as error:
-                logger.error(
-                    "Cannot verify image storage for %s; " "aborting cleanup: %s",
-                    image_path,
-                    error,
-                )
-                return 0
-
-            obsolete_images.append(image_id)
-            obsolete_thumbnails.append(thumbnail_path)
+            # The file may be genuinely deleted, or its external volume may
+            # have been unmounted while the mount-point directory remains.
+            # os.stat() on the mount point cannot distinguish those cases.
+            # Until a persistent device identity is stored and verified,
+            # preserve every database record and abort this cleanup pass.
+            logger.warning(
+                "Image %s is missing; aborting obsolete-image cleanup because "
+                "the original storage device cannot be verified",
+                image_path,
+            )
+            return 0
 
         except OSError as error:
             logger.error(
