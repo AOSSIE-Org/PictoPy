@@ -144,10 +144,22 @@ def post_folder_add_sequence(folder_path: str, folder_id: str):
 
         logger.info(f"Add folder: {folder_data}")
         # Process images and videos in all folders
-        image_util_process_folder_images(folder_data)
-        video_util_process_folder_videos(folder_data)
+        image_success = image_util_process_folder_images(folder_data)
+        video_success = video_util_process_folder_videos(folder_data)
 
-        # Restart sync microservice watcher after processing images
+        if not image_success or not video_success:
+            logger.error(
+                "Folder indexing was incomplete for %s: images=%s, videos=%s",
+                folder_path,
+                image_success,
+                video_success,
+            )
+            for folder_id_from_db, _ in folder_ids_and_paths:
+                db_update_folder_indexing_status(
+                    folder_id_from_db, INDEXING_INTERRUPTED
+                )
+            return False
+
         API_util_restart_sync_microservice_watcher()
 
         for folder_id_from_db, _ in folder_ids_and_paths:
