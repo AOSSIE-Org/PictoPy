@@ -1007,6 +1007,7 @@ class TestCurationHook:
                     "image_util_process_folder_images",
                     "video_util_process_folder_videos",
                     "API_util_restart_sync_microservice_watcher",
+                    "db_update_folder_indexing_status",
                 ),
             ),
         ],
@@ -1066,6 +1067,7 @@ class TestCurationHook:
                 "image_util_process_folder_images",
                 "video_util_process_folder_videos",
                 "API_util_restart_sync_microservice_watcher",
+                "db_update_folder_indexing_status",
                 *AI_PIPELINE_STEPS[1:],
             ):
                 stack.enter_context(

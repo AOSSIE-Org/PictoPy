@@ -109,77 +109,77 @@ def _export_metadata(trigger: str) -> None:
 
 
 def _queue_post_index_tagging_sweep(index_future: Future, app_state: State) -> None:
-    """
-    Runs after folder indexing completes to trigger a follow-up tagging sweep.
-    Prevents images indexed after an earlier tagging pass from being missed.
-    """
+    """Queue tagging after indexing, including partially successful scans."""
     try:
-        if index_future.result() is not True:
+        index_success = index_future.result()
+        if index_success is not True:
             logger.warning(
-                "Skipping post-index tagging sweep: indexing did not complete"
+                "Folder indexing was incomplete; queuing tagging for "
+                "successfully indexed media"
             )
-            return
+
         app_state.executor.submit(post_AI_tagging_enabled_sequence)
-    except Exception as e:
-        logger.error(f"Failed to queue post-index tagging sweep: {e}")
+    except Exception:
+        logger.exception("Failed to queue post-index tagging sweep")
 
 
 def post_folder_add_sequence(folder_path: str, folder_id: str):
-    """
-    Post-addition sequence for a folder.
-    This function is called after a folder is successfully added.
-    It processes images in the folder and updates the database.
-    """
+    """Index a newly added folder tree and retain per-folder scan status."""
     folder_ids_and_paths = []
+    overall_success = True
+    current_folder_id = None
+
     try:
-        # Get all folder IDs and paths that match the root path prefix
-        folder_data = []
         folder_ids_and_paths = db_get_folder_ids_by_path_prefix(folder_path)
 
-        # recursive=False: the prefix match already lists every subfolder.
+        logger.info("Add folder: %s", folder_ids_and_paths)
+
         for folder_id_from_db, folder_path_from_db in folder_ids_and_paths:
-            folder_data.append((folder_path_from_db, folder_id_from_db, False))
+            current_folder_id = folder_id_from_db
 
-            db_update_folder_indexing_status(folder_id_from_db, INDEXING_IN_PROGRESS)
+            db_update_folder_indexing_status(current_folder_id, INDEXING_IN_PROGRESS)
 
-        logger.info(f"Add folder: {folder_data}")
-        # Process images and videos in all folders
-        image_success = image_util_process_folder_images(folder_data)
-        video_success = video_util_process_folder_videos(folder_data)
+            try:
+                folder_data = [(folder_path_from_db, folder_id_from_db, False)]
 
-        if not image_success or not video_success:
-            logger.error(
-                "Folder indexing was incomplete for %s: images=%s, videos=%s",
-                folder_path,
-                image_success,
-                video_success,
-            )
-            for folder_id_from_db, _ in folder_ids_and_paths:
+                image_success = image_util_process_folder_images(folder_data)
+                video_success = video_util_process_folder_videos(folder_data)
+
+                folder_success = (
+                    image_success is not False and video_success is not False
+                )
+
+            except Exception:
+                logger.exception("Error indexing folder %s", folder_path_from_db)
+                folder_success = False
+
+            if folder_success:
+                db_update_folder_indexing_status(folder_id_from_db, INDEXING_COMPLETED)
+            else:
+                overall_success = False
                 db_update_folder_indexing_status(
                     folder_id_from_db, INDEXING_INTERRUPTED
                 )
-            return False
 
-        API_util_restart_sync_microservice_watcher()
-
-        for folder_id_from_db, _ in folder_ids_and_paths:
-            db_update_folder_indexing_status(folder_id_from_db, INDEXING_COMPLETED)
-
-        # No AI has run yet, so only the date-driven triggers can produce
-        # anything here. Semantic events appear once tagging is enabled and
-        # this runs again.
         _curate_memories("folder_add")
+        return overall_success
 
-    except Exception as e:
-        logger.error(
-            f"Error in post processing after folder {folder_path} was added: {e}"
+    except Exception:
+        logger.exception(
+            "Error in post processing after folder %s was added",
+            folder_path,
         )
-        # The walk stopped partway, so the folder is not indexed. Clearing the
-        # busy flag as 'completed' would claim a file set that was never read.
-        for folder_id_from_db, _ in folder_ids_and_paths:
-            db_update_folder_indexing_status(folder_id_from_db, INDEXING_INTERRUPTED)
+
+        if current_folder_id is not None:
+            db_update_folder_indexing_status(current_folder_id, INDEXING_INTERRUPTED)
+
         return False
-    return True
+
+    finally:
+        try:
+            API_util_restart_sync_microservice_watcher()
+        except Exception:
+            logger.exception("Failed to refresh filesystem sync watcher")
 
 
 def post_AI_tagging_enabled_sequence():
@@ -221,47 +221,85 @@ def post_AI_tagging_enabled_sequence():
 def post_sync_folder_sequence(
     folder_path: str, folder_id: str, added_folders: list[tuple[str, str]]
 ):
-    """
-    Post-sync sequence for a folder.
-    This function is called after a folder is synced.
-    It processes images in the folder and updates the database.
-    """
+    """Rescan folders and update their individual indexing statuses."""
+    overall_success = True
+    current_folder_id = None
+
     try:
-        # Create folder data array
-        folder_data = []
+        folder_data = [(folder_path, folder_id, False)]
 
-        folder_data.append((folder_path, folder_id, False))
+        folder_data.extend(
+            (added_folder_path, added_folder_id, False)
+            for added_folder_id, added_folder_path in added_folders
+        )
 
-        for added_folder_id, added_folder_path in added_folders:
-            folder_data.append((added_folder_path, added_folder_id, False))
+        logger.info("Sync folder: %s", folder_data)
 
-        logger.info(f"Sync folder: {folder_data}")
         db_set_tagging_completed(False)
-        # Process images and videos in all folders
-        image_util_process_folder_images(folder_data)
-        video_util_process_folder_videos(folder_data)
+
+        # Scan each folder separately so a failed folder does not interrupt
+        # healthy siblings or leave their indexing status incorrect.
+        for current_path, current_id, recursive in folder_data:
+            current_folder_id = current_id
+
+            db_update_folder_indexing_status(current_id, INDEXING_IN_PROGRESS)
+
+            try:
+                current_folder_data = [(current_path, current_id, recursive)]
+
+                image_success = image_util_process_folder_images(current_folder_data)
+                video_success = video_util_process_folder_videos(current_folder_data)
+
+                folder_success = image_success is not False and video_success is not False
+
+            except Exception:
+                logger.exception("Error rescanning folder %s", current_path)
+                folder_success = False
+
+            if folder_success:
+                db_update_folder_indexing_status(current_id, INDEXING_COMPLETED)
+            else:
+                overall_success = False
+                db_update_folder_indexing_status(current_id, INDEXING_INTERRUPTED)
+
+        # Process successfully inserted media even if another folder failed.
         image_util_process_untagged_images()
         cluster_util_face_clusters_sync()
         image_util_process_unembedded_images()
         semantic_util_score_images()
+
         _curate_memories("sync_folder")
         _export_metadata("sync_folder")
+
         video_util_process_untagged_videos()
         video_util_backfill_video_faces()
         cluster_util_attach_keyframe_faces()
         video_util_process_unembedded_frames()
         semantic_util_score_videos()
 
-        # Restart sync microservice watcher after processing images
-        API_util_restart_sync_microservice_watcher()
-    except Exception as e:
-        logger.error(
-            f"Error in post processing after folder {folder_path} was synced: {e}"
+        return overall_success
+
+    except Exception:
+        logger.exception(
+            "Error in post processing after folder %s was synced",
+            folder_path,
         )
+
+        if current_folder_id is not None:
+            db_update_folder_indexing_status(current_folder_id, INDEXING_INTERRUPTED)
+
         return False
+
     finally:
-        db_set_tagging_completed(True)
-    return True
+        try:
+            db_set_tagging_completed(True)
+        except Exception:
+            logger.exception("Failed to update tagging completion status")
+
+        try:
+            API_util_restart_sync_microservice_watcher()
+        except Exception:
+            logger.exception("Failed to refresh filesystem sync watcher")
 
 
 @router.post(
