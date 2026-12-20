@@ -1,6 +1,6 @@
 import { Input } from '@/components/ui/input';
 import { ThemeSelector } from '@/components/ThemeToggle';
-import { Search, Heart, ArrowRight } from 'lucide-react';
+import { Search, Heart, ArrowRight, X } from 'lucide-react';
 import { useDispatch, useSelector } from 'react-redux';
 import { selectAvatar, selectName } from '@/features/onboardingSelectors';
 import { FaceSearchDialog } from '@/components/Dialog/FaceSearchDialog';
@@ -26,6 +26,7 @@ export function Navbar() {
   const [isExpanded, setIsExpanded] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const handleOutsideClick = (event: MouseEvent) => {
@@ -93,6 +94,12 @@ export function Navbar() {
     setSearchQuery('');
   };
 
+  const handleClearText = () => {
+    setSearchQuery('');
+    // The clear button unmounts with the text, which would drop keyboard focus.
+    inputRef.current?.focus();
+  };
+
   const handleNavigate = (path: string) => {
     navigate(path);
     setIsExpanded(false);
@@ -115,18 +122,32 @@ export function Navbar() {
           className="dark:bg-muted/50 relative flex w-full items-center gap-1 rounded-md bg-neutral-100 px-1 py-1"
         >
           {/* Input */}
-          <Input
-            type="search"
-            placeholder="Add to your search"
-            className="mr-2 flex-1 border-0 bg-neutral-200"
-            onFocus={() => setIsExpanded(true)}
-            onClick={() => setIsExpanded(true)}
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') handleSearchSubmit();
-            }}
-          />
+          <div className="relative mr-2 flex flex-1 items-center">
+            <Input
+              ref={inputRef}
+              type="search"
+              placeholder="Add to your search"
+              className="w-full border-0 bg-neutral-200 pr-8"
+              onFocus={() => setIsExpanded(true)}
+              onClick={() => setIsExpanded(true)}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleSearchSubmit();
+              }}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={handleClearText}
+                className="text-muted-foreground hover:text-foreground absolute top-1/2 right-2.5 flex h-4 w-4 -translate-y-1/2 cursor-pointer items-center justify-center transition-colors"
+                title="Clear text"
+                aria-label="Clear text"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
 
           {/* FaceSearch Dialog */}
           <FaceSearchDialog />

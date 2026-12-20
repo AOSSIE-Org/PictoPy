@@ -328,13 +328,13 @@ describe('ShareAlbumDialog', () => {
     await user.click(
       screen.getByRole('switch', { name: /require a password/i }),
     );
-    await user.type(screen.getByLabelText('Password'), 'beach-house');
+    await user.type(screen.getByLabelText('Password'), ' beach-house ');
     await user.click(screen.getByRole('button', { name: /start sharing/i }));
 
     await waitFor(() => expect(mockCreateShare).toHaveBeenCalled());
     expect(mockCreateShare).toHaveBeenCalledWith('a1', {
       expires_in_minutes: 1440,
-      password: 'beach-house',
+      password: ' beach-house ',
     });
   });
 

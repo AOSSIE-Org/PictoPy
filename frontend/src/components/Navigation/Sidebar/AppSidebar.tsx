@@ -7,6 +7,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarSeparator,
+  useSidebar,
 } from '@/components/ui/sidebar';
 import {
   Bolt,
@@ -16,15 +17,25 @@ import {
   Video,
   BookImage,
   ClockFading,
+  ChevronLeft,
 } from 'lucide-react';
 import { useLocation, Link } from 'react-router';
 import { ROUTES } from '@/constants/routes';
 import { getVersion } from '@tauri-apps/api/app';
 import { useEffect, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
+import { cn } from '@/lib/utils';
 
 export function AppSidebar() {
   const location = useLocation();
   const [version, setVersion] = useState<string>('1.0.0');
+  const { open, toggleSidebar } = useSidebar();
+  const toggleLabel = open ? 'Collapse sidebar' : 'Expand sidebar';
 
   useEffect(() => {
     getVersion().then((version) => {
@@ -59,21 +70,21 @@ export function AppSidebar() {
     <Sidebar
       variant="sidebar"
       collapsible="icon"
-      className="border-border/40 border-r shadow-sm"
+      className="border-border/40 border-r shadow-sm transition-all duration-300 ease-in-out"
     >
       <SidebarHeader className="flex justify-center py-3">
         <div className="text-lg font-semibold">.</div>
       </SidebarHeader>
       <SidebarSeparator className="mx-3 opacity-50" />
       <SidebarContent className="py-4">
-        <SidebarMenu className="space-y-2 px-3">
+        <SidebarMenu className="space-y-2 px-3 transition-[padding] duration-300 group-data-[collapsible=icon]:px-2">
           {menuItems.map((item) => (
             <SidebarMenuItem key={item.path}>
               <SidebarMenuButton
                 asChild
                 isActive={isActive(item.path)}
                 tooltip={item.name}
-                className="rounded-sm"
+                className="rounded-sm transition-all duration-200"
               >
                 <Link to={item.path} className="flex items-center gap-3">
                   <item.icon className="h-5 w-5" />
@@ -85,9 +96,40 @@ export function AppSidebar() {
         </SidebarMenu>
       </SidebarContent>
       <SidebarFooter className="border-border/40 mt-auto border-t py-4">
-        <div className="text-muted-foreground space-y-1 px-4 text-xs">
-          <div className="font-medium">PictoPy v{version}</div>
-          <div>© {new Date().getFullYear()} PictoPy</div>
+        <div className="flex items-center pr-1 transition-[padding] duration-300 group-data-[collapsible=icon]:pr-0">
+          {/* Shrinks to nothing when collapsed, so the toggle keeps its height. */}
+          <div
+            className={cn(
+              'min-w-0 flex-1 overflow-hidden transition-[opacity,visibility] duration-200',
+              !open && 'invisible opacity-0',
+            )}
+          >
+            <div className="text-muted-foreground space-y-1 pl-4 text-xs whitespace-nowrap">
+              <div className="font-medium">PictoPy v{version}</div>
+              <div>© {new Date().getFullYear()} PictoPy</div>
+            </div>
+          </div>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={toggleSidebar}
+                aria-label={toggleLabel}
+                className="hover:bg-accent h-8 w-8"
+              >
+                <ChevronLeft
+                  className={cn(
+                    'h-5 w-5 transition-transform duration-300 ease-in-out',
+                    !open && 'rotate-180',
+                  )}
+                />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="right">
+              <p>{toggleLabel}</p>
+            </TooltipContent>
+          </Tooltip>
         </div>
       </SidebarFooter>
     </Sidebar>

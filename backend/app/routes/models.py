@@ -25,6 +25,7 @@ from app.utils.semantic_labels import (
     semantic_util_score_images,
 )
 from app.utils.model_downloader import ensure_model
+from app.utils.background_tasks import background_task_util_reap_forever
 from app.database.metadata import db_get_metadata
 import logging
 
@@ -71,6 +72,9 @@ class DownloadTaskEntry:
 
 download_tasks: Dict[str, DownloadTaskEntry] = {}
 
+# Minutes without a progress event before cleanup treats a download as stuck.
+DOWNLOAD_STUCK_MINUTES = 10
+
 # Serialize downloads per model_key so concurrent tasks never write the same file path.
 _model_download_locks: Dict[str, asyncio.Lock] = {}
 _model_lock_registry_lock = asyncio.Lock()
@@ -91,19 +95,19 @@ def _mark_activity(task_id: str) -> None:
         entry.last_activity = datetime.now(timezone.utc)
 
 
-async def _cleanup_stale_tasks(max_age_minutes: int = 10):
-    while True:
-        await asyncio.sleep(300)  # run every 5 minutes
-        now = datetime.now(timezone.utc)
-        stale = [
-            tid
-            for tid, entry in download_tasks.items()
-            if (now - entry.last_activity).total_seconds() > max_age_minutes * 60
-        ]
-        for tid in stale:
-            entry = download_tasks.pop(tid, None)
-            if entry and not entry.task.done():
-                entry.task.cancel()
+def _download_is_stuck(entry: DownloadTaskEntry, now: datetime) -> bool:
+    return (now - entry.last_activity).total_seconds() > DOWNLOAD_STUCK_MINUTES * 60
+
+
+def _cancel_download(entry: DownloadTaskEntry) -> None:
+    if not entry.task.done():
+        entry.task.cancel()
+
+
+async def _cleanup_stale_tasks() -> None:
+    await background_task_util_reap_forever(
+        download_tasks, _download_is_stuck, _cancel_download
+    )
 
 
 class SetupRequest(BaseModel):

@@ -10,6 +10,7 @@ export const imagesEndpoints = {
 export const videosEndpoints = {
   getAllVideos: '/videos/',
   setFavourite: '/videos/toggle-favourite',
+  deleteVideos: '/videos/delete-videos',
   searchByTag: (tag: string) => `/videos/search?tag=${encodeURIComponent(tag)}`,
   semanticSearch: (query: string) =>
     `/videos/semantic-search?query=${encodeURIComponent(query)}`,
