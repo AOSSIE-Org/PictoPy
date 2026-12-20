@@ -92,9 +92,7 @@ VIDEO_EXTENSIONS = {".mp4", ".mov", ".webm", ".m4v"}
 IndexedVideos = Dict[str, Tuple[Optional[str], Mapping[str, Any]]]
 
 
-def video_util_process_folder_videos(
-    folder_data: List[Tuple[str, str, bool]]
-) -> bool:
+def video_util_process_folder_videos(folder_data: List[Tuple[str, str, bool]]) -> bool:
     """Process video folders without cleaning up records after incomplete scans."""
     try:
         os.makedirs(THUMBNAIL_IMAGES_PATH, exist_ok=True)
@@ -112,8 +110,7 @@ def video_util_process_folder_videos(
                     for path in video_util_get_videos_from_folder(
                         folder_path, recursive
                     )
-                    if os.path.normcase(os.path.abspath(path))
-                    not in excluded_paths
+                    if os.path.normcase(os.path.abspath(path)) not in excluded_paths
                 ]
 
                 already_indexed = {
@@ -126,9 +123,7 @@ def video_util_process_folder_videos(
                     )
                 }
 
-                folder_path_to_id = {
-                    os.path.abspath(folder_path): folder_id
-                }
+                folder_path_to_id = {os.path.abspath(folder_path): folder_id}
 
                 folder_video_records = video_util_prepare_video_records(
                     video_files,
@@ -136,11 +131,9 @@ def video_util_process_folder_videos(
                     already_indexed,
                 )
 
-                folder_superseded = (
-                    video_util_collect_superseded_thumbnails(
-                        folder_video_records,
-                        already_indexed,
-                    )
+                folder_superseded = video_util_collect_superseded_thumbnails(
+                    folder_video_records,
+                    already_indexed,
                 )
 
                 all_video_records.extend(folder_video_records)
@@ -151,14 +144,10 @@ def video_util_process_folder_videos(
 
             except Exception as e:
                 scan_failed = True
-                logger.error(
-                    f"Error processing folder {folder_path}: {e}"
-                )
+                logger.error(f"Error processing folder {folder_path}: {e}")
 
         if successfully_scanned_folder_ids:
-            video_util_remove_obsolete_videos(
-                successfully_scanned_folder_ids
-            )
+            video_util_remove_obsolete_videos(successfully_scanned_folder_ids)
 
         if all_video_records:
             written_records = db_bulk_upsert_videos(
@@ -171,14 +160,12 @@ def video_util_process_folder_videos(
             # so the previously indexed posters remain untouched.
             if written_records is None:
                 video_util_remove_thumbnail_files(
-                    record.get("thumbnailPath")
-                    for record in all_video_records
+                    record.get("thumbnailPath") for record in all_video_records
                 )
                 return False
 
             written_posters = {
-                record.get("thumbnailPath")
-                for record in written_records
+                record.get("thumbnailPath") for record in written_records
             }
 
             # Remove old posters only after their replacements were saved.
@@ -202,6 +189,7 @@ def video_util_process_folder_videos(
     except Exception as e:
         logger.error(f"Error processing folders: {e}")
         return False
+
 
 def video_util_remove_thumbnail_files(
     thumbnail_paths: Iterable[Optional[str]],
@@ -352,6 +340,7 @@ def video_util_get_videos_from_folder(
     video_files = []
 
     if recursive:
+
         def raise_walk_error(error):
             raise error
 
@@ -364,9 +353,8 @@ def video_util_get_videos_from_folder(
 
                 file_stat = os.stat(file_path)
 
-                if (
-                    stat.S_ISREG(file_stat.st_mode)
-                    and video_util_is_valid_video(file_path)
+                if stat.S_ISREG(file_stat.st_mode) and video_util_is_valid_video(
+                    file_path
                 ):
                     video_files.append(file_path)
 
@@ -376,13 +364,11 @@ def video_util_get_videos_from_folder(
 
             file_stat = os.stat(file_path)
 
-            if (
-                stat.S_ISREG(file_stat.st_mode)
-                and video_util_is_valid_video(file_path)
-            ):
+            if stat.S_ISREG(file_stat.st_mode) and video_util_is_valid_video(file_path):
                 video_files.append(file_path)
 
     return video_files
+
 
 def video_util_is_valid_video(file_path: str) -> bool:
     """Check video extension and non-empty file size."""
@@ -399,6 +385,7 @@ def video_util_is_valid_video(file_path: str) -> bool:
     except OSError:
         # Permission and other filesystem errors must propagate.
         raise
+
 
 def video_util_generate_thumbnail(
     video_path: str,

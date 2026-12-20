@@ -1,16 +1,16 @@
 from __future__ import annotations
 
-import stat
-import os
-import uuid
 import datetime
-from typing import Iterable, List, Optional, Tuple, Dict, Any, Mapping
 import json
 import logging
+import os
 import sqlite3
-
-from PIL import Image, ExifTags
+import stat
+import uuid
 from pathlib import Path
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
+
+from PIL import ExifTags, Image
 
 from app.config.settings import THUMBNAIL_IMAGES_PATH, SUPPORTED_IMAGE_EXTENSIONS
 from app.database.images import (
@@ -19,20 +19,20 @@ from app.database.images import (
     ImageSyncState,
     UntaggedImageRecord,
     db_bulk_insert_images,
-    db_get_untagged_images,
-    db_update_image_tagged_status,
-    db_insert_image_classes_batch,
-    db_get_image_sync_state_by_folder_ids,
-    db_get_images_by_folder_ids,
-    db_get_images_by_ids,
     db_delete_images_by_ids,
     db_exclude_and_delete_images,
     db_get_excluded_image_paths,
+    db_get_image_sync_state_by_folder_ids,
+    db_get_images_by_folder_ids,
+    db_get_images_by_ids,
+    db_get_untagged_images,
+    db_insert_image_classes_batch,
+    db_update_image_tagged_status,
 )
 from app.database.faces import db_insert_face_embeddings_by_image_id
+from app.logging.setup_logging import get_logger
 from app.models.FaceDetector import FaceDetector
 from app.models.ObjectClassifier import ObjectClassifier
-from app.logging.setup_logging import get_logger
 from app.utils.extract_location_metadata import (
     DATE_SOURCE_EXIF,
     DATE_SOURCE_FILESYSTEM,
@@ -44,11 +44,14 @@ from app.utils.takeout_sidecar import takeout_sidecar_read
 
 logger = get_logger(__name__)
 
-
-# GPS EXIF tag constant
 GPS_INFO_TAG = 34853
+EXIF_IFD_POINTER = 0x8769
 
-logger = logging.getLogger(__name__)
+CAPTURE_DATE_TAGS = (
+    "DateTimeOriginal",
+    "DateTimeDigitized",
+    "DateTime",
+)
 
 
 def image_util_process_folder_images(
@@ -60,6 +63,7 @@ def image_util_process_folder_images(
 
         all_image_records = []
         successfully_scanned_folder_ids = []
+        folder_paths_by_id = {}
         scan_failed = False
 
         known_state = db_get_image_sync_state_by_folder_ids(
@@ -69,20 +73,19 @@ def image_util_process_folder_images(
 
         for folder_path, folder_id, recursive in folder_data:
             try:
-                # Any scan error must reach this handler.
                 image_files = image_util_get_images_from_folder(
-                    folder_path, recursive
+                    folder_path,
+                    recursive,
                 )
 
                 image_files = [
                     path
                     for path in image_files
-                    if os.path.normcase(os.path.abspath(path))
-                    not in excluded_paths
+                    if os.path.normcase(os.path.abspath(path)) not in excluded_paths
                 ]
 
                 folder_path_to_id = {
-                    os.path.abspath(folder_path): folder_id
+                    os.path.abspath(folder_path): folder_id,
                 }
 
                 folder_image_records = image_util_prepare_image_records(
@@ -93,20 +96,20 @@ def image_util_process_folder_images(
 
                 all_image_records.extend(folder_image_records)
 
-                # Mark this folder safe for cleanup only after the
-                # complete scan and record preparation have succeeded.
+                folder_paths_by_id[folder_id] = folder_path
                 successfully_scanned_folder_ids.append(folder_id)
 
-            except Exception as e:
+            except Exception:
                 scan_failed = True
-                logger.error(
-                    f"Error processing folder {folder_path}: {e}"
+                logger.exception(
+                    "Error processing image folder %s",
+                    folder_path,
                 )
 
-        # Never clean records belonging to a folder whose scan failed.
         if successfully_scanned_folder_ids:
             image_util_remove_obsolete_images(
-                successfully_scanned_folder_ids
+                successfully_scanned_folder_ids,
+                folder_paths_by_id,
             )
 
         if all_image_records:
@@ -115,50 +118,58 @@ def image_util_process_folder_images(
 
         return not scan_failed
 
-    except Exception as e:
-        logger.error(f"Error processing folders: {e}")
+    except Exception:
+        logger.exception("Error processing image folders")
         return False
+
 
 def image_util_process_untagged_images() -> bool:
     """Process all untagged images in folders with AI tagging enabled."""
     try:
-        # Step 1: Get all untagged images and whose corresponding folder has AI tagging enabled
         untagged_images = db_get_untagged_images()
+
         if not untagged_images:
-            return True  # No untagged images to process
+            return True
 
-        # Step 2: Process each untagged image
         image_util_classify_and_face_detect_images(untagged_images)
-
         return True
-    except Exception as e:
-        logger.error(f"Error processing untagged images: {e}")
+
+    except Exception:
+        logger.exception("Error processing untagged images")
         return False
 
 
 def image_util_process_unembedded_images() -> None:
     from app.config.settings import (
         SIGLIP2_ACTIVE_CHECKPOINT,
-        SIGLIP2_SCORING_METADATA,
         SIGLIP2_EMBED_BATCH_SIZE,
+        SIGLIP2_SCORING_METADATA,
     )
-    from app.models.model_registry import get_siglip2_registry_keys, get_model_path
-    from app.database.images import db_get_unembedded_images, db_mark_images_embedded
     from app.database.image_embeddings import db_upsert_image_embeddings
+    from app.database.images import (
+        db_get_unembedded_images,
+        db_mark_images_embedded,
+    )
     from app.models.SigLIP2Vision import SigLIP2Vision
+    from app.models.model_registry import (
+        get_model_path,
+        get_siglip2_registry_keys,
+    )
     from app.utils.SigLIP import siglip_util_preprocess_image
-    import os
+
     import time
     import numpy as np
 
     try:
         vision_key, _ = get_siglip2_registry_keys(SIGLIP2_ACTIVE_CHECKPOINT)
         vision_model_path = get_model_path(vision_key)
+
         if not os.path.exists(vision_model_path):
             logger.info("SigLIP2 vision model not installed; skipping embedding pass")
             return
 
         unembedded_images = db_get_unembedded_images()
+
         if not unembedded_images:
             return
 
@@ -167,13 +178,18 @@ def image_util_process_unembedded_images() -> None:
         model_version = metadata["model_version"]
 
         vision_model = SigLIP2Vision(vision_model_path)
+
         try:
             total_images = len(unembedded_images)
             embedded_count = 0
             corrupt_count = 0
             start_time = time.time()
 
-            for i in range(0, total_images, SIGLIP2_EMBED_BATCH_SIZE):
+            for i in range(
+                0,
+                total_images,
+                SIGLIP2_EMBED_BATCH_SIZE,
+            ):
                 batch = unembedded_images[i : i + SIGLIP2_EMBED_BATCH_SIZE]
 
                 good_arrays = []
@@ -183,7 +199,11 @@ def image_util_process_unembedded_images() -> None:
                     image_id = image["id"]
                     image_path = image["path"]
 
-                    preprocessed = siglip_util_preprocess_image(image_path, resolution)
+                    preprocessed = siglip_util_preprocess_image(
+                        image_path,
+                        resolution,
+                    )
+
                     if preprocessed is None:
                         corrupt_count += 1
                         continue
@@ -192,36 +212,35 @@ def image_util_process_unembedded_images() -> None:
                     good_ids.append(image_id)
 
                 if good_arrays:
-                    stacked = np.stack(good_arrays)  # [N, 3, R, R]
-                    embeddings = vision_model.get_embedding(stacked)  # [N, D]
+                    stacked = np.stack(good_arrays)
+                    embeddings = vision_model.get_embedding(stacked)
 
-                    rows = []
-                    for idx, emb in enumerate(embeddings):
-                        rows.append((good_ids[idx], model_version, emb))
+                    rows = [
+                        (good_ids[idx], model_version, embedding)
+                        for idx, embedding in enumerate(embeddings)
+                    ]
 
                     db_upsert_image_embeddings(rows)
                     embedded_count += len(good_arrays)
 
-                if good_ids:
-                    # Only mark images that actually got an embedding row.
-                    # Corrupt images stay isEmbedded=False and get retried on
-                    # the next pass -- unlike YOLO/FaceNet inference, preprocessing
-                    # is a cheap check (PIL failing to open/decode), so the retry
-                    # cost is low, and a file that becomes readable later (a
-                    # transient lock, a restored backup) eventually gets embedded
-                    # instead of being permanently excluded from semantic search.
                     db_mark_images_embedded(good_ids)
 
             elapsed = time.time() - start_time
+
             logger.info(
-                f"SigLIP2 embedding pass complete. Total: {total_images}, Embedded: {embedded_count}, Corrupt: {corrupt_count}, Elapsed: {elapsed:.2f}s"
+                "SigLIP2 embedding pass complete. "
+                "Total: %s, Embedded: %s, Corrupt: %s, Elapsed: %.2fs",
+                total_images,
+                embedded_count,
+                corrupt_count,
+                elapsed,
             )
 
         finally:
             vision_model.close()
 
-    except Exception as e:
-        logger.error(f"Error processing unembedded images: {e}")
+    except Exception:
+        logger.exception("Error processing unembedded images")
 
 
 def image_util_classify_and_face_detect_images(
@@ -231,26 +250,27 @@ def image_util_classify_and_face_detect_images(
     object_classifier = ObjectClassifier()
     face_detector = FaceDetector()
     total_faces_skipped = 0
+
     try:
         for image in untagged_images:
             image_path = image["path"]
             image_id = image["id"]
 
-            # Step 1: Get classes
             classes = object_classifier.get_classes(image_path)
 
-            # Step 2: Insert class-image pairs if classes were detected
-            if len(classes) > 0:
-                # Create image-class pairs
+            if classes:
                 image_class_pairs = [(image_id, class_id) for class_id in classes]
-                logger.debug(f"Image-class pairs: {image_class_pairs}")
 
-                # Insert the pairs into the database
+                logger.debug(
+                    "Image-class pairs: %s",
+                    image_class_pairs,
+                )
+
                 db_insert_image_classes_batch(image_class_pairs)
 
-            # Step 3: Detect faces if "person" class is present
             if classes and 0 in classes:
                 result = face_detector.detect_faces(image_path)
+
                 if result and result["embeddings"]:
                     try:
                         db_insert_face_embeddings_by_image_id(
@@ -260,19 +280,18 @@ def image_util_classify_and_face_detect_images(
                             bbox=result["bboxes"],
                         )
                     except sqlite3.IntegrityError:
-                        # The image can be deleted during inference, which fails
-                        # the faces FK; skip it rather than abort the whole pass.
                         logger.info(
-                            f"Image {image_id} was removed during tagging; skipping"
+                            "Image %s was removed during tagging; skipping",
+                            image_id,
                         )
                         continue
+
                 if result:
                     total_faces_skipped += result["faces_skipped"]
 
-            # Step 4: Update the image status in the database
             db_update_image_tagged_status(image_id, True)
+
     finally:
-        # Ensure resources are cleaned up
         object_classifier.close()
         face_detector.close()
 
@@ -280,47 +299,46 @@ def image_util_classify_and_face_detect_images(
 
 
 def image_util_is_unchanged(
-    image_path: str, recorded: Optional[ImageSyncState]
+    image_path: str,
+    recorded: Optional[ImageSyncState],
 ) -> bool:
-    """
-    True when the file and its thumbnail both match what the last scan recorded.
-
-    A row written before file_mtime was tracked has no mtime to compare, so it
-    gets reread once and carries the field from then on.
-    """
+    """Return whether the file and thumbnail match the last recorded scan."""
     if not recorded:
         return False
 
     recorded_size = recorded.get("file_size")
     recorded_mtime = recorded.get("file_mtime")
+
     if recorded_size is None or recorded_mtime is None:
         return False
 
     try:
         stats = os.stat(image_path)
-    except OSError:
+    except FileNotFoundError:
         return False
+    except OSError:
+        raise
 
     if stats.st_size != recorded_size or int(stats.st_mtime) != recorded_mtime:
         return False
 
-    # A Takeout sidecar can land after its photo, and that leaves the photo's
-    # own size and mtime untouched. Only rows still on the mtime stand-in can
-    # gain from it, so only they pay for the lookup.
     if recorded.get("date_source") == DATE_SOURCE_FILESYSTEM:
         sidecar_dt, _, _ = takeout_sidecar_read(image_path)
+
         if sidecar_dt:
             return False
 
-    # Skipping the file means keeping its existing thumbnail, so that thumbnail
-    # has to still be there. Zero bytes is a half-written one, not a usable one.
     thumbnail_path = recorded.get("thumbnailPath")
+
     if not thumbnail_path:
         return False
+
     try:
         return os.path.getsize(thumbnail_path) > 0
-    except OSError:
+    except FileNotFoundError:
         return False
+    except OSError:
+        raise
 
 
 def image_util_prepare_image_records(
@@ -328,31 +346,23 @@ def image_util_prepare_image_records(
     folder_path_to_id: Dict[str, FolderId],
     known_state: Optional[Dict[str, ImageSyncState]] = None,
 ) -> List[ImageRecord]:
-    """
-    Prepare image records with thumbnails for database insertion.
-    Automatically extracts GPS coordinates and capture datetime from metadata.
-
-    Args:
-        image_files: List of image file paths
-        folder_path_to_id: Dictionary mapping folder paths to IDs
-        known_state: Size/mtime recorded for already-stored paths. Files matching
-            it are left alone; omit to reread every file.
-
-    Returns:
-        List of image record dictionaries ready for database insertion
-    """
+    """Prepare image records and thumbnails for database insertion."""
     image_records = []
     extractor = MetadataExtractor()
     known_state = known_state or {}
     skipped = 0
 
     for image_path in image_files:
-        folder_id = image_util_find_folder_id_for_image(image_path, folder_path_to_id)
+        folder_id = image_util_find_folder_id_for_image(
+            image_path,
+            folder_path_to_id,
+        )
 
         if not folder_id:
-            continue  # Skip if no matching folder ID found
+            continue
 
         recorded = known_state.get(os.path.normcase(os.path.abspath(image_path)))
+
         if image_util_is_unchanged(image_path, recorded):
             skipped += 1
             continue
@@ -360,77 +370,93 @@ def image_util_prepare_image_records(
         image_id = str(uuid.uuid4())
         thumbnail_name = f"thumbnail_{image_id}.jpg"
         thumbnail_path = os.path.abspath(
-            os.path.join(THUMBNAIL_IMAGES_PATH, thumbnail_name)
+            os.path.join(
+                THUMBNAIL_IMAGES_PATH,
+                thumbnail_name,
+            )
         )
 
-        # Generate thumbnail
-        if image_util_generate_thumbnail(image_path, thumbnail_path):
-            metadata = image_util_extract_metadata(image_path)
-            logger.debug(f"Extracted metadata for {image_path}: {metadata}")
+        if not image_util_generate_thumbnail(
+            image_path,
+            thumbnail_path,
+        ):
+            continue
 
-            # Automatically extract GPS coordinates and datetime from metadata
-            # Don't fail upload if extraction fails
-            metadata_json = json.dumps(metadata)
-            latitude, longitude, captured_at = None, None, None
+        metadata = image_util_extract_metadata(image_path)
 
-            try:
-                latitude, longitude, captured_at = extractor.extract_all(metadata_json)
+        logger.debug(
+            "Extracted metadata for %s: %s",
+            image_path,
+            metadata,
+        )
 
-                # Log GPS extraction results
-                # (0 is a valid coordinate, so test for None rather than truthiness)
-                if latitude is not None and longitude is not None:
-                    logger.info(
-                        f"GPS extracted for {os.path.basename(image_path)}: ({latitude}, {longitude})"
-                    )
-                if captured_at:
-                    logger.debug(
-                        f"Date extracted for {os.path.basename(image_path)}: {captured_at}"
-                    )
-            except Exception as e:
-                logger.warning(
-                    f"GPS extraction failed for {os.path.basename(image_path)}: {e}"
+        metadata_json = json.dumps(metadata)
+        latitude = None
+        longitude = None
+        captured_at = None
+
+        try:
+            latitude, longitude, captured_at = extractor.extract_all(metadata_json)
+
+            if latitude is not None and longitude is not None:
+                logger.info(
+                    "GPS extracted for %s: (%s, %s)",
+                    os.path.basename(image_path),
+                    latitude,
+                    longitude,
                 )
-                # Continue without GPS - don't fail the upload
 
-            # Build image record with GPS data
-            # ALWAYS include latitude, longitude, captured_at (even if None)
-            # to satisfy SQL INSERT statement named parameters
-            image_record: ImageRecord = {
-                "id": image_id,
-                "path": image_path,
-                "folder_id": folder_id,
-                "thumbnailPath": thumbnail_path,
-                "metadata": metadata_json,
-                "isTagged": False,
-                "isEmbedded": False,
-                "latitude": latitude,  # Can be None
-                "longitude": longitude,  # Can be None
-                "captured_at": (
-                    captured_at.isoformat()
-                    if isinstance(captured_at, datetime.datetime) and captured_at
-                    else captured_at
-                ),  # Can be None
-            }
+            if captured_at:
+                logger.debug(
+                    "Date extracted for %s: %s",
+                    os.path.basename(image_path),
+                    captured_at,
+                )
 
-            image_records.append(image_record)
+        except Exception:
+            logger.warning(
+                "GPS extraction failed for %s",
+                os.path.basename(image_path),
+                exc_info=True,
+            )
+
+        image_record: ImageRecord = {
+            "id": image_id,
+            "path": image_path,
+            "folder_id": folder_id,
+            "thumbnailPath": thumbnail_path,
+            "metadata": metadata_json,
+            "isTagged": False,
+            "isEmbedded": False,
+            "latitude": latitude,
+            "longitude": longitude,
+            "captured_at": (
+                captured_at.isoformat()
+                if isinstance(captured_at, datetime.datetime)
+                else captured_at
+            ),
+        }
+
+        image_records.append(image_record)
 
     if skipped:
-        logger.info(f"Skipped {skipped} unchanged image(s) during rescan")
+        logger.info(
+            "Skipped %s unchanged image(s) during rescan",
+            skipped,
+        )
 
     return image_records
 
 
 def image_util_get_images_from_folder(
-    folder_path: str, recursive: bool = True
+    folder_path: str,
+    recursive: bool = True,
 ) -> List[str]:
-    """Get image files from a folder.
-
-    Filesystem errors are propagated so an incomplete scan cannot be
-    mistaken for a successful empty scan.
-    """
+    """Get image files from a folder, propagating filesystem errors."""
     image_files = []
 
     if recursive:
+
         def raise_walk_error(error):
             raise error
 
@@ -440,335 +466,401 @@ def image_util_get_images_from_folder(
         ):
             for file in files:
                 file_path = os.path.join(root, file)
-
                 file_stat = os.stat(file_path)
 
-                if (
-                    os.path.stat.S_ISREG(file_stat.st_mode)
-                    and image_util_is_valid_image(file_path)
+                if stat.S_ISREG(file_stat.st_mode) and image_util_is_valid_image(
+                    file_path
                 ):
                     image_files.append(file_path)
 
     else:
         for file in os.listdir(folder_path):
             file_path = os.path.join(folder_path, file)
-
             file_stat = os.stat(file_path)
 
-            if (
-                os.path.stat.S_ISREG(file_stat.st_mode)
-                and image_util_is_valid_image(file_path)
-            ):
+            if stat.S_ISREG(file_stat.st_mode) and image_util_is_valid_image(file_path):
                 image_files.append(file_path)
 
     return image_files
 
+
 def image_util_generate_thumbnail(
-    image_path: str, thumbnail_path: str, size: Tuple[int, int] = (600, 600)
+    image_path: str,
+    thumbnail_path: str,
+    size: Tuple[int, int] = (600, 600),
 ) -> bool:
-    """Generate thumbnail for a single image."""
-    try:
-        with Image.open(image_path) as img:
-            img.thumbnail(size)
+    """Generate a thumbnail, skipping corrupt images and propagating I/O errors."""
+    # Opening the source separately ensures filesystem errors propagate.
+    with open(image_path, "rb") as source:
+        try:
+            with Image.open(source) as img:
+                img.load()
+                thumbnail = img.copy()
 
-            # Convert to RGB if the image has an alpha channel or is not RGB
-            if img.mode in ("RGBA", "P"):
-                img = img.convert("RGB")
+        except Exception as error:
+            if isinstance(error, OSError) and error.errno is not None:
+                raise
 
-            img.save(thumbnail_path, "JPEG")  # Always save thumbnails as JPEG
-        return True
-    except Exception as e:
-        logger.error(f"Error generating thumbnail for {image_path}: {e}")
-        return False
+            logger.warning(
+                "Skipping unreadable image %s: %s",
+                image_path,
+                error,
+            )
+            return False
+
+    thumbnail.thumbnail(size)
+
+    if thumbnail.mode not in ("RGB", "L"):
+        thumbnail = thumbnail.convert("RGB")
+
+    # Do not catch write errors: a failed thumbnail write means the folder
+    # preparation is incomplete and must not be marked safe for cleanup.
+    thumbnail.save(thumbnail_path, "JPEG")
+
+    return True
 
 
-def image_util_remove_files(file_paths: Iterable[Optional[str]]) -> List[str]:
-    """Delete files, tolerating ones that are already gone.
-
-    Returns the paths that could not be deleted, so callers can report them
-    instead of pretending the file is gone.
-    """
-    failed: List[str] = []
+def image_util_remove_files(
+    file_paths: Iterable[Optional[str]],
+) -> List[str]:
+    """Delete files and return paths that could not be deleted."""
+    failed = []
 
     for file_path in file_paths:
         if not file_path:
             continue
+
         try:
             os.remove(file_path)
-            logger.info(f"Removed file: {file_path}")
+            logger.info("Removed file: %s", file_path)
+
         except FileNotFoundError:
-            pass  # Already gone is the outcome we wanted.
-        except OSError as e:
-            logger.error(f"Error removing file {file_path}: {e}")
+            pass
+
+        except OSError as error:
+            logger.error(
+                "Error removing file %s: %s",
+                file_path,
+                error,
+            )
             failed.append(file_path)
 
     return failed
 
 
-def image_util_remove_obsolete_images(folder_id_list: List[FolderId]) -> int:
+def image_util_remove_obsolete_images(
+    folder_id_list: List[FolderId],
+    folder_paths_by_id: Optional[Dict[FolderId, str]] = None,
+) -> int:
     """
-    Remove obsolete images that no longer exist in the filesystem.
+    Remove obsolete image records only when filesystem availability is known.
 
-    Args:
-        folder_id_list: List of folder IDs to check for obsolete images
-
-    Returns:
-        Number of obsolete images removed
+    A missing image is considered obsolete only when its containing directory
+    and registered root folder can still be accessed. Any permission or I/O
+    error aborts cleanup before database records are deleted.
     """
+    folder_paths_by_id = folder_paths_by_id or {}
     existing_db_images = db_get_images_by_folder_ids(folder_id_list)
 
     obsolete_images = []
     obsolete_thumbnails = []
+
     for image_id, image_path, thumbnail_path in existing_db_images:
-        if not os.path.exists(image_path):
+        folder_id = None
+
+        # Find the registered root folder for this image.
+        for candidate_folder_id, folder_path in folder_paths_by_id.items():
+            try:
+                common_path = os.path.commonpath(
+                    [
+                        os.path.abspath(image_path),
+                        os.path.abspath(folder_path),
+                    ]
+                )
+            except ValueError:
+                continue
+
+            if common_path == os.path.abspath(folder_path):
+                folder_id = candidate_folder_id
+                break
+
+        if folder_id is None:
+            logger.warning(
+                "Cannot determine registered folder for image %s; "
+                "skipping obsolete-image cleanup",
+                image_path,
+            )
+            return 0
+
+        registered_folder = folder_paths_by_id[folder_id]
+
+        try:
+            os.stat(registered_folder)
+        except OSError as error:
+            logger.error(
+                "Cannot verify registered folder %s; aborting cleanup: %s",
+                registered_folder,
+                error,
+            )
+            return 0
+
+        try:
+            os.stat(image_path)
+
+        except FileNotFoundError:
+            # A missing file is only considered obsolete if its parent
+            # directory and registered root are still accessible.
+            parent_folder = os.path.dirname(image_path)
+
+            try:
+                os.stat(parent_folder)
+                os.stat(registered_folder)
+            except OSError as error:
+                logger.error(
+                    "Cannot verify image storage for %s; " "aborting cleanup: %s",
+                    image_path,
+                    error,
+                )
+                return 0
+
             obsolete_images.append(image_id)
             obsolete_thumbnails.append(thumbnail_path)
 
+        except OSError as error:
+            logger.error(
+                "Cannot verify image %s; aborting cleanup: %s",
+                image_path,
+                error,
+            )
+            return 0
+
     if obsolete_images:
         image_util_remove_files(obsolete_thumbnails)
-        db_delete_images_by_ids(obsolete_images)
-        logger.info(f"Removed {len(obsolete_images)} obsolete image(s) from database")
+
+        delete_success = db_delete_images_by_ids(obsolete_images)
+
+        if not delete_success:
+            logger.error("Failed to delete obsolete image records from database")
+            return 0
+
+        logger.info(
+            "Removed %s obsolete image(s) from database",
+            len(obsolete_images),
+        )
 
     return len(obsolete_images)
 
 
 def image_util_delete_images(
-    image_ids: List[str], delete_from_device: bool = False
+    image_ids: List[str],
+    delete_from_device: bool = False,
 ) -> Dict[str, List[str]]:
-    """Delete images from the gallery, optionally deleting the files as well.
-
-    Args:
-        image_ids: Images to delete.
-        delete_from_device: True also deletes each file from its folder on disk.
-            False leaves the files alone and records their paths so a later
-            folder scan does not re-import them.
-
-    Returns:
-        {"deleted_ids": ids whose database row was actually removed,
-         "failed_paths": paths that did not end up fully deleted -- either the
-         file itself could not be removed, or the database delete failed
-         after the file was already gone (delete_from_device=True), or the
-         exclude+delete transaction failed outright (delete_from_device=False)}
-    """
-    # db_get_images_by_ids keeps repeated ids, which would delete the same photo
-    # twice and report its id once per repeat. dict.fromkeys drops the repeats
-    # and keeps request order.
+    """Delete images from the gallery, optionally deleting files from disk."""
     image_ids = list(dict.fromkeys(image_ids))
     images = db_get_images_by_ids(image_ids)
-    if not images:
-        return {"deleted_ids": [], "failed_paths": []}
 
-    failed_paths: List[str] = []
-    deletable: List[dict] = []
-    deleted_ids: List[str] = []
+    if not images:
+        return {
+            "deleted_ids": [],
+            "failed_paths": [],
+        }
+
+    failed_paths = []
+    deletable = []
+    deleted_ids = []
 
     if delete_from_device:
-        # Delete the file first: a row is only dropped once its file is actually
-        # gone, so a permission error never leaves the gallery claiming a photo
-        # was deleted while the file is still sitting in the folder.
         for image in images:
             failed = image_util_remove_files([image["path"]])
+
             if failed:
                 failed_paths.extend(failed)
             else:
                 deletable.append(image)
 
         candidate_ids = [image["id"] for image in deletable]
+
         if candidate_ids:
             if db_delete_images_by_ids(candidate_ids):
                 deleted_ids = candidate_ids
             else:
-                # The files above are already gone from disk, but the row
-                # delete failed and was rolled back, so none of these rows
-                # actually went away. Don't claim them as deleted, don't
-                # touch their thumbnails, and flag their paths so the caller
-                # knows these files were removed but need to be restored.
                 failed_paths.extend(image["path"] for image in deletable)
                 deletable = []
+
     else:
         deletable = list(images)
-        # db_get_images_by_ids hands folder_id back as "" when the image has none,
-        # and the foreign key needs a real folder id or NULL.
+
         entries = [
-            (image["path"], image.get("folder_id") or None) for image in deletable
+            (
+                image["path"],
+                image.get("folder_id") or None,
+            )
+            for image in deletable
         ]
-        # Exclusion insert and row delete share one transaction, so a failure
-        # partway through can't leave the file re-importable (row gone, no
-        # exclusion) or the exclusion orphaned (row still there).
+
         exclude_and_delete_result = db_exclude_and_delete_images(
-            entries, [image["id"] for image in deletable]
+            entries,
+            [image["id"] for image in deletable],
         )
+
         if exclude_and_delete_result is None:
-            # Transaction failed and was rolled back -- nothing was excluded
-            # or deleted, so don't report any of these as removed.
             failed_paths.extend(image["path"] for image in deletable)
             deletable = []
+
         else:
             deleted_ids = exclude_and_delete_result
             deleted = set(deleted_ids)
+
             deletable = [image for image in deletable if image["id"] in deleted]
 
-    # Thumbnails are PictoPy's own cache, so they go in both modes -- only for
-    # images whose row delete actually committed.
     image_util_remove_files([image.get("thumbnailPath") for image in deletable])
 
-    return {"deleted_ids": deleted_ids, "failed_paths": failed_paths}
+    return {
+        "deleted_ids": deleted_ids,
+        "failed_paths": failed_paths,
+    }
 
 
 def image_util_create_folder_path_mapping(
     folder_ids: List[Tuple[FolderId, str]],
 ) -> Dict[str, FolderId]:
-    """
-    Create a dictionary mapping folder paths to their IDs.
+    """Create a mapping from absolute folder paths to folder IDs."""
+    folder_path_to_id = {}
 
-    Args:
-        folder_ids: List of tuples containing (folder_id, folder_path)
-
-    Returns:
-        Dictionary mapping absolute folder paths to folder IDs
-    """
-    folder_path_to_id: Dict[str, FolderId] = {}
     for folder_id, folder_path in folder_ids:
         path = os.path.abspath(folder_path)
         folder_path_to_id[path] = folder_id
+
     return folder_path_to_id
 
 
 def image_util_find_folder_id_for_image(
-    image_path: str, folder_path_to_id: Dict[str, FolderId]
+    image_path: str,
+    folder_path_to_id: Dict[str, FolderId],
 ) -> Optional[FolderId]:
-    """
-    Find the most specific folder ID for a given image path.
-
-    Args:
-        image_path: Path to the image file
-        folder_path_to_id: Dictionary mapping folder paths to IDs
-
-    Returns:
-        Folder ID if found, None otherwise
-    """
-    parent_folder = os.path.dirname(image_path)
-
+    """Find the most specific registered folder ID for an image path."""
+    parent_folder = os.path.dirname(os.path.abspath(image_path))
     current_path = parent_folder
+
     while current_path:
         if current_path in folder_path_to_id:
             return folder_path_to_id[current_path]
-        current_path = os.path.dirname(current_path)
+
+        parent = os.path.dirname(current_path)
+
+        if parent == current_path:
+            break
+
+        current_path = parent
 
     return None
 
+
 def image_util_is_valid_image(file_path: str) -> bool:
     """Check whether a file is a valid image with an allowed extension."""
-    file_extension = Path(file_path).suffix.lower()
-
-    if file_extension not in SUPPORTED_IMAGE_EXTENSIONS:
+    if Path(file_path).suffix.lower() not in SUPPORTED_IMAGE_EXTENSIONS:
         return False
 
-    try:
-        with Image.open(file_path) as img:
-            img.verify()
-        return True
+    # Filesystem errors from open() propagate to the folder scan.
+    with open(file_path, "rb") as source:
+        try:
+            with Image.open(source) as img:
+                img.verify()
 
-    except Image.UnidentifiedImageError:
-        # A corrupt or unrecognized image is not a valid image.
-        return False
+            return True
 
-    except OSError:
-        # Filesystem errors must propagate so incomplete scans are detected.
-        raise
+        except Exception as error:
+            # Pillow can raise OSError for corrupt image bytes too. Those
+            # decoder errors commonly have no errno; actual filesystem errors
+            # with an errno must propagate.
+            if isinstance(error, OSError) and error.errno is not None:
+                raise
 
-    except Exception:
-        # Other image-decoding errors indicate an invalid image.
-        return False
+            logger.debug(
+                "Skipping invalid image %s: %s",
+                file_path,
+                error,
+            )
+            return False
+
 
 def _convert_to_degrees(value):
-    """Converts a GPS coordinate value from DMS to decimal degrees."""
+    """Convert a GPS coordinate from degrees, minutes, seconds to degrees."""
 
-    def to_float(v):
-        # Handle rational EXIF values (IFDRational/Fraction objects having numerator & denominator)
-        if hasattr(v, "numerator") and hasattr(v, "denominator"):
-            den = float(v.denominator)
-            # Edge case: corrupted EXIF metadata can have denominator == 0, raising ZeroDivisionError
-            if den == 0.0:
+    def to_float(item):
+        if hasattr(item, "numerator") and hasattr(item, "denominator"):
+            denominator = float(item.denominator)
+
+            if denominator == 0.0:
                 raise ZeroDivisionError("EXIF GPS rational denominator is zero")
-            return float(v.numerator) / den
-        return float(v)
 
-    d, m, s = (to_float(v) for v in value[:3])
-    return d + (m / 60.0) + (s / 3600.0)
+            return float(item.numerator) / denominator
+
+        return float(item)
+
+    degrees, minutes, seconds = (to_float(item) for item in value[:3])
+
+    return degrees + (minutes / 60.0) + (seconds / 3600.0)
 
 
-def _extract_gps_coordinates(exif_data: Any) -> Tuple[float | None, float | None]:
-    """
-    Extracts GPS coordinates from EXIF data.
-    Args:
-        exif_data: The EXIF data from an image (PIL.Image.Exif object).
-    Returns:
-        A tuple containing latitude and longitude, or (None, None) if not found.
-    """
+def _extract_gps_coordinates(
+    exif_data: Any,
+) -> Tuple[float | None, float | None]:
+    """Extract GPS latitude and longitude from EXIF data."""
     latitude = None
     longitude = None
 
-    if exif_data:
-        gps_data = exif_data.get_ifd(GPS_INFO_TAG)
-        if isinstance(gps_data, dict):
-            try:
-                lat_dms = gps_data.get(2)
-                lat_ref = gps_data.get(1)
-                lon_dms = gps_data.get(4)
-                lon_ref = gps_data.get(3)
+    if not exif_data:
+        return latitude, longitude
 
-                if lat_dms and lat_ref and lon_dms and lon_ref:
-                    if isinstance(lat_ref, bytes):
-                        lat_ref = lat_ref.decode("ascii")
-                    if isinstance(lon_ref, bytes):
-                        lon_ref = lon_ref.decode("ascii")
+    gps_data = exif_data.get_ifd(GPS_INFO_TAG)
 
-                    latitude = _convert_to_degrees(lat_dms)
-                    if lat_ref.strip() != "N":
-                        latitude = -latitude
+    if not isinstance(gps_data, dict):
+        return latitude, longitude
 
-                    longitude = _convert_to_degrees(lon_dms)
-                    if lon_ref.strip() != "E":
-                        longitude = -longitude
-            except (
-                KeyError,
-                IndexError,
-                TypeError,
-                ValueError,
-                AttributeError,
-                ZeroDivisionError,
-            ):
-                # Edge case: corrupted DMS tuples or zero denominators fall back to None
-                # so an invalid GPS tag never aborts the wider metadata extraction or folder scan.
-                latitude = None
-                longitude = None
-        else:
-            pass
+    try:
+        lat_dms = gps_data.get(2)
+        lat_ref = gps_data.get(1)
+        lon_dms = gps_data.get(4)
+        lon_ref = gps_data.get(3)
+
+        if not (lat_dms and lat_ref and lon_dms and lon_ref):
+            return latitude, longitude
+
+        if isinstance(lat_ref, bytes):
+            lat_ref = lat_ref.decode("ascii")
+
+        if isinstance(lon_ref, bytes):
+            lon_ref = lon_ref.decode("ascii")
+
+        latitude = _convert_to_degrees(lat_dms)
+
+        if lat_ref.strip() != "N":
+            latitude = -latitude
+
+        longitude = _convert_to_degrees(lon_dms)
+
+        if lon_ref.strip() != "E":
+            longitude = -longitude
+
+    except (
+        KeyError,
+        IndexError,
+        TypeError,
+        ValueError,
+        AttributeError,
+        ZeroDivisionError,
+    ):
+        latitude = None
+        longitude = None
 
     return latitude, longitude
 
 
-# Pointer to the EXIF sub-IFD, where the capture timestamps actually live.
-EXIF_IFD_POINTER = 0x8769
-
-# Preference order. DateTimeOriginal is when the shutter fired; DateTime is
-# the file's own timestamp and can be a later edit, so it comes last.
-CAPTURE_DATE_TAGS = ("DateTimeOriginal", "DateTimeDigitized", "DateTime")
-
-
-def _extract_capture_datetime(exif_data: Any) -> Optional[str]:
-    """
-    Read the capture timestamp out of EXIF.
-
-    getexif() returns IFD0 only, and DateTimeOriginal lives in the EXIF
-    sub-IFD, so reading the top level alone finds nothing and every photo
-    silently falls back to the file's modification time. Both are searched
-    here, sub-IFD first.
-    """
-    # Identity check, not truthiness: an Exif object is a mapping over IFD0,
-    # so one whose dates live only in the sub-IFD is falsy while still
-    # carrying exactly the value being looked for.
+def _extract_capture_datetime(
+    exif_data: Any,
+) -> Optional[str]:
+    """Extract the capture timestamp from EXIF data."""
     if exif_data is None:
         return None
 
@@ -779,10 +871,12 @@ def _extract_capture_datetime(exif_data: Any) -> Optional[str]:
     }
 
     sources = []
+
     try:
         sources.append(exif_data.get_ifd(EXIF_IFD_POINTER) or {})
     except (AttributeError, KeyError, OSError, ValueError):
         pass
+
     try:
         sources.append(dict(exif_data))
     except (TypeError, ValueError):
@@ -790,15 +884,21 @@ def _extract_capture_datetime(exif_data: Any) -> Optional[str]:
 
     for name in CAPTURE_DATE_TAGS:
         tag_id = tag_ids.get(name)
+
         if tag_id is None:
             continue
+
         for source in sources:
             value = source.get(tag_id)
+
             if not value:
                 continue
+
             if isinstance(value, (bytes, bytearray)):
                 value = value.decode("utf-8", "ignore")
+
             value = str(value).strip().split("\x00", 1)[0]
+
             if value:
                 return value
 
@@ -806,10 +906,10 @@ def _extract_capture_datetime(exif_data: Any) -> Optional[str]:
 
 
 def image_util_extract_metadata(image_path: str) -> dict:
-    """Extract metadata for a given image file with detailed debug logging."""
-    logger.debug(f"image_util_extract_metadata called for: {image_path}")
+    """Extract image metadata while handling missing and corrupt files safely."""
+    logger.debug("image_util_extract_metadata called for: %s", image_path)
 
-    if not os.path.exists(image_path):
+    def unknown_metadata():
         return {
             "name": os.path.basename(image_path),
             "date_created": None,
@@ -822,128 +922,144 @@ def image_util_extract_metadata(image_path: str) -> dict:
             "item_type": "unknown",
         }
 
+    # A genuinely missing file is not a filesystem scan failure.
     try:
         stats = os.stat(image_path)
-        logger.debug(f"File exists. Size = {stats.st_size} bytes")
-        date_source = DATE_SOURCE_EXIF
+    except FileNotFoundError:
+        return unknown_metadata()
+    # Permission and other filesystem errors must propagate.
+    except OSError:
+        raise
 
-        try:
-            with Image.open(image_path) as img:
-                width, height = img.size
-                mime_type = Image.MIME.get(img.format, "unknown")
-                logger.debug(f"Pillow opened image: {width}x{height}, type={mime_type}")
+    date_source = DATE_SOURCE_EXIF
 
-                # Robust EXIF extraction with safe fallback
+    try:
+        with Image.open(image_path) as img:
+            width, height = img.size
+            mime_type = Image.MIME.get(img.format, "unknown")
+
+            try:
+                exif_data = (
+                    img.getexif()
+                    if hasattr(img, "getexif")
+                    else getattr(img, "_getexif", lambda: None)()
+                )
+            except Exception:
+                exif_data = None
+
+            dt_original = _extract_capture_datetime(exif_data)
+            if dt_original:
                 try:
-                    exif_data = (
-                        img.getexif()
-                        if hasattr(img, "getexif")
-                        else getattr(img, "_getexif", lambda: None)()
-                    )
-                except Exception:
-                    exif_data = None
+                    datetime.datetime.strptime(dt_original, "%Y:%m:%d %H:%M:%S")
+                except ValueError:
+                    dt_original = None
 
-                dt_original = _extract_capture_datetime(exif_data)
-                # A placeholder like "0000:00:00 00:00:00" must not block the sidecar.
-                if dt_original:
-                    try:
-                        datetime.datetime.strptime(dt_original, "%Y:%m:%d %H:%M:%S")
-                    except ValueError:
-                        dt_original = None
-                latitude, longitude = _extract_gps_coordinates(exif_data)
+            latitude, longitude = _extract_gps_coordinates(exif_data)
 
-                # A Google Takeout export drops EXIF from part of its own
-                # library and keeps the real values in a sibling JSON file.
-                if not dt_original or latitude is None:
-                    sidecar_dt, sidecar_lat, sidecar_lon = takeout_sidecar_read(
-                        image_path
-                    )
-                    if not dt_original and sidecar_dt:
-                        dt_original = sidecar_dt
-                        date_source = DATE_SOURCE_SIDECAR
-                    if latitude is None and sidecar_lat is not None:
-                        latitude, longitude = sidecar_lat, sidecar_lon
+            if not dt_original or latitude is None:
+                sidecar_dt, sidecar_lat, sidecar_lon = takeout_sidecar_read(image_path)
 
-                # Safe parse; fall back to mtime without losing width/height
-                if dt_original:
-                    try:
-                        date_created = datetime.datetime.strptime(
-                            dt_original.strip().split("\x00", 1)[0],
-                            "%Y:%m:%d %H:%M:%S",
-                        ).isoformat()
-                    except ValueError:
-                        date_created = datetime.datetime.fromtimestamp(
-                            stats.st_mtime
-                        ).isoformat()
-                        date_source = DATE_SOURCE_FILESYSTEM
-                else:
+                if not dt_original and sidecar_dt:
+                    dt_original = sidecar_dt
+                    date_source = DATE_SOURCE_SIDECAR
+
+                if latitude is None and sidecar_lat is not None:
+                    latitude, longitude = sidecar_lat, sidecar_lon
+
+            if dt_original:
+                try:
+                    date_created = datetime.datetime.strptime(
+                        dt_original.strip().split("\x00", 1)[0],
+                        "%Y:%m:%d %H:%M:%S",
+                    ).isoformat()
+                except ValueError:
                     date_created = datetime.datetime.fromtimestamp(
                         stats.st_mtime
                     ).isoformat()
                     date_source = DATE_SOURCE_FILESYSTEM
-
-            metadata_dict = {
-                "name": os.path.basename(image_path),
-                "date_created": date_created,
-                "date_source": date_source,
-                "width": width,
-                "height": height,
-                "file_location": image_path,
-                "file_size": stats.st_size,
-                # Whole seconds: external drives are often FAT/exFAT, whose
-                # coarser mtime would otherwise never compare equal to its own
-                # float from a previous scan.
-                "file_mtime": int(stats.st_mtime),
-                "item_type": mime_type,
-            }
-
-            if latitude is not None and longitude is not None:
-                metadata_dict["latitude"] = latitude
-                metadata_dict["longitude"] = longitude
-
-            return metadata_dict
-
-        except Exception as e:
-            logger.error(f"Pillow could not open image {image_path}: {e}")
-            return {
-                "name": os.path.basename(image_path),
-                "date_created": datetime.datetime.fromtimestamp(
+            else:
+                date_created = datetime.datetime.fromtimestamp(
                     stats.st_mtime
-                ).isoformat(),
-                "date_source": DATE_SOURCE_FILESYSTEM,
-                "file_location": image_path,
-                "file_size": stats.st_size,
-                "file_mtime": int(stats.st_mtime),
-                "width": 0,
-                "height": 0,
-                "item_type": "unknown",
-            }
+                ).isoformat()
+                date_source = DATE_SOURCE_FILESYSTEM
 
-    except Exception:
+    except FileNotFoundError:
+        # The file may have disappeared after the initial stat.
+        return unknown_metadata()
+    except PermissionError:
+        raise
+    except OSError as error:
+        # Pillow uses OSError for corrupt image contents too.
+        # Filesystem errors with an errno must not be hidden.
+        if error.errno is not None:
+            raise
+
+        logger.warning(
+            "Unable to decode image metadata for %s: %s",
+            image_path,
+            error,
+        )
         return {
             "name": os.path.basename(image_path),
-            "date_created": None,
-            "date_source": DATE_SOURCE_UNKNOWN,
+            "date_created": datetime.datetime.fromtimestamp(stats.st_mtime).isoformat(),
+            "date_source": DATE_SOURCE_FILESYSTEM,
+            "file_location": image_path,
+            "file_size": stats.st_size,
+            "file_mtime": int(stats.st_mtime),
             "width": 0,
             "height": 0,
+            "item_type": "unknown",
+        }
+    except Exception as error:
+        logger.warning(
+            "Unable to extract image metadata for %s: %s",
+            image_path,
+            error,
+        )
+        return {
+            "name": os.path.basename(image_path),
+            "date_created": datetime.datetime.fromtimestamp(stats.st_mtime).isoformat(),
+            "date_source": DATE_SOURCE_FILESYSTEM,
             "file_location": image_path,
-            "file_size": 0,
-            "file_mtime": 0,
+            "file_size": stats.st_size,
+            "file_mtime": int(stats.st_mtime),
+            "width": 0,
+            "height": 0,
             "item_type": "unknown",
         }
 
+    metadata_dict = {
+        "name": os.path.basename(image_path),
+        "date_created": date_created,
+        "date_source": date_source,
+        "width": width,
+        "height": height,
+        "file_location": image_path,
+        "file_size": stats.st_size,
+        "file_mtime": int(stats.st_mtime),
+        "item_type": mime_type,
+    }
 
-def image_util_parse_metadata(db_metadata: Any) -> Mapping[str, Any]:
-    """
-    Safely parses metadata from the database, which might be a JSON string or already a dict.
-    """
+    if latitude is not None and longitude is not None:
+        metadata_dict["latitude"] = latitude
+        metadata_dict["longitude"] = longitude
+
+    return metadata_dict
+
+
+def image_util_parse_metadata(
+    db_metadata: Any,
+) -> Mapping[str, Any]:
+    """Safely parse image metadata from a database value."""
     if not db_metadata:
         return {}
 
     if isinstance(db_metadata, str):
         try:
             parsed = json.loads(db_metadata)
+
             return parsed if isinstance(parsed, dict) else {}
+
         except (json.JSONDecodeError, TypeError):
             return {}
 
