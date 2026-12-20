@@ -478,6 +478,20 @@ class TestImportEventCuration:
         upserts = of_type(run_curator(uncurated=pool), "import_event")
         assert len(upserts) == 2
 
+    def test_same_day_bursts_are_not_merged(self):
+        """
+        Two bursts on the same day are two memories. A date-only dedupe key
+        makes the second one overwrite the first, keeping its id and its
+        dismissed state.
+        """
+        pool = make_images("morning", 4, step=timedelta(minutes=10)) + make_images(
+            "evening", 4, start=T0 + timedelta(hours=11), step=timedelta(minutes=10)
+        )
+        upserts = of_type(run_curator(uncurated=pool), "import_event")
+
+        assert len(upserts) == 2
+        assert len({upsert["memory"]["dedupe_key"] for upsert in upserts}) == 2
+
     def test_rejects_bursts_below_the_minimum(self):
         pool = make_images("tiny", 2, step=timedelta(minutes=20))
         assert of_type(run_curator(uncurated=pool), "import_event") == []
