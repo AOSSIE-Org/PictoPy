@@ -641,7 +641,13 @@ def _curate_import_events(context: _CurationContext) -> int:
             start, end = min(timestamps), max(timestamps)
             period_label = _format_period_label(start, end)
 
-            dedupe_key = f"import:{start.date()}..{end.date()}"
+            # The times are part of the key: two bursts on the same day are
+            # two memories, and a date-only key makes the second overwrite
+            # the first (keeping its id and its dismissed state).
+            dedupe_key = (
+                f"import:{start.isoformat(timespec='minutes')}"
+                f"..{end.isoformat(timespec='minutes')}"
+            )
 
             # Name it after what the AI recognised, when it recognised
             # anything; otherwise a stand-in, with the dates as the subtitle.
