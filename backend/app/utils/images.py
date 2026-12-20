@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import stat
 import os
 import uuid
 import datetime
@@ -53,75 +54,70 @@ logger = logging.getLogger(__name__)
 def image_util_process_folder_images(
     folder_data: List[Tuple[str, FolderId, bool]],
 ) -> bool:
-    """Main function to process images in multiple folders based on provided folder data.
-
-    Args:
-        folder_data: List of tuples containing (folder_path, folder_id, recursive)
-
-    Returns:
-        bool: True if all folders processed successfully, False otherwise
-    """
+    """Process image folders without deleting records after incomplete scans."""
     try:
-        # Ensure thumbnail directory exists
         os.makedirs(THUMBNAIL_IMAGES_PATH, exist_ok=True)
 
         all_image_records = []
-        all_folder_ids = []
+        successfully_scanned_folder_ids = []
+        scan_failed = False
 
-        # One query up front. The watcher calls sync-folder on any file change,
-        # so this walk reruns constantly over folders that are almost entirely
-        # unchanged, and rereading each file is the expensive part.
         known_state = db_get_image_sync_state_by_folder_ids(
             [folder_id for _, folder_id, _ in folder_data]
         )
-
-        # Photos the user removed from the gallery but kept on disk. Without this
-        # the next sync-folder would import them straight back.
         excluded_paths = db_get_excluded_image_paths()
 
-        # Process each folder in the provided data
         for folder_path, folder_id, recursive in folder_data:
             try:
-                # Add folder ID to list for obsolete image cleanup
-                all_folder_ids.append(folder_id)
+                # Any scan error must reach this handler.
+                image_files = image_util_get_images_from_folder(
+                    folder_path, recursive
+                )
 
-                # Step 1: Get all image files from current folder
-                image_files = image_util_get_images_from_folder(folder_path, recursive)
                 image_files = [
                     path
                     for path in image_files
-                    if os.path.normcase(os.path.abspath(path)) not in excluded_paths
+                    if os.path.normcase(os.path.abspath(path))
+                    not in excluded_paths
                 ]
 
-                if not image_files:
-                    continue  # No images in this folder, continue to next
+                folder_path_to_id = {
+                    os.path.abspath(folder_path): folder_id
+                }
 
-                # Step 2: Create folder path mapping for this folder
-                folder_path_to_id = {os.path.abspath(folder_path): folder_id}
-
-                # Step 3: Prepare image records for this folder
                 folder_image_records = image_util_prepare_image_records(
-                    image_files, folder_path_to_id, known_state
+                    image_files,
+                    folder_path_to_id,
+                    known_state,
                 )
+
                 all_image_records.extend(folder_image_records)
 
+                # Mark this folder safe for cleanup only after the
+                # complete scan and record preparation have succeeded.
+                successfully_scanned_folder_ids.append(folder_id)
+
             except Exception as e:
-                logger.error(f"Error processing folder {folder_path}: {e}")
-                continue  # Continue with other folders even if one fails
+                scan_failed = True
+                logger.error(
+                    f"Error processing folder {folder_path}: {e}"
+                )
 
-        # Step 4: Remove obsolete images that no longer exist in filesystem
-        if all_folder_ids:
-            image_util_remove_obsolete_images(all_folder_ids)
+        # Never clean records belonging to a folder whose scan failed.
+        if successfully_scanned_folder_ids:
+            image_util_remove_obsolete_images(
+                successfully_scanned_folder_ids
+            )
 
-        # Step 5: Bulk insert all new records if any exist
         if all_image_records:
-            return db_bulk_insert_images(all_image_records)
+            insert_success = db_bulk_insert_images(all_image_records)
+            return bool(insert_success) and not scan_failed
 
-        return True  # No images to process is not an error
+        return not scan_failed
+
     except Exception as e:
         logger.error(f"Error processing folders: {e}")
         return False
-
 
 def image_util_process_untagged_images() -> bool:
     """Process all untagged images in folders with AI tagging enabled."""
@@ -427,36 +423,45 @@ def image_util_prepare_image_records(
 def image_util_get_images_from_folder(
     folder_path: str, recursive: bool = True
 ) -> List[str]:
-    """Get all image files from a folder.
+    """Get image files from a folder.
 
-    Args:
-        folder_path: Path to the folder to scan
-        recursive: If True, scan subfolders recursively. If False, only scan direct children.
-
-    Returns:
-        List of image file paths
+    Filesystem errors are propagated so an incomplete scan cannot be
+    mistaken for a successful empty scan.
     """
     image_files = []
 
     if recursive:
-        # Recursive scan using os.walk
-        for root, _, files in os.walk(folder_path):
+        def raise_walk_error(error):
+            raise error
+
+        for root, _, files in os.walk(
+            folder_path,
+            onerror=raise_walk_error,
+        ):
             for file in files:
                 file_path = os.path.join(root, file)
-                if image_util_is_valid_image(file_path):
+
+                file_stat = os.stat(file_path)
+
+                if (
+                    os.path.stat.S_ISREG(file_stat.st_mode)
+                    and image_util_is_valid_image(file_path)
+                ):
                     image_files.append(file_path)
+
     else:
-        # Non-recursive scan, only direct children
-        try:
-            for file in os.listdir(folder_path):
-                file_path = os.path.join(folder_path, file)
-                if os.path.isfile(file_path) and image_util_is_valid_image(file_path):
-                    image_files.append(file_path)
-        except OSError as e:
-            logger.error(f"Error reading folder {folder_path}: {e}")
+        for file in os.listdir(folder_path):
+            file_path = os.path.join(folder_path, file)
+
+            file_stat = os.stat(file_path)
+
+            if (
+                os.path.stat.S_ISREG(file_stat.st_mode)
+                and image_util_is_valid_image(file_path)
+            ):
+                image_files.append(file_path)
 
     return image_files
-
 
 def image_util_generate_thumbnail(
     image_path: str, thumbnail_path: str, size: Tuple[int, int] = (600, 600)
@@ -652,23 +657,29 @@ def image_util_find_folder_id_for_image(
 
     return None
 
-
 def image_util_is_valid_image(file_path: str) -> bool:
-    """Check if the file is a valid image with allowed extensions."""
-    # Check file extension first
+    """Check whether a file is a valid image with an allowed extension."""
     file_extension = Path(file_path).suffix.lower()
 
     if file_extension not in SUPPORTED_IMAGE_EXTENSIONS:
         return False
 
-    # Then verify it's a valid image
     try:
         with Image.open(file_path) as img:
             img.verify()
         return True
-    except Exception:
+
+    except Image.UnidentifiedImageError:
+        # A corrupt or unrecognized image is not a valid image.
         return False
 
+    except OSError:
+        # Filesystem errors must propagate so incomplete scans are detected.
+        raise
+
+    except Exception:
+        # Other image-decoding errors indicate an invalid image.
+        return False
 
 def _convert_to_degrees(value):
     """Converts a GPS coordinate value from DMS to decimal degrees."""
