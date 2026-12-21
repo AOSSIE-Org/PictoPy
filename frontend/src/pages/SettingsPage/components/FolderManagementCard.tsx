@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Folder,
   Loader2,
+  RefreshCw,
   Trash2,
 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -141,6 +142,8 @@ const FolderManagementCard: React.FC = () => {
   const queryClient = useQueryClient();
   const {
     folders,
+    isError: foldersQueryIsError,
+    refetchFolders,
     toggleAITagging,
     deleteFolder,
     enableAITaggingPending,
@@ -168,7 +171,6 @@ const FolderManagementCard: React.FC = () => {
       // Invalidating targeted queries forces useLibraryProcessingStatus() and folder hooks
       // to fetch fresh data instantly without invalidating the entire app cache
       queryClient.invalidateQueries({ queryKey: ['models', 'status'] });
-      queryClient.invalidateQueries({ queryKey: ['folders'] });
       queryClient.invalidateQueries({
         queryKey: ['folders', 'tagging-status'],
       });
@@ -242,7 +244,25 @@ const FolderManagementCard: React.FC = () => {
       title="Folder Management"
       description="Configure your photo library folders and AI settings"
     >
-      {folders.length > 0 ? (
+      {foldersQueryIsError && folders.length === 0 ? (
+        <div className="py-8 text-center">
+          <AlertTriangle className="mx-auto mb-3 h-12 w-12 text-amber-500" />
+          <h3 className="text-foreground mb-1 text-lg font-medium">
+            Couldn't load folders
+          </h3>
+          <p className="text-muted-foreground mb-4 text-sm">
+            Something went wrong while loading your folders.
+          </p>
+          <Button
+            onClick={() => refetchFolders()}
+            variant="outline"
+            className="cursor-pointer"
+          >
+            <RefreshCw className="mr-2 h-4 w-4" />
+            Retry
+          </Button>
+        </div>
+      ) : folders.length > 0 ? (
         <div className="space-y-3">
           {folders
             .slice(0, visibleFoldersCount)

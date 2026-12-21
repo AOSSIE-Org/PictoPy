@@ -7,6 +7,7 @@ import { useDeleteSubfoldersPreference } from '@/hooks/useDeleteSubfoldersPrefer
 import type { FolderDetails } from '@/types/Folder';
 
 const mockDeleteFolder = jest.fn();
+const mockRefetchFolders = jest.fn();
 
 const folder = (id: string, parent?: string): FolderDetails => ({
   folder_id: id,
@@ -24,15 +25,21 @@ const mockFolders = [
   folder('solo'),
 ];
 
+// Mutated per test so the folder-load error state can be exercised without
+// a second mock module; defaults match the happy-path tests below.
+let mockFolderOperations = {
+  folders: mockFolders,
+  isError: false,
+  refetchFolders: mockRefetchFolders,
+  toggleAITagging: jest.fn(),
+  deleteFolder: mockDeleteFolder,
+  enableAITaggingPending: false,
+  disableAITaggingPending: false,
+  deleteFolderPending: false,
+};
+
 jest.mock('@/hooks/useFolderOperations', () => ({
-  useFolderOperations: () => ({
-    folders: mockFolders,
-    toggleAITagging: jest.fn(),
-    deleteFolder: mockDeleteFolder,
-    enableAITaggingPending: false,
-    disableAITaggingPending: false,
-    deleteFolderPending: false,
-  }),
+  useFolderOperations: () => mockFolderOperations,
 }));
 jest.mock('@/hooks/useLibraryProcessingStatus', () => ({
   useLibraryProcessingStatus: () => ({ semanticAvailable: false }),
@@ -70,6 +77,69 @@ const confirmDelete = (user: ReturnType<typeof userEvent.setup>) =>
 beforeEach(() => {
   localStorage.clear();
   mockDeleteFolder.mockClear();
+  mockRefetchFolders.mockClear();
+  mockFolderOperations = {
+    folders: mockFolders,
+    isError: false,
+    refetchFolders: mockRefetchFolders,
+    toggleAITagging: jest.fn(),
+    deleteFolder: mockDeleteFolder,
+    enableAITaggingPending: false,
+    disableAITaggingPending: false,
+    deleteFolderPending: false,
+  };
+});
+
+describe('FolderManagementCard folder load error', () => {
+  it('renders a retry button when the folder list fails to load', () => {
+    mockFolderOperations = {
+      ...mockFolderOperations,
+      folders: [],
+      isError: true,
+    };
+    render(<FolderManagementCard />);
+
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
+    expect(screen.queryByText('/parent')).not.toBeInTheDocument();
+  });
+
+  it('calls refetch when the retry button is clicked', async () => {
+    mockFolderOperations = {
+      ...mockFolderOperations,
+      folders: [],
+      isError: true,
+    };
+    const user = userEvent.setup();
+    render(<FolderManagementCard />);
+
+    await user.click(screen.getByRole('button', { name: /retry/i }));
+
+    expect(mockRefetchFolders).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not show the error state once folders have loaded', () => {
+    mockFolderOperations = { ...mockFolderOperations, isError: false };
+    render(<FolderManagementCard />);
+
+    expect(
+      screen.queryByRole('button', { name: /retry/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('keeps showing the cached list on a later error rather than the error state', () => {
+    // folders already loaded once; a later poll failing should not blank the list.
+    mockFolderOperations = {
+      ...mockFolderOperations,
+      folders: mockFolders,
+      isError: true,
+    };
+    render(<FolderManagementCard />);
+
+    expect(screen.getByText('/parent')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /retry/i }),
+    ).not.toBeInTheDocument();
+  });
 });
 
 describe('FolderManagementCard folder deletion', () => {
