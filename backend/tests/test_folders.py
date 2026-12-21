@@ -1,5 +1,6 @@
 import sqlite3
 import uuid
+from pathlib import Path
 from typing import Iterator
 
 import pytest
@@ -13,7 +14,8 @@ from concurrent.futures import Future, ProcessPoolExecutor
 
 
 from app.routes.folders import router as folders_router
-from app.routes.folders import _curate_memories
+from app.routes.folders import _curate_memories, post_folder_add_sequence
+from app.utils.folders import folder_util_add_folder_tree
 
 from app.database.folders import (
     db_create_folders_table,
@@ -167,14 +169,12 @@ class TestFoldersAPI:
     # ============================================================================
 
     @patch("app.routes.folders.folder_util_add_folder_tree")
-    @patch("app.routes.folders.db_update_parent_ids_for_subtree")
     @patch("app.routes.folders.db_find_parent_folder_id")
     @patch("app.routes.folders.db_folder_exists")
     def test_add_folder_success(
         self,
         mock_folder_exists,
         mock_find_parent,
-        mock_update_parent_ids,
         mock_add_folder_tree,
         client,
         temp_folder_structure,
@@ -183,7 +183,6 @@ class TestFoldersAPI:
         mock_folder_exists.return_value = False
         mock_find_parent.return_value = None
         mock_add_folder_tree.return_value = ("test-folder-id-123", {})
-        mock_update_parent_ids.return_value = None
 
         folder_path = temp_folder_structure["photos"]
         request_data = {
@@ -267,14 +266,12 @@ class TestFoldersAPI:
         mock_access.assert_called_once_with(folder_path, os.R_OK | os.X_OK)
 
     @patch("app.routes.folders.folder_util_add_folder_tree")
-    @patch("app.routes.folders.db_update_parent_ids_for_subtree")
     @patch("app.routes.folders.db_find_parent_folder_id")
     @patch("app.routes.folders.db_folder_exists")
     def test_add_folder_with_parent_id(
         self,
         mock_folder_exists,
         mock_find_parent,
-        mock_update_parent_ids,
         mock_add_folder_tree,
         client,
         temp_folder_structure,
@@ -286,7 +283,6 @@ class TestFoldersAPI:
             None  # Should not be called when parent_id provided
         )
         mock_add_folder_tree.return_value = ("child-folder-id", {})
-        mock_update_parent_ids.return_value = None
 
         folder_path = temp_folder_structure["photos_2023"]
         request_data = {
@@ -337,14 +333,12 @@ class TestFoldersAPI:
         assert response.status_code == 422  # Validation error
 
     @patch("app.routes.folders.folder_util_add_folder_tree")
-    @patch("app.routes.folders.db_update_parent_ids_for_subtree")
     @patch("app.routes.folders.db_find_parent_folder_id")
     @patch("app.routes.folders.db_folder_exists")
     def test_add_folder_background_processing_called(
         self,
         mock_folder_exists,
         mock_find_parent,
-        mock_update_parent_ids,
         mock_add_folder_tree,
         client,
         temp_folder_structure,
@@ -354,7 +348,6 @@ class TestFoldersAPI:
         mock_folder_exists.return_value = False
         mock_find_parent.return_value = None
         mock_add_folder_tree.return_value = ("test-folder-id", {})
-        mock_update_parent_ids.return_value = None
 
         folder_path = temp_folder_structure["photos"]
         request_data = {
@@ -374,14 +367,12 @@ class TestFoldersAPI:
         app_state.executor.submit.assert_not_called()
 
     @patch("app.routes.folders.folder_util_add_folder_tree")
-    @patch("app.routes.folders.db_update_parent_ids_for_subtree")
     @patch("app.routes.folders.db_find_parent_folder_id")
     @patch("app.routes.folders.db_folder_exists")
     def test_add_folder_queues_tagging_sweep_once_indexing_completes(
         self,
         mock_folder_exists,
         mock_find_parent,
-        mock_update_parent_ids,
         mock_add_folder_tree,
         client,
         temp_folder_structure,
@@ -393,7 +384,6 @@ class TestFoldersAPI:
         mock_folder_exists.return_value = False
         mock_find_parent.return_value = None
         mock_add_folder_tree.return_value = ("test-folder-id", {})
-        mock_update_parent_ids.return_value = None
 
         app_state = client.app.state
         index_future: Future = Future()
@@ -1362,6 +1352,198 @@ class TestFoldersUnit:
             ("folder-id-2", "/tmp/photos/2024"),
         }
 
+    def test_db_get_folder_ids_by_path_prefix_ignores_siblings_and_wildcards(
+        self, test_db: str
+    ) -> None:
+        conn = sqlite3.connect(test_db)
+        cursor = conn.cursor()
+        cursor.executemany(
+            "INSERT INTO folders (folder_id, folder_path) VALUES (?, ?)",
+            [
+                ("id-root", "/tmp/photos"),
+                ("id-child", "/tmp/photos/2024"),
+                ("id-sibling-1", "/tmp/photos_backup"),
+                ("id-sibling-2", "/tmp/photos2"),
+                ("id-under", "/tmp/trip_1"),
+                ("id-under-match", "/tmp/tripA1"),
+                ("id-pct", "/tmp/100%_raw"),
+            ],
+        )
+        conn.commit()
+        conn.close()
+
+        assert set(db_get_folder_ids_by_path_prefix("/tmp/photos")) == {
+            ("id-root", "/tmp/photos"),
+            ("id-child", "/tmp/photos/2024"),
+        }
+        assert set(db_get_folder_ids_by_path_prefix("/tmp/photos/")) == {
+            ("id-root", "/tmp/photos"),
+            ("id-child", "/tmp/photos/2024"),
+        }
+        assert set(db_get_folder_ids_by_path_prefix("/tmp/trip_1")) == {
+            ("id-under", "/tmp/trip_1"),
+        }
+        assert set(db_get_folder_ids_by_path_prefix("/tmp/100%_raw")) == {
+            ("id-pct", "/tmp/100%_raw"),
+        }
+
+    @pytest.mark.skipif(
+        os.name == "nt", reason="Backslash is a path separator on Windows"
+    )
+    def test_db_get_folder_ids_by_path_prefix_preserves_posix_backslash(
+        self, test_db: str
+    ) -> None:
+        conn = sqlite3.connect(test_db)
+        conn.executemany(
+            "INSERT INTO folders (folder_id, folder_path) VALUES (?, ?)",
+            [
+                ("id-plain", "/tmp/photos"),
+                ("id-plain-child", "/tmp/photos/2024"),
+                ("id-bs", "/tmp/photos\\"),
+                ("id-bs-child", "/tmp/photos\\/2024"),
+            ],
+        )
+        conn.commit()
+        conn.close()
+
+        assert set(db_get_folder_ids_by_path_prefix("/tmp/photos\\")) == {
+            ("id-bs", "/tmp/photos\\"),
+            ("id-bs-child", "/tmp/photos\\/2024"),
+        }
+        assert set(db_get_folder_ids_by_path_prefix("/tmp/photos")) == {
+            ("id-plain", "/tmp/photos"),
+            ("id-plain-child", "/tmp/photos/2024"),
+        }
+
+    def test_db_update_parent_ids_for_subtree_enforces_foreign_keys(
+        self, test_db: str
+    ) -> None:
+        db_insert_folders_batch(
+            [("child-id", "/tmp/root/child", None, 1693526500, True, False)]
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            db_update_parent_ids_for_subtree(
+                "/tmp/root",
+                {"/tmp/root/child": ("child-id", "nonexistent-parent-id")},
+            )
+
+    def test_folder_util_add_folder_tree_remaps_existing_subfolder_ids(
+        self, test_db: str, tmp_path: Path
+    ) -> None:
+        photos = tmp_path / "photos"
+        holiday = photos / "holiday"
+        holiday.mkdir(parents=True)
+
+        existing_holiday_id, _holiday_map = folder_util_add_folder_tree(str(holiday))
+
+        # Create a nested child under the already-tracked subfolder, then add parent.
+        day1 = holiday / "day1"
+        day1.mkdir()
+
+        root_id, tree_map = folder_util_add_folder_tree(str(photos) + os.sep)
+
+        assert tree_map[os.path.abspath(str(holiday))][0] == existing_holiday_id
+        assert tree_map[os.path.abspath(str(day1))][1] == existing_holiday_id
+
+        conn = sqlite3.connect(test_db)
+        rows = dict(
+            conn.execute("SELECT folder_id, parent_folder_id FROM folders").fetchall()
+        )
+        conn.close()
+
+        day1_id = tree_map[os.path.abspath(str(day1))][0]
+        assert rows[existing_holiday_id] == root_id
+        assert rows[day1_id] == existing_holiday_id
+
+    def test_add_folder_rolls_back_insert_when_parent_missing_and_is_retryable(
+        self, test_db: str, client: TestClient, tmp_path: Path
+    ) -> None:
+        photos = tmp_path / "photos"
+        child = photos / "2024"
+        child.mkdir(parents=True)
+
+        bad_response = client.post(
+            "/folders/add-folder",
+            json={
+                "folder_path": str(photos),
+                "parent_folder_id": "nonexistent-parent-id",
+                "taggingCompleted": False,
+            },
+        )
+        assert bad_response.status_code == 500
+
+        # Both the root insert and parent-link updates rolled back atomically.
+        conn = sqlite3.connect(test_db)
+        assert conn.execute("SELECT COUNT(*) FROM folders").fetchone()[0] == 0
+        conn.close()
+
+        retry_response = client.post(
+            "/folders/add-folder",
+            json={
+                "folder_path": str(photos),
+                "parent_folder_id": None,
+                "taggingCompleted": False,
+            },
+        )
+        assert retry_response.status_code == 200
+        root_id = retry_response.json()["data"]["folder_id"]
+
+        conn = sqlite3.connect(test_db)
+        rows = dict(
+            conn.execute("SELECT folder_path, parent_folder_id FROM folders").fetchall()
+        )
+        conn.close()
+        assert rows[os.path.abspath(str(photos))] is None
+        assert rows[os.path.abspath(str(child))] == root_id
+
+    @patch("app.routes.folders._curate_memories")
+    @patch("app.routes.folders.API_util_restart_sync_microservice_watcher")
+    @patch("app.routes.folders.video_util_process_folder_videos")
+    @patch("app.routes.folders.image_util_process_folder_images")
+    def test_post_folder_add_sequence_does_not_retarget_sibling_prefix(
+        self,
+        mock_process_images: MagicMock,
+        mock_process_videos: MagicMock,
+        _mock_restart: MagicMock,
+        _mock_curate: MagicMock,
+        test_db: str,
+        tmp_path: Path,
+    ) -> None:
+        photos = tmp_path / "photos"
+        sibling = tmp_path / "photos_backup"
+        photos.mkdir()
+        sibling.mkdir()
+
+        photos_id = db_insert_folder(str(photos), folder_id="id-photos")
+        sibling_id = db_insert_folder(str(sibling), folder_id="id-sibling")
+        conn = sqlite3.connect(test_db)
+        conn.execute(
+            "UPDATE folders SET indexing_status = 'completed' WHERE folder_id = ?",
+            (sibling_id,),
+        )
+        conn.commit()
+        conn.close()
+
+        assert post_folder_add_sequence(str(photos), photos_id) is True
+        mock_process_images.assert_called_once_with(
+            [(os.path.abspath(str(photos)), photos_id, False)]
+        )
+        mock_process_videos.assert_called_once_with(
+            [(os.path.abspath(str(photos)), photos_id, False)]
+        )
+
+        # Even if indexing fails, unrelated sibling folders stay completed.
+        mock_process_images.side_effect = RuntimeError("scan boom")
+        assert post_folder_add_sequence(str(photos), photos_id) is False
+
+        conn = sqlite3.connect(test_db)
+        statuses = dict(
+            conn.execute("SELECT folder_id, indexing_status FROM folders").fetchall()
+        )
+        conn.close()
+        assert statuses[photos_id] == "interrupted"
+        assert statuses[sibling_id] == "completed"
+
     def test_db_get_folder_ids_by_paths(self, test_db):
         conn = sqlite3.connect(test_db)
         folder1 = os.path.abspath("test_folder_1")
@@ -1387,9 +1569,25 @@ class TestFoldersUnit:
             folder2: "id_2",
         }
 
-    def test_db_get_folder_ids_by_paths_empty(self, test_db):
+    def test_db_get_folder_ids_by_paths_empty(self, test_db: str) -> None:
         result = db_get_folder_ids_by_paths([])
         assert result == {}
+
+    def test_db_get_folder_ids_by_paths_chunks_large_inputs(
+        self, test_db: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paths = [os.path.abspath(f"chunk_folder_{i}") for i in range(5)]
+        conn = sqlite3.connect(test_db)
+        conn.executemany(
+            "INSERT INTO folders (folder_id, folder_path) VALUES (?, ?)",
+            [(f"id_{i}", path) for i, path in enumerate(paths)],
+        )
+        conn.commit()
+        conn.close()
+
+        monkeypatch.setattr("app.database.folders.SQLITE_ID_CHUNK", 2)
+        result = db_get_folder_ids_by_paths(paths)
+        assert result == {path: f"id_{i}" for i, path in enumerate(paths)}
 
     def test_db_get_all_folder_details(self, test_db):
         conn = sqlite3.connect(test_db)
@@ -1501,7 +1699,6 @@ class TestFoldersUnit:
 # ============================================================================
 class TestFoldersIntegration:
     @patch("app.routes.folders.folder_util_add_folder_tree")
-    @patch("app.routes.folders.db_update_parent_ids_for_subtree")
     @patch("app.routes.folders.db_find_parent_folder_id")
     @patch("app.routes.folders.db_folder_exists")
     @patch("app.routes.folders.db_enable_ai_tagging_batch")
@@ -1510,7 +1707,6 @@ class TestFoldersIntegration:
         mock_enable_batch,
         mock_folder_exists,
         mock_find_parent,
-        mock_update_parent_ids,
         mock_add_folder_tree,
         client,
         temp_folder_structure,
@@ -1519,7 +1715,6 @@ class TestFoldersIntegration:
         mock_folder_exists.return_value = False
         mock_find_parent.return_value = None
         mock_add_folder_tree.return_value = ("new-folder-id", {})
-        mock_update_parent_ids.return_value = None
 
         mock_enable_batch.return_value = 1
 
@@ -1571,14 +1766,12 @@ class TestFoldersIntegration:
         mock_disable_batch.assert_called_once_with(folder_ids)
 
     @patch("app.routes.folders.folder_util_add_folder_tree")
-    @patch("app.routes.folders.db_update_parent_ids_for_subtree")
     @patch("app.routes.folders.db_find_parent_folder_id")
     @patch("app.routes.folders.db_folder_exists")
     def test_nested_folder_addition_workflow(
         self,
         mock_folder_exists,
         mock_find_parent,
-        mock_update_parent_ids,
         mock_add_folder_tree,
         client,
         temp_folder_structure,
@@ -1586,7 +1779,6 @@ class TestFoldersIntegration:
         """Test adding nested folders with parent-child relationships."""
         mock_folder_exists.return_value = False
         mock_add_folder_tree.return_value = ("folder-id", {})
-        mock_update_parent_ids.return_value = None
 
         def mock_find_parent_side_effect(folder_path):
             if "2023" in folder_path or "2024" in folder_path:
