@@ -16,6 +16,8 @@ from app.database.folders import (
     db_get_all_folder_details,
     db_get_direct_child_folders,
     db_get_folder_ids_by_path_prefix,
+    db_get_folder_ids_by_paths,
+    db_get_folder_parent_map,
     db_set_tagging_completed,
     db_update_folder_indexing_status,
     db_update_parent_ids_for_subtree,
@@ -50,6 +52,7 @@ from app.utils.folders import (
     folder_util_add_multiple_folder_trees,
     folder_util_delete_obsolete_folders,
     folder_util_get_filesystem_direct_child_folders,
+    folder_util_parent_links_would_cycle,
 )
 from app.utils.images import (
     image_util_process_folder_images,
@@ -124,17 +127,26 @@ def _queue_post_index_tagging_sweep(index_future: Future, app_state: State) -> N
         logger.error(f"Failed to queue post-index tagging sweep: {e}")
 
 
-def post_folder_add_sequence(folder_path: str, folder_id: str):
+def post_folder_add_sequence(
+    folder_path: str,
+    folder_id: str,
+    target_folders: list[tuple[str, str]] | None = None,
+):
     """
     Post-addition sequence for a folder.
     This function is called after a folder is successfully added.
     It processes images in the folder and updates the database.
     """
-    folder_ids_and_paths = []
+    folder_ids_and_paths: list[tuple[str, str]] = []
     try:
-        # Get all folder IDs and paths that match the root path prefix
+        # Get all folder IDs and paths that match the root path prefix, or only
+        # the newly added subfolders when an existing folder is re-added.
         folder_data = []
-        folder_ids_and_paths = db_get_folder_ids_by_path_prefix(folder_path)
+        folder_ids_and_paths = (
+            target_folders
+            if target_folders is not None
+            else db_get_folder_ids_by_path_prefix(folder_path)
+        )
 
         # recursive=False: the prefix match already lists every subfolder.
         for folder_id_from_db, folder_path_from_db in folder_ids_and_paths:
@@ -280,23 +292,71 @@ def add_folder(request: AddFolderRequest, app_state: State = Depends(get_state))
 
         request.folder_path = os.path.abspath(request.folder_path)
 
-        # Step 2: Check if folder already exists
-        if db_folder_exists(request.folder_path):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=ErrorResponse(
-                    success=False,
-                    error="Folder Already Exists",
-                    message=f"Folder '{request.folder_path}' is already in the database.",
-                ).model_dump(),
-            )
+        # Step 2: Check if folder already exists; if so, only block when no subfolders are missing
+        folder_already_exists = db_folder_exists(request.folder_path)
+        existing_paths_before: dict[str, str] = {}
+        walked_paths: list[str] = []
+        if folder_already_exists:
+            walked_paths = [
+                os.path.abspath(dirpath)
+                for dirpath, _, _ in os.walk(request.folder_path, topdown=True)
+            ]
+            existing_paths_before = db_get_folder_ids_by_paths(walked_paths)
+            missing_paths = [
+                path for path in walked_paths if path not in existing_paths_before
+            ]
+            if not missing_paths:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=ErrorResponse(
+                        success=False,
+                        error="Folder Already Exists",
+                        message=f"Folder '{request.folder_path}' is already in the database.",
+                    ).model_dump(),
+                )
 
         # Step 3: If parent_folder_id not provided, try to find it
         parent_folder_id = request.parent_folder_id
         if parent_folder_id is None:
             parent_folder_id = db_find_parent_folder_id(request.folder_path)
 
-        # Step 4: Add folder tree to database
+        # Folders that already have a parent keep it: the subtree update only
+        # writes NULL parents. Omitting them also stops a concurrent delete
+        # from turning one into a new link after the cycle check.
+        folder_details = db_get_folder_parent_map() if folder_already_exists else []
+        id_to_path = {folder_id: path for folder_id, path, _ in folder_details}
+        stored_parents = {
+            folder_id: parent_id for folder_id, _, parent_id in folder_details
+        }
+        preserved_paths = {
+            path
+            for path, folder_id in existing_paths_before.items()
+            if stored_parents.get(folder_id) is not None
+        }
+        stored_paths = {
+            id_to_path[folder_id]: id_to_path.get(parent_id)
+            for folder_id, parent_id in stored_parents.items()
+            if parent_id is not None
+        }
+
+        # Step 3b: Validate the links the subtree update will write. It rewrites
+        # all NULL parents, not just the root's, so a descendant link can close
+        # a cycle even when the root keeps its stored parent.
+        written_paths = {
+            path: (
+                id_to_path.get(parent_folder_id)
+                if path == request.folder_path
+                else os.path.dirname(path)
+            )
+            for path in walked_paths
+            if path not in preserved_paths
+        }
+        if folder_util_parent_links_would_cycle(stored_paths, written_paths):
+            raise ValueError(
+                "These folder links would create a cycle in the folder hierarchy."
+            )
+
+        # Step 4: Add folder tree (or missing subfolders) to database
         root_folder_id, folder_map = folder_util_add_folder_tree(
             root_path=request.folder_path,
             parent_folder_id=parent_folder_id,
@@ -304,14 +364,33 @@ def add_folder(request: AddFolderRequest, app_state: State = Depends(get_state))
             taggingCompleted=request.taggingCompleted,
         )
 
-        # Step 5: Update parent ids for the subtree
-        db_update_parent_ids_for_subtree(request.folder_path, folder_map)
+        # Step 5: Update parent ids for the subtree. Only links that were NULL
+        # when the request started are written, so a concurrent delete cannot
+        # turn an existing parent into a new link after validation.
+        update_map = {
+            path: entry
+            for path, entry in folder_map.items()
+            if path not in preserved_paths
+        }
+        db_update_parent_ids_for_subtree(request.folder_path, update_map)
 
         # Step 6: Call the post-addition sequence in a separate process.
         # Own pool so this never waits on another folder's AI tagging.
+        target_folders = (
+            [
+                (fid, fpath)
+                for fpath, (fid, _) in folder_map.items()
+                if existing_paths_before.get(fpath) != fid
+            ]
+            if folder_already_exists
+            else None
+        )
         indexing_executor: ProcessPoolExecutor = app_state.indexing_executor
         index_future = indexing_executor.submit(
-            post_folder_add_sequence, request.folder_path, root_folder_id
+            post_folder_add_sequence,
+            request.folder_path,
+            root_folder_id,
+            target_folders,
         )
         # Indexing and tagging use separate pools, so a sweep can finish before these images
         # reach the DB. Queue a catch-up sweep for once indexing lands.
@@ -319,12 +398,18 @@ def add_folder(request: AddFolderRequest, app_state: State = Depends(get_state))
             lambda future: _queue_post_index_tagging_sweep(future, app_state)
         )
 
+        message = (
+            f"Successfully added {len(target_folders)} missing subfolder(s) under: {request.folder_path}"
+            if target_folders is not None
+            else f"Successfully added folder tree starting at: {request.folder_path}"
+        )
+
         return AddFolderResponse(
             data=AddFolderData(
                 folder_id=root_folder_id, folder_path=request.folder_path
             ),
             success=True,
-            message=f"Successfully added folder tree starting at: {request.folder_path}",
+            message=message,
         )
     except ValueError as e:
         raise HTTPException(
