@@ -22,7 +22,10 @@ from app.utils.images import image_util_process_unembedded_images
 from app.utils.semantic_labels import (
     semantic_util_build_label_embeddings,
     semantic_util_score_images,
+    semantic_util_score_videos,
 )
+from app.utils.videos import video_util_process_unembedded_frames
+from app.utils.xmp.exporter import xmp_export_if_enabled
 
 app = FastAPI()
 app.include_router(models_router, prefix="/models", tags=["models"])
@@ -928,6 +931,9 @@ class TestEmbeddingBackfillTrigger:
                 call(semantic_util_build_label_embeddings),
                 call(image_util_process_unembedded_images),
                 call(semantic_util_score_images),
+                call(xmp_export_if_enabled),
+                call(video_util_process_unembedded_frames),
+                call(semantic_util_score_videos),
             ]
         )
 
@@ -969,6 +975,9 @@ class TestEmbeddingBackfillTrigger:
                 call(semantic_util_build_label_embeddings),
                 call(image_util_process_unembedded_images),
                 call(semantic_util_score_images),
+                call(xmp_export_if_enabled),
+                call(video_util_process_unembedded_frames),
+                call(semantic_util_score_videos),
             ]
         )
 
@@ -990,6 +999,9 @@ class TestEmbeddingBackfillTrigger:
                 call(semantic_util_build_label_embeddings),
                 call(image_util_process_unembedded_images),
                 call(semantic_util_score_images),
+                call(xmp_export_if_enabled),
+                call(video_util_process_unembedded_frames),
+                call(semantic_util_score_videos),
             ]
         )
 

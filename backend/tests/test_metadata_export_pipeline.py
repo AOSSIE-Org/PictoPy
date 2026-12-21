@@ -87,8 +87,9 @@ def test_semantic_model_install_exports_after_the_new_embeddings():
             submitted.append(fn.__name__)
 
     submit_embedding_backfill_if_semantic(["siglip2_base_vision"], Executor())  # type: ignore[arg-type]
-    assert submitted[-1] == "xmp_export_if_enabled"
-    assert submitted.index("semantic_util_score_images") < len(submitted) - 1
+    at = submitted.index("xmp_export_if_enabled")
+    assert submitted.index("semantic_util_score_images") < at
+    assert at < submitted.index("video_util_process_unembedded_frames")
 
 
 def test_non_semantic_model_install_queues_nothing():
