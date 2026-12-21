@@ -161,6 +161,10 @@ def post_folder_add_sequence(folder_path: str, folder_id: str):
                     folder_id_from_db, INDEXING_INTERRUPTED
                 )
 
+            # The folder's scan status is finalized. Do not let a later
+            # post-scan failure mark this already processed folder interrupted.
+            current_folder_id = None
+
         _curate_memories("folder_add")
         return overall_success
 
@@ -250,7 +254,9 @@ def post_sync_folder_sequence(
                 image_success = image_util_process_folder_images(current_folder_data)
                 video_success = video_util_process_folder_videos(current_folder_data)
 
-                folder_success = image_success is not False and video_success is not False
+                folder_success = (
+                    image_success is not False and video_success is not False
+                )
 
             except Exception:
                 logger.exception("Error rescanning folder %s", current_path)
@@ -261,6 +267,10 @@ def post_sync_folder_sequence(
             else:
                 overall_success = False
                 db_update_folder_indexing_status(current_id, INDEXING_INTERRUPTED)
+
+            # The folder's scan status is finalized. Later tagging, clustering,
+            # or metadata failures must not overwrite that indexing result.
+            current_folder_id = None
 
         # Process successfully inserted media even if another folder failed.
         image_util_process_untagged_images()
