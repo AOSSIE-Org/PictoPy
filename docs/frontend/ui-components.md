@@ -52,7 +52,12 @@ These implement specific features and often use the primitives above:
 
 - **Media/** – `ChronologicalGallery`, `ImageCard`, `ImageViewer`, `MediaView`, `MediaThumbnails`, `MediaInfoPanel`, `MediaViewControls`, `ZoomControls`, `NavigationButtons`, `ImageTags`
 - **FaceCollections** – Face clusters and naming UI. Each card counts a person's photos and, when finding
-  people in videos is on, their videos ("12 photos · 3 videos"), via `getPhotoCountText` in `utils/personUtils.ts`
+  people in videos is on, their videos ("12 photos · 3 videos"), via `getPhotoCountText` in `utils/personUtils.ts`.
+  People sit in one row that scrolls horizontally (trackpad, mouse wheel, the ‹ › buttons at each end, or the arrow
+  keys), with faded edges where more people are hidden, so the card keeps a fixed height. A "Page 1 of 4" counter
+  below the row shows where you are; one page is one row's width, the distance the ‹ › buttons move. **Show all**
+  expands it into a grid of everyone, 8 per row. With the **Dock Magnification** setting on, faces near the pointer
+  grow like the macOS Dock
 - **PersonImages** (`pages/PersonImages/`) – One person's page: their photos, then their videos, which open in the
   shared `VideoPlayerOverlay`
 
@@ -65,7 +70,9 @@ These implement specific features and often use the primitives above:
 
 - **OnboardingSteps/** – Steps, folder setup, avatar choice, theme selection, server check, etc.
 - **account-settings** – User account and preference UI
-- **UserPreferencesCard** (`pages/SettingsPage/components/`) – The Video Tagging group holds the keyframe interval,
+- **UserPreferencesCard** (`pages/SettingsPage/components/`) – The **Dock Magnification** switch (off by default)
+  is stored in the browser only (`hooks/useDockMagnificationPreference.ts`) and is ignored when the system reduces
+  motion or the screen is touch-only. The Video Tagging group holds the keyframe interval,
   the **Find People in Videos** switch, and, while that switch is on, a **Scan videos** button for videos tagged
   before it. The scan runs in the background; the card polls `GET /videos/face-scan-status` for its progress,
   and offers a retry if the scan stopped with an error
