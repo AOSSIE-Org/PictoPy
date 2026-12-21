@@ -99,13 +99,17 @@ def test_scanners_include_in_tree_symlink(tmp_path: Path, recursive: bool) -> No
         "app.utils.images.image_util_is_valid_image",
         side_effect=lambda p: os.path.exists(p) and p.endswith(".jpg"),
     ):
-        img_result = image_util_get_images_from_folder(str(watched), recursive=recursive)
+        img_result = image_util_get_images_from_folder(
+            str(watched), recursive=recursive
+        )
 
     with patch(
         "app.utils.videos.video_util_is_valid_video",
         side_effect=lambda p: os.path.exists(p) and p.endswith(".mp4"),
     ):
-        vid_result = video_util_get_videos_from_folder(str(watched), recursive=recursive)
+        vid_result = video_util_get_videos_from_folder(
+            str(watched), recursive=recursive
+        )
 
     assert sorted(img_result) == sorted([str(target_img), str(link_img)])
     assert sorted(vid_result) == sorted([str(target_vid), str(link_vid)])
@@ -130,13 +134,17 @@ def test_scanners_handle_broken_symlink_cleanly(
         "app.utils.images.image_util_is_valid_image",
         side_effect=lambda p: os.path.exists(p) and p.endswith(".jpg"),
     ):
-        img_result = image_util_get_images_from_folder(str(watched), recursive=recursive)
+        img_result = image_util_get_images_from_folder(
+            str(watched), recursive=recursive
+        )
 
     with patch(
         "app.utils.videos.video_util_is_valid_video",
         side_effect=lambda p: os.path.exists(p) and p.endswith(".mp4"),
     ):
-        vid_result = video_util_get_videos_from_folder(str(watched), recursive=recursive)
+        vid_result = video_util_get_videos_from_folder(
+            str(watched), recursive=recursive
+        )
 
     assert img_result == [str(valid_img)]
     assert vid_result == [str(valid_vid)]
