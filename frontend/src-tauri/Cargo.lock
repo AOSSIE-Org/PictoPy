@@ -3052,6 +3052,7 @@ dependencies = [
  "tokio",
  "walkdir",
  "winapi",
+ "zbus",
 ]
 
 [[package]]

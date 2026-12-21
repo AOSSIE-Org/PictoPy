@@ -41,9 +41,18 @@ jest.mock('@tauri-apps/api/core', () => ({
 // dealing with real <video>/timers.
 jest.mock('../NetflixStylePlayer', () => ({
   __esModule: true,
-  default: ({ title, onEnded }: { title: string; onEnded?: () => void }) => (
+  default: ({
+    title,
+    videoSrc,
+    onEnded,
+  }: {
+    title: string;
+    videoSrc: string;
+    onEnded?: () => void;
+  }) => (
     <div>
       <div data-testid="player-title">{title}</div>
+      <div data-testid="player-src">{videoSrc}</div>
       <button data-testid="fire-ended" onClick={() => onEnded?.()}>
         ended
       </button>
@@ -128,6 +137,13 @@ describe('VideoPlayerOverlay', () => {
   test('shows the currently selected video', () => {
     renderOverlay(0);
     expect(screen.getByTestId('player-title')).toHaveTextContent('a.mp4');
+  });
+
+  test('streams the video from the backend rather than a file path', () => {
+    renderOverlay(0);
+    expect(screen.getByTestId('player-src')).toHaveTextContent(
+      'http://localhost:52123/videos/a/stream',
+    );
   });
 
   test('places Delete video between Info and Open Folder', () => {

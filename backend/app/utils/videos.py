@@ -492,6 +492,21 @@ def video_util_extract_metadata(
     return metadata
 
 
+def video_util_read_codec(video_path: str) -> Optional[str]:
+    """Four-character code of a video's codec, such as "hevc" or "h264"."""
+    capture = cv2.VideoCapture(video_path)
+    try:
+        if not capture.isOpened():
+            return None
+        fourcc = int(capture.get(cv2.CAP_PROP_FOURCC))
+    finally:
+        capture.release()
+    if fourcc <= 0:
+        return None
+    tag = fourcc.to_bytes(4, "little").decode("ascii", errors="ignore")
+    return tag.strip("\0 ").lower() or None
+
+
 def video_util_remove_obsolete_videos(folder_id_list: List[str]) -> int:
     """
     Remove obsolete videos that no longer exist in the filesystem.

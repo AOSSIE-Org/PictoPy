@@ -10,9 +10,12 @@ import { useDispatch, useSelector } from 'react-redux';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { invoke } from '@tauri-apps/api/core';
 import { Video } from '@/types/Media';
+import { BACKEND_URL } from '@/config/Backend';
+import { videosEndpoints } from '@/api/apiEndpoints';
 import NetflixStylePlayer from './NetflixStylePlayer';
 import { VideoViewerControls } from './VideoViewerControls';
 import { VideoInfoPanel } from './VideoInfoPanel';
+import { VideoErrorDetails } from './VideoErrorDetails';
 import { NavigationButtons } from '@/components/Media/NavigationButtons';
 import { ConfirmDialog } from '@/components/Dialog/ConfirmDialog';
 import {
@@ -243,11 +246,12 @@ export function VideoPlayerOverlay({ videos }: VideoPlayerOverlayProps) {
           {!playbackSuspended && (
             <NetflixStylePlayer
               key={currentVideo.id}
-              videoSrc={currentVideo.path}
+              videoSrc={`${BACKEND_URL}${videosEndpoints.stream(currentVideo.id)}`}
               title={currentVideo.metadata?.name ?? ''}
               description=""
               autoPlay
               onEnded={handleEnded}
+              errorDetails={<VideoErrorDetails videoId={currentVideo.id} />}
             />
           )}
         </div>

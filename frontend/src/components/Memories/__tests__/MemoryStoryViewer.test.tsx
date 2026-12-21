@@ -111,6 +111,14 @@ describe('MemoryStoryViewer with clips', () => {
     expect(clip()).toBeInTheDocument();
   });
 
+  it('streams a clip from the backend', () => {
+    // asset:// URLs cannot be played by WebKitGTK's media player.
+    renderViewer();
+    fireEvent.click(screen.getByLabelText('Next slide'));
+
+    expect(clip().src).toBe('http://localhost:52123/videos/v1/stream');
+  });
+
   it('starts a clip muted', () => {
     // Every gallery does this. Sound is something the user asks for.
     renderViewer();
@@ -171,6 +179,38 @@ describe('MemoryStoryViewer with clips', () => {
     fireEvent.click(screen.getByLabelText('Previous slide'));
 
     expect(clip().muted).toBe(true);
+  });
+
+  it.each([
+    ['errors', 'error'],
+    ['loads without a picture', 'loadeddata'],
+  ])('shows the thumbnail of a clip that %s', (_, eventName) => {
+    mockStory = makeMockStory({
+      videos: [{ ...video('v1', 1), thumbnailPath: '/thumbs/v1.jpg' }],
+    });
+    renderViewer(true);
+    fireEvent.click(screen.getByLabelText('Next slide'));
+    fireEvent.click(screen.getByLabelText('Unmute this clip'));
+
+    fireEvent(clip(), new Event(eventName));
+
+    expect(screen.queryByTestId('memory-story-video')).toBeNull();
+    expect(
+      document.querySelector('img[src="asset://localhost//thumbs/v1.jpg"]'),
+    ).toBeInTheDocument();
+    // Nothing left to unmute, so the theme is no longer held silent.
+    expect(screen.queryByLabelText(/this clip/)).toBeNull();
+    expect(theme().muted).toBe(false);
+  });
+
+  it('keeps a clip that loads with a picture', () => {
+    renderViewer();
+    fireEvent.click(screen.getByLabelText('Next slide'));
+    Object.defineProperty(clip(), 'videoWidth', { value: 640 });
+
+    fireEvent.loadedData(clip());
+
+    expect(clip()).toBeInTheDocument();
   });
 
   it('offers no sound toggle on a still', () => {

@@ -14,6 +14,19 @@ export const fetchAllVideos = async (): Promise<GetAllVideosResponse> => {
   return response.data;
 };
 
+export interface GetVideoCodecResponse extends APIResponse {
+  data?: { codec: string | null };
+}
+
+export const fetchVideoCodec = async (
+  videoId: string,
+): Promise<GetVideoCodecResponse> => {
+  const response = await apiClient.get<GetVideoCodecResponse>(
+    videosEndpoints.codec(videoId),
+  );
+  return response.data;
+};
+
 export const toggleVideoFav = async (
   video_id: string,
 ): Promise<APIResponse> => {
