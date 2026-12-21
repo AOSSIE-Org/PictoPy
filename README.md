@@ -111,7 +111,7 @@ Our Code of Conduct: [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)
 ## License
 
 This project is licensed under the GNU General Public License v3.0.
-See the [LICENSE](LICENSE) file for details.
+See the [LICENSE](LICENSE.md) file for details.
 
 ## Thanks To All Contributors
 
