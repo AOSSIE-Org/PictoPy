@@ -11,13 +11,14 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PasswordPromptDialogProps } from '@/types/Album';
-import { Lock, Eye, EyeOff } from 'lucide-react';
+import { Lock, Eye, EyeOff, Loader2 } from 'lucide-react';
 
 export const AlbumPasswordDialog: React.FC<PasswordPromptDialogProps> = ({
   isOpen,
   onClose,
   onSubmit,
   albumName,
+  isPending = false,
 }) => {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -25,6 +26,7 @@ export const AlbumPasswordDialog: React.FC<PasswordPromptDialogProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isPending) return;
     if (!password.trim()) {
       setError('Password is required');
       return;
@@ -88,7 +90,15 @@ export const AlbumPasswordDialog: React.FC<PasswordPromptDialogProps> = ({
             <Button type="button" variant="outline" onClick={handleClose}>
               Cancel
             </Button>
-            <Button type="submit">Unlock Album</Button>
+            <Button type="submit" disabled={isPending}>
+              {isPending ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Verifying...
+                </>
+              ) : (
+                'Unlock Album'
+              )}
+            </Button>
           </DialogFooter>
         </form>
       </DialogContent>

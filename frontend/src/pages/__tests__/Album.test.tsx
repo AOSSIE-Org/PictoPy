@@ -6,7 +6,12 @@ import { GlobalLoader } from '@/components/Loader/GlobalLoader';
 import { InfoDialog } from '@/components/Dialog/InfoDialog';
 import Albums from '../Album/Album';
 
-import { getAllAlbums, deleteAlbum, getShares } from '@/api/api-functions';
+import {
+  getAllAlbums,
+  deleteAlbum,
+  getShares,
+  getAlbumImages,
+} from '@/api/api-functions';
 
 jest.mock('@/api/api-functions', () => ({
   getAllAlbums: jest.fn(),
@@ -23,6 +28,7 @@ jest.mock('@/api/api-functions', () => ({
 const mockGetAllAlbums = getAllAlbums as jest.Mock;
 const mockDeleteAlbum = deleteAlbum as jest.Mock;
 const mockGetShares = getShares as jest.Mock;
+const mockGetAlbumImages = getAlbumImages as jest.Mock;
 
 // Mirrors App.tsx, which renders the page beneath the global loader and dialog.
 const AlbumsWithGlobalOverlays = () => {
@@ -312,4 +318,154 @@ describe('Albums page', () => {
     expect(store.getState().albums.albums).toHaveLength(1);
     expect(screen.getByText('Trip')).toBeInTheDocument();
   }, 30000);
+
+  describe('sharing a locked album', () => {
+    beforeEach(() => {
+      serverAlbums = [
+        {
+          album_id: 'a1',
+          album_name: 'Trip',
+          is_locked: false,
+          image_count: 3,
+        },
+        {
+          album_id: 'a2',
+          album_name: 'Private',
+          is_locked: true,
+          image_count: 4,
+        },
+      ];
+    });
+
+    const openShare = async (
+      user: ReturnType<typeof userEvent.setup>,
+      albumName: string,
+    ) => {
+      const card = (await screen.findByText(albumName)).closest(
+        '[data-slot="card"]',
+      );
+      await user.click(
+        card!.querySelector('[aria-haspopup="menu"]') as HTMLElement,
+      );
+      const menuItems = await screen.findAllByRole('menuitem');
+      const shareItem = menuItems.find((item) =>
+        /share album/i.test(item.textContent || ''),
+      );
+      await user.click(shareItem as HTMLElement);
+    };
+
+    const submitPassword = async (
+      user: ReturnType<typeof userEvent.setup>,
+      password: string,
+    ) => {
+      const dialog = await screen.findByRole('dialog');
+      await user.type(
+        within(dialog).getByPlaceholderText('Enter password'),
+        password,
+      );
+      await user.click(
+        within(dialog).getByRole('button', { name: /unlock album/i }),
+      );
+    };
+
+    const holdCheck = () => {
+      let release: (value: unknown) => void = () => {};
+      mockGetAlbumImages.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            release = resolve;
+          }),
+      );
+      return () => release({ success: true, image_ids: [] });
+    };
+
+    test('opens the share dialog only after the password checks out', async () => {
+      const releaseCheck = holdCheck();
+      const user = userEvent.setup();
+      render(<AlbumsWithGlobalOverlays />);
+
+      await openShare(user, 'Private');
+      expect(
+        await screen.findByText('This Album is Protected'),
+      ).toBeInTheDocument();
+      expect(screen.queryByText('Share "Private"')).not.toBeInTheDocument();
+
+      await submitPassword(user, 'secret');
+      const dialog = screen.getByRole('dialog');
+      expect(
+        await within(dialog).findByRole('button', { name: /verifying/i }),
+      ).toBeDisabled();
+      expect(
+        within(dialog).getByRole('button', { name: /cancel/i }),
+      ).toBeEnabled();
+
+      await user.type(
+        within(dialog).getByPlaceholderText('Enter password'),
+        '{Enter}',
+      );
+      expect(mockGetAlbumImages).toHaveBeenCalledTimes(1);
+      expect(mockGetAlbumImages).toHaveBeenCalledWith('a2', {
+        password: 'secret',
+      });
+
+      releaseCheck();
+      expect(await screen.findByText('Share "Private"')).toBeInTheDocument();
+    }, 30000);
+
+    test('does not share with a wrong password', async () => {
+      mockGetAlbumImages.mockRejectedValue(
+        Object.assign(new Error('Unauthorized'), {
+          isAxiosError: true,
+          response: { status: 401 },
+        }),
+      );
+      const user = userEvent.setup();
+      render(<AlbumsWithGlobalOverlays />);
+
+      await openShare(user, 'Private');
+      await submitPassword(user, 'wrong');
+
+      expect(await screen.findByText('Incorrect Password')).toBeInTheDocument();
+      expect(mockGetAlbumImages).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText('Share "Private"')).not.toBeInTheDocument();
+    }, 30000);
+
+    test('ignores a check that finishes after cancelling', async () => {
+      const releaseCheck = holdCheck();
+      const user = userEvent.setup();
+      render(<AlbumsWithGlobalOverlays />);
+
+      await openShare(user, 'Private');
+      await submitPassword(user, 'secret');
+      await user.click(
+        within(screen.getByRole('dialog')).getByRole('button', {
+          name: /cancel/i,
+        }),
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+      );
+
+      await openShare(user, 'Trip');
+      expect(await screen.findByText('Share "Trip"')).toBeInTheDocument();
+
+      releaseCheck();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(screen.getByText('Share "Trip"')).toBeInTheDocument();
+      expect(screen.queryByText('Share "Private"')).not.toBeInTheDocument();
+    }, 30000);
+
+    test('shares an unlocked album without a password', async () => {
+      const user = userEvent.setup();
+      render(<AlbumsWithGlobalOverlays />);
+
+      await openShare(user, 'Trip');
+
+      expect(await screen.findByText('Share "Trip"')).toBeInTheDocument();
+      expect(
+        screen.queryByText('This Album is Protected'),
+      ).not.toBeInTheDocument();
+      expect(mockGetAlbumImages).not.toHaveBeenCalled();
+    }, 30000);
+  });
 });
