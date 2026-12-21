@@ -6,11 +6,18 @@ import {
   handlePlaceholderImageError,
 } from '@/utils/imageFallback';
 
+export interface OverlayRenderProps {
+  rawDimensions: { width: number; height: number };
+  imageOffset: { left: number; top: number };
+  rotation: number;
+}
+
 interface ZoomableImageProps {
   imagePath: string;
   alt: string;
   rotation: number;
   resetSignal?: number;
+  renderOverlay?: (props: OverlayRenderProps) => React.ReactNode;
 }
 
 export interface ZoomableImageRef {
@@ -20,7 +27,7 @@ export interface ZoomableImageRef {
 }
 
 export const ZoomableImage = forwardRef<ZoomableImageRef, ZoomableImageProps>(
-  ({ imagePath, alt, rotation, resetSignal }, ref) => {
+  ({ imagePath, alt, rotation, resetSignal, renderOverlay }, ref) => {
     const {
       viewportRef,
       imageRef,
@@ -118,6 +125,9 @@ export const ZoomableImage = forwardRef<ZoomableImageRef, ZoomableImageProps>(
               transition: isFitReady ? 'opacity 120ms ease-out' : 'none',
             }}
           />
+          {renderOverlay &&
+            rawDimensions &&
+            renderOverlay({ rawDimensions, imageOffset, rotation })}
         </div>
       </div>
     );
