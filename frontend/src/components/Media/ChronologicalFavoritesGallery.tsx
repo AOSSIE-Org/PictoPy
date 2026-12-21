@@ -2,8 +2,7 @@ import { useMemo, useRef, useEffect, useCallback } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { ImageCard } from '@/components/Media/ImageCard';
 import { VideoCard } from '@/components/Media/VideoCard';
-import { MEDIA_GRID_CLASS } from '@/constants/layout';
-import { cn } from '@/lib/utils';
+import { GalleryGrid } from '@/components/GalleryGrid';
 import { Image, Video } from '@/types/Media';
 import { groupImagesByYearMonthFromMetadata } from '@/utils/dateUtils';
 import { MonthMarker } from './ChronologicalGallery';
@@ -26,6 +25,8 @@ import {
 } from '@/features/videoSelectors';
 import { MediaView } from './MediaView';
 import { VideoPlayerOverlay } from '@/components/VideoPlayer/VideoPlayerOverlay';
+import { GalleryViewSelector } from '@/components/GalleryViewSelector';
+import { useGalleryView } from '@/hooks/useGalleryView';
 
 type FavoriteMediaItem =
   | ({ mediaType: 'image' } & Image)
@@ -59,6 +60,7 @@ export const ChronologicalFavoritesGallery = ({
   const dispatch = useDispatch();
   const monthHeaderRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
   const galleryRef = useRef<HTMLDivElement>(null);
+  const [gallerySize] = useGalleryView();
   const isImageViewOpen = useSelector(selectIsImageViewOpen);
   const isVideoViewOpen = useSelector(selectIsVideoViewOpen);
   const currentImageIndex = useSelector(selectCurrentViewIndex);
@@ -243,7 +245,7 @@ export const ChronologicalFavoritesGallery = ({
 
   useEffect(() => {
     recomputeMarkers();
-  }, [merged, sortBy, recomputeMarkers]);
+  }, [merged, sortBy, recomputeMarkers, gallerySize]);
 
   useEffect(() => {
     const elementToObserve = scrollContainerRef?.current ?? galleryRef.current;
@@ -263,18 +265,21 @@ export const ChronologicalFavoritesGallery = ({
       <div ref={galleryRef} className={`space-y-0 ${className}`}>
         {/* Title */}
         {showTitle && (
-          <div className="mt-6 mb-6 flex items-center justify-between">
+          <div className="mt-6 mb-6 flex flex-wrap items-center justify-between gap-3">
             <h1 className="text-2xl font-bold">{title}</h1>
-            {titleRight && <div>{titleRight}</div>}
+            <div className="flex flex-wrap items-center gap-3">
+              <GalleryViewSelector />
+              {titleRight && <div className="mr-4">{titleRight}</div>}
+            </div>
           </div>
         )}
 
         {sortBy === 'custom' ? (
           // Flat grid in favourited order -- there's no natural month
           // grouping for "the order the user favourited things".
-          <div className={cn(MEDIA_GRID_CLASS, 'p-2')}>
+          <GalleryGrid className="justify-center p-2">
             {orderedItems.map(renderCard)}
-          </div>
+          </GalleryGrid>
         ) : (
           /* Gallery Content, grouped by year/month */
           sortedGrouped.map(({ year, months }) => (
@@ -312,9 +317,9 @@ export const ChronologicalFavoritesGallery = ({
                     </div>
 
                     {/* Media Grid */}
-                    <div className={cn(MEDIA_GRID_CLASS, 'p-2')}>
+                    <GalleryGrid className="justify-center p-2">
                       {items.map(renderCard)}
-                    </div>
+                    </GalleryGrid>
                   </div>
                 );
               })}
