@@ -48,8 +48,10 @@ from app.utils.face_clusters import (
 from app.utils.folders import (
     folder_util_add_folder_tree,
     folder_util_add_multiple_folder_trees,
+    folder_util_compare_child_folders,
     folder_util_delete_obsolete_folders,
     folder_util_get_filesystem_direct_child_folders,
+    folder_util_restore_removed_folders,
 )
 from app.utils.images import (
     image_util_process_folder_images,
@@ -306,6 +308,8 @@ def add_folder(request: AddFolderRequest, app_state: State = Depends(get_state))
 
         # Step 5: Update parent ids for the subtree
         db_update_parent_ids_for_subtree(request.folder_path, folder_map)
+        # Adding a folder again brings back anything removed from under it.
+        folder_util_restore_removed_folders(request.folder_path)
 
         # Step 6: Call the post-addition sequence in a separate process.
         # Own pool so this never waits on another folder's AI tagging.
@@ -513,11 +517,9 @@ def sync_folder(request: SyncFolderRequest, app_state: State = Depends(get_state
         )
 
         # Step 2: Compare and identify differences
-        filesystem_folder_set = set(filesystem_folders)
-        db_folder_paths = {folder_path for folder_id, folder_path in db_child_folders}
-
-        folders_to_delete = db_folder_paths - filesystem_folder_set
-        folders_to_add = filesystem_folder_set - db_folder_paths
+        folders_to_delete, folders_to_add = folder_util_compare_child_folders(
+            request.folder_path, db_child_folders, filesystem_folders
+        )
 
         # Step 3: Perform synchronization operations
         deleted_count, deleted_folders = folder_util_delete_obsolete_folders(
