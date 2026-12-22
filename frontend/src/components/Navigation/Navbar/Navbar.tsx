@@ -15,8 +15,12 @@ import { usePictoQuery } from '@/hooks/useQueryExtension';
 import { fetchAllClusters } from '@/api/api-functions';
 import { setClusters } from '@/features/faceClustersSlice';
 import { Cluster } from '@/types/Media';
+import { useSidebar } from '@/components/ui/sidebar';
 
 export function Navbar() {
+  const { state, isMobile } = useSidebar();
+  const isCollapsed = state === 'collapsed' && !isMobile;
+
   const userName = useSelector(selectName);
   const userAvatar = useSelector(selectAvatar);
 
@@ -74,6 +78,7 @@ export function Navbar() {
 
   const handleSearchSubmit = () => {
     if (isClustersLoading) return;
+
     const normalized = searchQuery.trim().replace(/\s+/g, ' ');
     if (!normalized) return;
 
@@ -108,10 +113,14 @@ export function Navbar() {
   return (
     <div className="sticky top-0 z-40 flex h-14 w-full items-center justify-between border-b pr-4 backdrop-blur">
       {/* Logo */}
-      <div className="flex w-[256px] items-center justify-center">
+      <div
+        className={`flex items-center justify-center transition-[width] duration-200 ease-linear ${
+          isCollapsed ? 'w-12' : 'w-64'
+        }`}
+      >
         <Link to="/" className="flex items-center space-x-2">
           <img src="/128x128.png" width={32} height={32} alt="PictoPy Logo" />
-          <span className="text-xl font-bold">PictoPy</span>
+          {!isCollapsed && <span className="text-xl font-bold">PictoPy</span>}
         </Link>
       </div>
 
@@ -136,6 +145,7 @@ export function Navbar() {
                 if (e.key === 'Enter') handleSearchSubmit();
               }}
             />
+
             {searchQuery && (
               <button
                 type="button"
@@ -212,6 +222,7 @@ export function Navbar() {
                               cluster.cluster_id.charAt(0).toUpperCase()}
                           </AvatarFallback>
                         </Avatar>
+
                         <span className="block max-w-[56px] truncate text-center text-xs">
                           {cluster.cluster_name ||
                             `Person ${cluster.cluster_id.slice(-4)}`}
@@ -241,6 +252,7 @@ export function Navbar() {
       {/* Right Side */}
       <div className="flex items-center space-x-4">
         <ThemeSelector />
+
         <div className="flex items-center space-x-2">
           <span className="hidden text-sm sm:inline-block">
             Welcome{' '}
@@ -251,6 +263,7 @@ export function Navbar() {
               {userName?.split(' ')[0] ?? ''}
             </span>
           </span>
+
           <Link to="/settings#account" className="p-2">
             <img
               src={userAvatar || '/photo1.png'}

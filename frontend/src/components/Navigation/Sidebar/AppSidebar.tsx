@@ -72,9 +72,7 @@ export function AppSidebar() {
       collapsible="icon"
       className="border-border/40 border-r shadow-sm transition-all duration-300 ease-in-out"
     >
-      <SidebarHeader className="flex justify-center py-3">
-        <div className="text-lg font-semibold">.</div>
-      </SidebarHeader>
+      <SidebarHeader className="h-14 shrink-0" />
       <SidebarSeparator className="mx-3 opacity-50" />
       <SidebarContent className="py-4">
         <SidebarMenu className="space-y-2 px-3 transition-[padding] duration-300 group-data-[collapsible=icon]:px-2">
