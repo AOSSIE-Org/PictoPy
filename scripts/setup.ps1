@@ -41,7 +41,13 @@ function Find-SupportedPython312 {
 # try/catch does not see a native command's exit code, so turn unexpected non-zero codes into an error.
 function Invoke-Native([scriptblock]$Command, [int[]]$AllowedExitCodes = @(0)) {
     $global:LASTEXITCODE = 0
-    & $Command
+    $previousErrorAction = $ErrorActionPreference
+    $ErrorActionPreference = 'Stop'
+    try {
+        & $Command
+    } finally {
+        $ErrorActionPreference = $previousErrorAction
+    }
     if ($AllowedExitCodes -notcontains $LASTEXITCODE) {
         throw "'$($Command.ToString().Trim())' failed with exit code $LASTEXITCODE"
     }
@@ -68,23 +74,40 @@ if (-not (Test-Command choco)) {
 $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
 
 # ---- Install Visual Studio Build Tools (if not present) ----
+# Rust and Python both run as x64 (emulated on Windows ARM64), so check for x64 MSVC and Windows SDK files.
 $vsPath = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC"
-$hostArchDir = if ($isArm64) { "Hostarm64\arm64" } else { "Hostx64\x64" }
-$hasCl = $false
-if (Test-Path $vsPath) {
-    $latestVersion = (Get-ChildItem $vsPath | Sort-Object Name -Descending | Select-Object -First 1).Name
-    if ($latestVersion -and (Test-Path (Join-Path $vsPath "$latestVersion\bin\$hostArchDir\cl.exe"))) {
-        $hasCl = $true
+$x64BinCandidates = if ($isArm64) { @("Hostarm64\x64", "Hostx64\x64") } else { @("Hostx64\x64") }
+function Find-VcToolsDir([string]$rootPath) {
+    if (-not (Test-Path -LiteralPath $rootPath)) {
+        return $null
     }
+    $latestVersion = (Get-ChildItem -LiteralPath $rootPath -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1).Name
+    if (-not $latestVersion) {
+        return $null
+    }
+    return (Join-Path -Path $rootPath -ChildPath $latestVersion)
 }
+
+$vcToolsDir = Find-VcToolsDir $vsPath
+$hasCl = $false
+$hasX64Libs = $false
+if ($vcToolsDir) {
+    foreach ($binSubdir in $x64BinCandidates) {
+        if (Test-Path -LiteralPath (Join-Path $vcToolsDir "bin\$binSubdir\cl.exe")) {
+            $hasCl = $true
+            break
+        }
+    }
+    $hasX64Libs = Test-Path -LiteralPath (Join-Path $vcToolsDir "lib\x64\msvcrt.lib")
+}
+
 $sdkLibPath = "C:\Program Files (x86)\Windows Kits\10\Lib"
-$sdkArchDir = if ($isArm64) { "arm64" } else { "x64" }
 $hasSdk = $false
 if (Test-Path -LiteralPath $sdkLibPath) {
     $sdkVersions = Get-ChildItem -LiteralPath $sdkLibPath -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending
     foreach ($sdkVersion in $sdkVersions) {
-        $umLib = Join-Path $sdkVersion.FullName "um\$sdkArchDir\kernel32.lib"
-        $ucrtLib = Join-Path $sdkVersion.FullName "ucrt\$sdkArchDir\ucrt.lib"
+        $umLib = Join-Path $sdkVersion.FullName "um\x64\kernel32.lib"
+        $ucrtLib = Join-Path $sdkVersion.FullName "ucrt\x64\ucrt.lib"
         if ((Test-Path -LiteralPath $umLib) -and (Test-Path -LiteralPath $ucrtLib)) {
             $hasSdk = $true
             break
@@ -92,26 +115,34 @@ if (Test-Path -LiteralPath $sdkLibPath) {
     }
 }
 
-if (-not $hasCl -or -not $hasSdk) {
+if (-not $hasCl -or -not $hasX64Libs -or -not $hasSdk) {
     Write-Host "Installing Visual Studio Build Tools..." -ForegroundColor Yellow
     $vsOverride = "--wait --passive --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --add Microsoft.VisualStudio.Component.Windows11SDK.22621"
-    if ($isArm64) {
-        $vsOverride += " --add Microsoft.VisualStudio.Component.VC.Tools.ARM64"
-    }
     Invoke-Native { winget install Microsoft.VisualStudio.2022.BuildTools --force --override $vsOverride } @(0, 3010)
 }
 
 # ---- Check if Visual C++ Build Tools (cl.exe) are available ----
-if (Test-Path $vsPath) {
-    $latestVersion = (Get-ChildItem $vsPath | Sort-Object Name -Descending | Select-Object -First 1).Name
-    $clPath = Join-Path -Path $vsPath -ChildPath "$latestVersion\bin\$hostArchDir\cl.exe"
-    
-    if (Test-Path $clPath) {
+$vcToolsDir = Find-VcToolsDir $vsPath
+if ($vcToolsDir) {
+    $clBinDir = $null
+    $clPath = $null
+    foreach ($binSubdir in $x64BinCandidates) {
+        $candidateDir = Join-Path -Path $vcToolsDir -ChildPath "bin\$binSubdir"
+        $candidateCl = Join-Path -Path $candidateDir -ChildPath "cl.exe"
+        if (Test-Path -LiteralPath $candidateCl) {
+            $clBinDir = $candidateDir
+            $clPath = $candidateCl
+            break
+        }
+    }
+    $hasMsvcX64Libs = Test-Path -LiteralPath (Join-Path $vcToolsDir "lib\x64\msvcrt.lib")
+
+    if ($clPath -and $hasMsvcX64Libs) {
         Write-Host "Visual C++ Build Tools found at: $clPath" -ForegroundColor Green
         # Add to PATH if not already there
-        $env:Path = "$vsPath\$latestVersion\bin\$hostArchDir;$env:Path"
+        $env:Path = "$clBinDir;$env:Path"
     } else {
-        Write-Host "Visual C++ Build Tools (cl.exe) not found." -ForegroundColor Red
+        Write-Host "Visual C++ Build Tools (x64 cl.exe / msvcrt.lib) not found." -ForegroundColor Red
         Write-Host "Please open the Visual Studio Installer and ensure the 'Desktop development with C++' workload is installed:" -ForegroundColor Yellow
         Write-Host "   1. Open the Visual Studio Installer." -ForegroundColor Yellow
         Write-Host "   2. Choose 'Modify' on your Visual Studio Build Tools installation." -ForegroundColor Yellow
@@ -130,7 +161,8 @@ if (Test-Path $vsPath) {
 # ---- Install Rust if not installed ----
 if (-not (Test-Command rustc)) {
     Write-Host "Installing Rust..." -ForegroundColor Yellow
-    $rustupUrl = if ($isArm64) { "https://win.rustup.rs/aarch64" } else { "https://win.rustup.rs/x86_64" }
+    # Use the x86_64 toolchain (emulated on Windows ARM64) because ring 0.16.20 fails on aarch64-pc-windows-msvc.
+    $rustupUrl = "https://win.rustup.rs/x86_64"
     Invoke-WebRequest $rustupUrl -OutFile rustup-init.exe
     .\rustup-init.exe -y
     $rustupExit = $LASTEXITCODE

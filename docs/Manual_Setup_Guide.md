@@ -75,7 +75,7 @@ uv --version
 
 1. **Install Tauri prerequisites based on your OS using this** [guide](https://tauri.app/start/prerequisites/).
 
-   > **Windows ARM64 (Snapdragon):** In Visual Studio Build Tools, include the **C++ ARM64 build tools** (`Microsoft.VisualStudio.Component.VC.Tools.ARM64`) alongside **Desktop development with C++** and the Windows 11 SDK, and make sure your Rust toolchain (`aarch64-pc-windows-msvc` or `x86_64-pc-windows-msvc`) has its matching MSVC compiler tools installed.
+   > **Windows ARM64 (Snapdragon):** In Visual Studio Build Tools, ensure **Desktop development with C++** (with x64 build tools `Microsoft.VisualStudio.Component.VC.Tools.x86.x64` and the Windows 11 SDK) is installed, and use the **`x86_64-pc-windows-msvc`** Rust target (runs cleanly via Windows 11 emulation and avoids `ring` native ARM64 build issues).
 
 2. **Navigate to the Frontend Directory:** Open your terminal and use `cd` to change directories:
 
