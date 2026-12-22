@@ -545,11 +545,14 @@ def image_util_remove_obsolete_images(folder_id_list: List[FolderId]) -> int:
             obsolete_images.append(image_id)
             obsolete_thumbnails.append(thumbnail_path)
 
-    if obsolete_images:
-        image_util_remove_files(obsolete_thumbnails)
-        db_delete_images_by_ids(obsolete_images)
-        logger.info(f"Removed {len(obsolete_images)} obsolete image(s) from database")
+    if not obsolete_images:
+        return 0
 
+    if not db_delete_images_by_ids(obsolete_images):
+        return 0
+
+    image_util_remove_files(obsolete_thumbnails)
+    logger.info(f"Removed {len(obsolete_images)} obsolete image(s) from database")
     return len(obsolete_images)
 
 

@@ -287,6 +287,61 @@ def test_obsolete_image_cleanup_removes_stored_escaping_symlink(
     assert in_tree_thumb.exists()
 
 
+def test_obsolete_image_cleanup_keeps_thumbnails_when_db_delete_fails(
+    tmp_path: Path, containment_db: str
+) -> None:
+    watched = tmp_path / "watched"
+    outside = tmp_path / "outside"
+    thumbs = tmp_path / "thumbs"
+    watched.mkdir()
+    outside.mkdir()
+    thumbs.mkdir()
+
+    outside_img = outside / "secret.jpg"
+    escaped_link = watched / "escaped.jpg"
+    outside_img.write_bytes(b"secret")
+    os.symlink(outside_img, escaped_link)
+
+    escaped_thumb = thumbs / "escaped.jpg"
+    escaped_thumb.write_bytes(b"thumb")
+
+    conn = sqlite3.connect(containment_db)
+    conn.execute(
+        "INSERT INTO folders (folder_id, folder_path, last_modified_time, AI_Tagging) "
+        "VALUES (?, ?, 0, 1)",
+        ("folder-1", str(watched)),
+    )
+    conn.commit()
+    conn.close()
+
+    assert (
+        db_bulk_insert_images(
+            [
+                {
+                    "id": "img-escaped",
+                    "path": str(escaped_link),
+                    "folder_id": "folder-1",
+                    "thumbnailPath": str(escaped_thumb),
+                    "metadata": "{}",
+                    "isTagged": False,
+                    "isEmbedded": False,
+                    "latitude": None,
+                    "longitude": None,
+                    "captured_at": None,
+                },
+            ]
+        )
+        is True
+    )
+
+    with patch("app.utils.images.db_delete_images_by_ids", return_value=False):
+        removed = image_util_remove_obsolete_images(["folder-1"])
+
+    assert removed == 0
+    assert escaped_thumb.exists()
+    assert {img["id"] for img in db_get_all_images()} == {"img-escaped"}
+
+
 def test_obsolete_video_cleanup_removes_stored_escaping_symlink(
     tmp_path: Path, containment_db: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
