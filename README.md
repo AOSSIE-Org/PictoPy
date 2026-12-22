@@ -174,14 +174,14 @@ npm test
 
 #### Backend
 
-- FastAPI
+* FastAPI
 
   ```bash
   cd backend
   pytest
   ```
 
-- Tauri
+* Tauri
 
   ```bash
   cd frontend/src-tauri/
@@ -216,9 +216,9 @@ npm run tauri build
 
 PictoPy maintains version strings in three manifest files that must always stay in sync:
 
-- `package.json` (root)
-- `frontend/package.json`
-- `frontend/src-tauri/Cargo.toml`
+* `package.json` (root)
+* `frontend/package.json`
+* `frontend/src-tauri/Cargo.toml`
 
 > **Note:** `frontend/src-tauri/tauri.conf.json` does not hold a version field in Tauri v2 - it inherits the version directly from `Cargo.toml` automatically.
 
@@ -252,8 +252,8 @@ When a release is approaching, trigger the release prep workflow from the GitHub
 1. Go to **Actions → Release Prep → Run workflow**
 2. Enter the target version in `X.Y.Z` format (no `v` prefix)
 3. The workflow will open a PR that includes:
-   - Version bumped across all manifest files
-   - A draft `CHANGELOG.md` entry scaffolded from merged PRs since the last release, grouped by label
+   * Version bumped across all manifest files
+   * A draft `CHANGELOG.md` entry scaffolded from merged PRs since the last release, grouped by label
 4. Review the PR, clean up the CHANGELOG entry prose, and merge
 5. Create the GitHub Release with tag `v<version>` to trigger the build pipeline
 
@@ -263,9 +263,9 @@ When a release is approaching, trigger the release prep workflow from the GitHub
 
 ### Additional Resources
 
-- [Tauri Documentation](https://tauri.app/start/)
-- [React Documentation](https://reactjs.org/docs/getting-started.html)
-- [FastAPI Documentation](https://fastapi.tiangolo.com/)
+* [Tauri Documentation](https://tauri.app/start/)
+* [React Documentation](https://reactjs.org/docs/getting-started.html)
+* [FastAPI Documentation](https://fastapi.tiangolo.com/)
 
 If you encounter any issues, please check the respective documentation for Tauri, React, and FastAPI. For persistent problems, feel free to open an issue in the project repository.
 
