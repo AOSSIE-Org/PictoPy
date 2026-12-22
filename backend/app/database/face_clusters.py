@@ -410,8 +410,12 @@ def db_get_images_by_cluster_id(
                 continue
             seen_image_ids.add(image_id)
 
-            metadata_dict = db_safe_json_loads(metadata)
-            bbox = db_safe_json_loads(bbox_json)
+            parsed_metadata = db_safe_json_loads(metadata)
+            metadata_dict = (
+                parsed_metadata if isinstance(parsed_metadata, dict) else None
+            )
+            parsed_bbox = db_safe_json_loads(bbox_json)
+            bbox = parsed_bbox if isinstance(parsed_bbox, dict) else None
 
             images.append(
                 {
@@ -500,7 +504,8 @@ def db_get_images_by_face_clusters(
         results = []
         for row in rows:
             image_id, image_path, thumbnail_path, metadata_raw, match_count = row
-            metadata = db_safe_json_loads(metadata_raw)
+            parsed_metadata = db_safe_json_loads(metadata_raw)
+            metadata = parsed_metadata if isinstance(parsed_metadata, dict) else None
             results.append(
                 {
                     "image_id": image_id,
