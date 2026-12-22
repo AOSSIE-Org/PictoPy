@@ -421,3 +421,80 @@ def test_obsolete_video_cleanup_removes_stored_escaping_symlink(
     assert not escaped_thumb.exists()
     assert inside_thumb.exists()
     assert in_tree_thumb.exists()
+
+
+def test_obsolete_cleanup_skips_unresolvable_aliased_root(
+    tmp_path: Path, containment_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_root = tmp_path / "real"
+    alias_root = tmp_path / "alias"
+    thumbs = tmp_path / "thumbs"
+    frames = tmp_path / "frames"
+    real_root.mkdir()
+    thumbs.mkdir()
+    frames.mkdir()
+    monkeypatch.setattr("app.utils.videos.VIDEO_FRAMES_PATH", str(frames))
+
+    photo = real_root / "photo.jpg"
+    video = real_root / "clip.mp4"
+    photo.write_bytes(b"img")
+    video.write_bytes(b"vid")
+
+    img_thumb = thumbs / "photo.jpg"
+    vid_thumb = thumbs / "clip.jpg"
+    img_thumb.write_bytes(b"thumb")
+    vid_thumb.write_bytes(b"thumb")
+
+    conn = sqlite3.connect(containment_db)
+    conn.execute(
+        "INSERT INTO folders (folder_id, folder_path, last_modified_time, AI_Tagging) "
+        "VALUES (?, ?, 0, 1)",
+        ("folder-1", str(alias_root)),
+    )
+    conn.commit()
+    conn.close()
+
+    assert (
+        db_bulk_insert_images(
+            [
+                {
+                    "id": "img-1",
+                    "path": str(alias_root / "photo.jpg"),
+                    "folder_id": "folder-1",
+                    "thumbnailPath": str(img_thumb),
+                    "metadata": "{}",
+                    "isTagged": False,
+                    "isEmbedded": False,
+                    "latitude": None,
+                    "longitude": None,
+                    "captured_at": None,
+                },
+            ]
+        )
+        is True
+    )
+    assert (
+        db_bulk_insert_videos(
+            [
+                {
+                    "id": "vid-1",
+                    "path": str(alias_root / "clip.mp4"),
+                    "folder_id": "folder-1",
+                    "thumbnailPath": str(vid_thumb),
+                    "metadata": "{}",
+                    "isTagged": False,
+                    "captured_at": None,
+                },
+            ]
+        )
+        is True
+    )
+
+    # Alias root is temporarily absent when root resolution runs; even if the
+    # alias reappears before media checks, cleanup must skip unresolvable roots.
+    assert image_util_remove_obsolete_images(["folder-1"]) == 0
+    assert video_util_remove_obsolete_videos(["folder-1"]) == 0
+    assert {img["id"] for img in db_get_all_images()} == {"img-1"}
+    assert {vid["id"] for vid in db_get_all_videos()} == {"vid-1"}
+    assert img_thumb.exists()
+    assert vid_thumb.exists()

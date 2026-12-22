@@ -26,7 +26,6 @@ from PIL import Image
 from pydantic import ValidationError
 
 from app.config.settings import THUMBNAIL_IMAGES_PATH, VIDEO_FRAMES_PATH
-from app.database.folders import db_get_folder_paths_by_ids
 from app.database.videos import (
     VideoRecord,
     db_bulk_upsert_videos,
@@ -48,6 +47,7 @@ from app.utils.takeout_sidecar import takeout_sidecar_read
 from app.utils.video_capture_date import video_capture_date_candidates
 from app.utils.images import (
     _is_within_folder,
+    _resolve_strict_folder_roots,
     image_util_find_folder_id_for_image,
     image_util_parse_metadata,
     image_util_remove_files,
@@ -511,18 +511,16 @@ def video_util_remove_obsolete_videos(folder_id_list: List[str]) -> int:
     Returns:
         Number of obsolete videos removed
     """
-    folder_paths = db_get_folder_paths_by_ids(folder_id_list)
-    folder_reals = {
-        folder_id: os.path.realpath(folder_path)
-        for folder_id, folder_path in folder_paths.items()
-    }
+    folder_reals = _resolve_strict_folder_roots(folder_id_list)
+    if not folder_reals:
+        return 0
+
     obsolete_videos = [
         video_id
         for video_id, video_path, _, folder_id in db_get_videos_with_folder_by_folder_ids(
-            folder_id_list
+            list(folder_reals.keys())
         )
         if not os.path.exists(video_path)
-        or folder_id not in folder_reals
         or not _is_within_folder(video_path, folder_reals[folder_id])
     ]
     deleted_videos = db_delete_videos(obsolete_videos)

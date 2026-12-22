@@ -516,6 +516,21 @@ def image_util_remove_files(file_paths: Iterable[Optional[str]]) -> List[str]:
     return failed
 
 
+def _resolve_strict_folder_roots(
+    folder_id_list: List[FolderId],
+) -> Dict[FolderId, str]:
+    """Resolve registered folder roots strictly, skipping unresolvable roots."""
+    folder_reals: Dict[FolderId, str] = {}
+    for folder_id, folder_path in db_get_folder_paths_by_ids(folder_id_list).items():
+        try:
+            folder_reals[folder_id] = os.path.realpath(folder_path, strict=True)
+        except OSError as e:
+            logger.warning(
+                f"Skipping obsolete cleanup for unresolvable folder {folder_id} ({folder_path}): {e}"
+            )
+    return folder_reals
+
+
 def image_util_remove_obsolete_images(folder_id_list: List[FolderId]) -> int:
     """
     Remove obsolete images that no longer exist or resolve outside their folder root.
@@ -526,21 +541,22 @@ def image_util_remove_obsolete_images(folder_id_list: List[FolderId]) -> int:
     Returns:
         Number of obsolete images removed
     """
-    existing_db_images = db_get_images_with_folder_by_folder_ids(folder_id_list)
-    folder_paths = db_get_folder_paths_by_ids(folder_id_list)
-    folder_reals = {
-        folder_id: os.path.realpath(folder_path)
-        for folder_id, folder_path in folder_paths.items()
-    }
+    folder_reals = _resolve_strict_folder_roots(folder_id_list)
+    if not folder_reals:
+        return 0
+
+    existing_db_images = db_get_images_with_folder_by_folder_ids(
+        list(folder_reals.keys())
+    )
 
     obsolete_images = []
     obsolete_thumbnails = []
     for image_id, image_path, thumbnail_path, folder_id in existing_db_images:
         folder_real = folder_reals.get(folder_id)
-        if (
-            not os.path.exists(image_path)
-            or folder_real is None
-            or not _is_within_folder(image_path, folder_real)
+        if folder_real is None:
+            continue
+        if not os.path.exists(image_path) or not _is_within_folder(
+            image_path, folder_real
         ):
             obsolete_images.append(image_id)
             obsolete_thumbnails.append(thumbnail_path)
