@@ -534,6 +534,38 @@ def db_get_images_by_folder_ids(
         conn.close()
 
 
+def db_get_images_with_folder_by_folder_ids(
+    folder_ids: List[FolderId],
+) -> List[Tuple[ImageId, ImagePath, str, FolderId]]:
+    """Get (image_id, path, thumbnailPath, folder_id) rows for the given folder IDs."""
+    if not folder_ids:
+        return []
+
+    conn = _connect()
+    cursor = conn.cursor()
+
+    try:
+        rows: List[Tuple[ImageId, ImagePath, str, FolderId]] = []
+        for i in range(0, len(folder_ids), SQLITE_ID_CHUNK):
+            chunk = folder_ids[i : i + SQLITE_ID_CHUNK]
+            placeholders = ",".join("?" for _ in chunk)
+            cursor.execute(
+                f"""
+                SELECT id, path, thumbnailPath, folder_id
+                FROM images
+                WHERE folder_id IN ({placeholders})
+                """,
+                chunk,
+            )
+            rows.extend(cursor.fetchall())
+        return rows
+    except sqlite3.Error as e:
+        logger.error(f"Error getting images with folder by folder IDs: {e}")
+        return []
+    finally:
+        conn.close()
+
+
 def _as_int(value: Any) -> Optional[int]:
     """A metadata blob is whatever a past scan wrote; non-numeric means unknown."""
     try:

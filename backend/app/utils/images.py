@@ -12,6 +12,7 @@ from PIL import Image, ExifTags
 from pathlib import Path
 
 from app.config.settings import THUMBNAIL_IMAGES_PATH, SUPPORTED_IMAGE_EXTENSIONS
+from app.database.folders import db_get_folder_paths_by_ids
 from app.database.images import (
     FolderId,
     ImageRecord,
@@ -22,7 +23,7 @@ from app.database.images import (
     db_update_image_tagged_status,
     db_insert_image_classes_batch,
     db_get_image_sync_state_by_folder_ids,
-    db_get_images_by_folder_ids,
+    db_get_images_with_folder_by_folder_ids,
     db_get_images_by_ids,
     db_delete_images_by_ids,
     db_exclude_and_delete_images,
@@ -517,7 +518,7 @@ def image_util_remove_files(file_paths: Iterable[Optional[str]]) -> List[str]:
 
 def image_util_remove_obsolete_images(folder_id_list: List[FolderId]) -> int:
     """
-    Remove obsolete images that no longer exist in the filesystem.
+    Remove obsolete images that no longer exist or resolve outside their folder root.
 
     Args:
         folder_id_list: List of folder IDs to check for obsolete images
@@ -525,12 +526,22 @@ def image_util_remove_obsolete_images(folder_id_list: List[FolderId]) -> int:
     Returns:
         Number of obsolete images removed
     """
-    existing_db_images = db_get_images_by_folder_ids(folder_id_list)
+    existing_db_images = db_get_images_with_folder_by_folder_ids(folder_id_list)
+    folder_paths = db_get_folder_paths_by_ids(folder_id_list)
+    folder_reals = {
+        folder_id: os.path.realpath(folder_path)
+        for folder_id, folder_path in folder_paths.items()
+    }
 
     obsolete_images = []
     obsolete_thumbnails = []
-    for image_id, image_path, thumbnail_path in existing_db_images:
-        if not os.path.exists(image_path):
+    for image_id, image_path, thumbnail_path, folder_id in existing_db_images:
+        folder_real = folder_reals.get(folder_id)
+        if (
+            not os.path.exists(image_path)
+            or folder_real is None
+            or not _is_within_folder(image_path, folder_real)
+        ):
             obsolete_images.append(image_id)
             obsolete_thumbnails.append(thumbnail_path)
 

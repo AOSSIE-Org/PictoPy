@@ -1,11 +1,34 @@
 import os
+import sqlite3
+import tempfile
 from pathlib import Path
+from typing import Iterator
 from unittest.mock import patch
 
 import pytest
 
-from app.utils.images import image_util_get_images_from_folder
-from app.utils.videos import video_util_get_videos_from_folder
+from app.database.folders import db_create_folders_table
+from app.database.images import (
+    db_bulk_insert_images,
+    db_create_images_table,
+    db_get_all_images,
+    db_get_unembedded_images,
+)
+from app.database.semantic_labels import db_create_semantic_labels_table
+from app.database.videos import (
+    db_bulk_insert_videos,
+    db_create_videos_table,
+    db_get_all_videos,
+)
+from app.database.yolo_mapping import db_create_YOLO_classes_table
+from app.utils.images import (
+    image_util_get_images_from_folder,
+    image_util_remove_obsolete_images,
+)
+from app.utils.videos import (
+    video_util_get_videos_from_folder,
+    video_util_remove_obsolete_videos,
+)
 
 
 @pytest.mark.parametrize("recursive", [True, False])
@@ -148,3 +171,198 @@ def test_scanners_handle_broken_symlink_cleanly(
 
     assert img_result == [str(valid_img)]
     assert vid_result == [str(valid_vid)]
+
+
+@pytest.fixture
+def containment_db(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """Point image, video, and folder DB modules at an isolated temp database."""
+    db_fd, db_path = tempfile.mkstemp()
+    os.close(db_fd)
+
+    monkeypatch.setattr("app.config.settings.DATABASE_PATH", db_path)
+    monkeypatch.setattr("app.database.folders.DATABASE_PATH", db_path)
+    monkeypatch.setattr("app.database.images.DATABASE_PATH", db_path)
+    monkeypatch.setattr("app.database.videos.DATABASE_PATH", db_path)
+    monkeypatch.setattr("app.database.yolo_mapping.DATABASE_PATH", db_path)
+
+    db_create_YOLO_classes_table()
+    db_create_folders_table()
+    db_create_images_table()
+    db_create_semantic_labels_table()
+    db_create_videos_table()
+
+    yield db_path
+
+    os.unlink(db_path)
+
+
+def test_obsolete_image_cleanup_removes_stored_escaping_symlink(
+    tmp_path: Path, containment_db: str
+) -> None:
+    watched = tmp_path / "watched"
+    outside = tmp_path / "outside"
+    thumbs = tmp_path / "thumbs"
+    watched.mkdir()
+    outside.mkdir()
+    thumbs.mkdir()
+
+    inside_img = watched / "inside.jpg"
+    in_tree_link = watched / "in_tree.jpg"
+    outside_img = outside / "secret.jpg"
+    escaped_link = watched / "escaped.jpg"
+    inside_img.write_bytes(b"img")
+    outside_img.write_bytes(b"secret")
+    os.symlink(inside_img, in_tree_link)
+    os.symlink(outside_img, escaped_link)
+
+    inside_thumb = thumbs / "inside.jpg"
+    in_tree_thumb = thumbs / "in_tree.jpg"
+    escaped_thumb = thumbs / "escaped.jpg"
+    for thumb in (inside_thumb, in_tree_thumb, escaped_thumb):
+        thumb.write_bytes(b"thumb")
+
+    conn = sqlite3.connect(containment_db)
+    conn.execute(
+        "INSERT INTO folders (folder_id, folder_path, last_modified_time, AI_Tagging) "
+        "VALUES (?, ?, 0, 1)",
+        ("folder-1", str(watched)),
+    )
+    conn.commit()
+    conn.close()
+
+    assert (
+        db_bulk_insert_images(
+            [
+                {
+                    "id": "img-inside",
+                    "path": str(inside_img),
+                    "folder_id": "folder-1",
+                    "thumbnailPath": str(inside_thumb),
+                    "metadata": "{}",
+                    "isTagged": False,
+                    "isEmbedded": False,
+                    "latitude": None,
+                    "longitude": None,
+                    "captured_at": None,
+                },
+                {
+                    "id": "img-in-tree",
+                    "path": str(in_tree_link),
+                    "folder_id": "folder-1",
+                    "thumbnailPath": str(in_tree_thumb),
+                    "metadata": "{}",
+                    "isTagged": False,
+                    "isEmbedded": False,
+                    "latitude": None,
+                    "longitude": None,
+                    "captured_at": None,
+                },
+                {
+                    "id": "img-escaped",
+                    "path": str(escaped_link),
+                    "folder_id": "folder-1",
+                    "thumbnailPath": str(escaped_thumb),
+                    "metadata": "{}",
+                    "isTagged": False,
+                    "isEmbedded": False,
+                    "latitude": None,
+                    "longitude": None,
+                    "captured_at": None,
+                },
+            ]
+        )
+        is True
+    )
+
+    removed = image_util_remove_obsolete_images(["folder-1"])
+
+    assert removed == 1
+    assert {img["id"] for img in db_get_all_images()} == {"img-inside", "img-in-tree"}
+    assert {img["id"] for img in db_get_unembedded_images()} == {
+        "img-inside",
+        "img-in-tree",
+    }
+    assert not escaped_thumb.exists()
+    assert inside_thumb.exists()
+    assert in_tree_thumb.exists()
+
+
+def test_obsolete_video_cleanup_removes_stored_escaping_symlink(
+    tmp_path: Path, containment_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watched = tmp_path / "watched"
+    outside = tmp_path / "outside"
+    thumbs = tmp_path / "thumbs"
+    frames = tmp_path / "frames"
+    watched.mkdir()
+    outside.mkdir()
+    thumbs.mkdir()
+    frames.mkdir()
+    monkeypatch.setattr("app.utils.videos.VIDEO_FRAMES_PATH", str(frames))
+
+    inside_vid = watched / "inside.mp4"
+    in_tree_link = watched / "in_tree.mp4"
+    outside_vid = outside / "secret.mp4"
+    escaped_link = watched / "escaped.mp4"
+    inside_vid.write_bytes(b"vid")
+    outside_vid.write_bytes(b"secret")
+    os.symlink(inside_vid, in_tree_link)
+    os.symlink(outside_vid, escaped_link)
+
+    inside_thumb = thumbs / "inside.jpg"
+    in_tree_thumb = thumbs / "in_tree.jpg"
+    escaped_thumb = thumbs / "escaped.jpg"
+    for thumb in (inside_thumb, in_tree_thumb, escaped_thumb):
+        thumb.write_bytes(b"thumb")
+
+    conn = sqlite3.connect(containment_db)
+    conn.execute(
+        "INSERT INTO folders (folder_id, folder_path, last_modified_time, AI_Tagging) "
+        "VALUES (?, ?, 0, 1)",
+        ("folder-1", str(watched)),
+    )
+    conn.commit()
+    conn.close()
+
+    assert (
+        db_bulk_insert_videos(
+            [
+                {
+                    "id": "vid-inside",
+                    "path": str(inside_vid),
+                    "folder_id": "folder-1",
+                    "thumbnailPath": str(inside_thumb),
+                    "metadata": "{}",
+                    "isTagged": False,
+                    "captured_at": None,
+                },
+                {
+                    "id": "vid-in-tree",
+                    "path": str(in_tree_link),
+                    "folder_id": "folder-1",
+                    "thumbnailPath": str(in_tree_thumb),
+                    "metadata": "{}",
+                    "isTagged": False,
+                    "captured_at": None,
+                },
+                {
+                    "id": "vid-escaped",
+                    "path": str(escaped_link),
+                    "folder_id": "folder-1",
+                    "thumbnailPath": str(escaped_thumb),
+                    "metadata": "{}",
+                    "isTagged": False,
+                    "captured_at": None,
+                },
+            ]
+        )
+        is True
+    )
+
+    removed = video_util_remove_obsolete_videos(["folder-1"])
+
+    assert removed == 1
+    assert {vid["id"] for vid in db_get_all_videos()} == {"vid-inside", "vid-in-tree"}
+    assert not escaped_thumb.exists()
+    assert inside_thumb.exists()
+    assert in_tree_thumb.exists()
