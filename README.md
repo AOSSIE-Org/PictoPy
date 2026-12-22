@@ -101,7 +101,7 @@ Find out more at [https://pictopy.aossie.org/](https://pictopy.aossie.org/).
 
 ### Setup
 
-1. Setup Using Script (Recommended for Windows, Debian-based OS like Ubuntu, and Fedora/RedHat-based OS): [Guide](docs/Script_Setup_Guide.md)
+1. Setup Using Script (Recommended for Windows x64/ARM64, Debian-based OS like Ubuntu, and Fedora/RedHat-based OS): [Guide](docs/Script_Setup_Guide.md)
 2. Setup Manually (Recommended for other OSes): [Guide](docs/Manual_Setup_Guide.md)
 
 ### Docs Website Setup
