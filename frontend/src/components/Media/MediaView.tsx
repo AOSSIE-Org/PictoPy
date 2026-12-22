@@ -12,6 +12,7 @@ import { MediaThumbnails } from './MediaThumbnails';
 import { MediaInfoPanel } from './MediaInfoPanel';
 import { ImageViewer } from './ImageViewer';
 import { NavigationButtons } from './NavigationButtons';
+import { ConfirmDialog } from '@/components/Dialog/ConfirmDialog';
 import type { ImageViewerRef } from './ImageViewer';
 
 // Custom hooks
@@ -19,6 +20,13 @@ import { useImageViewControls } from '@/hooks/useImageViewControls';
 import { useSlideshow } from '@/hooks/useSlideshow';
 import { useKeyboardNavigation } from '@/hooks/useKeyboardNavigation';
 import { useToggleFav } from '../../hooks/useToggleFav';
+import { useDeleteImages } from '@/hooks/useDeleteImagesAndVideos';
+import {
+  getDeleteFromComputerPreference,
+  setDeleteFromComputerPreference,
+  getSkipDeleteConfirmationPreference,
+  setSkipDeleteConfirmationPreference,
+} from '@/hooks/useDeleteUserPreference';
 import { useLocation } from 'react-router';
 import { ROUTES } from '@/constants/routes';
 
@@ -48,6 +56,10 @@ export function MediaView({
   const [showInfo, setShowInfo] = useState(false);
   const [showThumbnails, setShowThumbnails] = useState(false);
   const [resetSignal, setResetSignal] = useState(0);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const isDeleteDialogOpen = pendingDeleteId !== null;
+  const [deleteFromDevice, setDeleteFromDevice] = useState(false);
+  const [dontShowAgain, setDontShowAgain] = useState(false);
 
   // Custom hooks
   const { viewState, handlers } = useImageViewControls();
@@ -86,6 +98,37 @@ export function MediaView({
 
   const location = useLocation();
   const { toggleFavourite } = useToggleFav();
+  const { deleteImages } = useDeleteImages();
+
+  // May delete straight away: "Don't show again" skips the dialog entirely.
+  const handleOpenDeleteDialog = useCallback(() => {
+    if (!currentImage?.id) return;
+    if (getSkipDeleteConfirmationPreference()) {
+      deleteImages({
+        imageIds: [currentImage.id],
+        deleteFromDevice: getDeleteFromComputerPreference(),
+      });
+      return;
+    }
+    setDeleteFromDevice(getDeleteFromComputerPreference());
+    setDontShowAgain(false);
+    setPendingDeleteId(currentImage.id);
+  }, [currentImage, deleteImages]);
+
+  const handleConfirmDelete = useCallback(() => {
+    if (!pendingDeleteId) return;
+    // Whatever was chosen in the dialog becomes the new default for next
+    // time, independent of whether "don't show again" was also checked.
+    setDeleteFromComputerPreference(deleteFromDevice);
+    if (dontShowAgain) {
+      setSkipDeleteConfirmationPreference(true);
+    }
+    deleteImages({ imageIds: [pendingDeleteId], deleteFromDevice });
+  }, [pendingDeleteId, deleteImages, deleteFromDevice, dontShowAgain]);
+
+  const handleDeleteDialogOpenChange = useCallback((open: boolean) => {
+    if (!open) setPendingDeleteId(null);
+  }, []);
 
   // Loop to first image handler for slideshow
   const handleLoopToStart = useCallback(() => {
@@ -99,6 +142,7 @@ export function MediaView({
     handleNextImage,
     handleLoopToStart,
     currentViewIndex,
+    isDeleteDialogOpen,
   );
 
   /** Opens the system file explorer at the current image's location. */
@@ -116,7 +160,7 @@ export function MediaView({
     setShowInfo((prev) => !prev);
   }, []);
 
-  // Hooks that depend on currentImage but always declared
+  // Declared before the early return below, since hooks cannot be conditional.
   const handleToggleFavourite = useCallback(() => {
     if (currentImage) {
       if (currentImage?.id) {
@@ -151,15 +195,18 @@ export function MediaView({
   }, [resetViewerState]);
 
   // Keyboard navigation
-  useKeyboardNavigation({
-    onClose: handleClose,
-    onNext: handleNextImage,
-    onPrevious: handlePreviousImage,
-    onZoomIn: handleZoomIn,
-    onZoomOut: handleZoomOut,
-    onRotate: handlers.handleRotate,
-    onToggleInfo: toggleInfo,
-  });
+  useKeyboardNavigation(
+    {
+      onClose: handleClose,
+      onNext: handleNextImage,
+      onPrevious: handlePreviousImage,
+      onZoomIn: handleZoomIn,
+      onZoomOut: handleZoomOut,
+      onRotate: handlers.handleRotate,
+      onToggleInfo: toggleInfo,
+    },
+    isDeleteDialogOpen,
+  );
 
   // Early return if no images or invalid index
   if (!images?.length || currentViewIndex === -1 || !currentImage) {
@@ -169,10 +216,9 @@ export function MediaView({
   // Safe variables
   const currentImagePath = currentImage.path;
   const currentImageKey = currentImage.id || currentImage.path;
-  // console.log(currentImage);
   const currentImageAlt = `image-${currentViewIndex}`;
   return (
-    <div className="fixed inset-0 z-50 mt-0 flex flex-col bg-gradient-to-b from-white/95 to-white/98 backdrop-blur-lg dark:from-black/95 dark:to-black/98">
+    <div className="fixed inset-0 z-50 mt-0 flex flex-col bg-linear-to-b from-white/95 to-white/98 backdrop-blur-lg dark:from-black/95 dark:to-black/98">
       {/* Controls */}
       <MediaViewControls
         showInfo={showInfo}
@@ -180,10 +226,31 @@ export function MediaView({
         onToggleFavourite={handleToggleFavourite}
         isFavourite={currentImage.isFavourite || false}
         onOpenFolder={handleOpenFolder}
+        onDelete={type === 'image' ? handleOpenDeleteDialog : undefined}
         isSlideshowActive={isSlideshowActive}
         onToggleSlideshow={toggleSlideshow}
         onClose={handleClose}
         type={type}
+      />
+
+      <ConfirmDialog
+        open={isDeleteDialogOpen}
+        onOpenChange={handleDeleteDialogOpenChange}
+        title="Delete photo"
+        description="Remove this Photo from PictoPy"
+        confirmLabel="Delete"
+        onConfirm={handleConfirmDelete}
+        checkboxLabel="Delete from Computer"
+        checkboxChecked={deleteFromDevice}
+        onCheckboxChange={setDeleteFromDevice}
+        checkboxHint={
+          deleteFromDevice
+            ? 'The file will be permanently deleted from its folder. This cannot be undone.'
+            : 'Removed from your PictoPy gallery. The file stays in its folder.'
+        }
+        checkboxHintDestructive={deleteFromDevice}
+        dontShowAgainChecked={dontShowAgain}
+        onDontShowAgainChange={setDontShowAgain}
       />
 
       {/* Main viewer area */}

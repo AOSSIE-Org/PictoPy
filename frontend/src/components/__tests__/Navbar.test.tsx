@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import { Navbar } from '../Navigation/Navbar/Navbar';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router';
@@ -80,7 +80,7 @@ describe('Navbar Component', () => {
       if (selector === selectAvatar) return '/test-avatar.png';
 
       const mockState = {
-        search: { active: false, queryImage: null },
+        search: { queryImage: null },
         faceClusters: { clusters },
       };
       return selector(mockState);
@@ -315,5 +315,21 @@ describe('Navbar Component', () => {
 
     expect(mockNavigate).toHaveBeenCalledWith('/ai-tagging');
     expect(screen.queryByText('See all people')).not.toBeInTheDocument();
+  });
+
+  it('clears the search text and returns focus to the input', () => {
+    setupUseSelector([]);
+    render(<Navbar />);
+    const searchInput = screen.getByPlaceholderText('Add to your search');
+    expect(screen.queryByLabelText('Clear text')).not.toBeInTheDocument();
+
+    fireEvent.change(searchInput, { target: { value: 'beach' } });
+    const clearButton = screen.getByLabelText('Clear text');
+    act(() => clearButton.focus());
+    fireEvent.click(clearButton);
+
+    expect(searchInput).toHaveValue('');
+    expect(clearButton).not.toBeInTheDocument();
+    expect(searchInput).toHaveFocus();
   });
 });

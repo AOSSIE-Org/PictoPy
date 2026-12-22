@@ -104,11 +104,7 @@ export const addImagesToAlbum = async (
   return response.data;
 };
 
-/**
- * Get all images in an album
- * @param albumId - Album UUID
- * @param data - Optional password for locked albums
- */
+// Reads use POST so a locked album's password stays out of the URL.
 export const getAlbumImages = async (
   albumId: string,
   data?: GetAlbumImagesRequest,

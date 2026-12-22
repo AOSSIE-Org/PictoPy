@@ -1,6 +1,7 @@
 export const imagesEndpoints = {
   getAllImages: '/images/',
   setFavourite: '/images/toggle-favourite',
+  deleteImages: '/images/delete-images',
   searchByTag: (tag: string) => `/images/search?tag=${encodeURIComponent(tag)}`,
   semanticSearch: (query: string) =>
     `/images/semantic-search?query=${encodeURIComponent(query)}`,
@@ -9,12 +10,18 @@ export const imagesEndpoints = {
 export const videosEndpoints = {
   getAllVideos: '/videos/',
   setFavourite: '/videos/toggle-favourite',
+  deleteVideos: '/videos/delete-videos',
   searchByTag: (tag: string) => `/videos/search?tag=${encodeURIComponent(tag)}`,
   semanticSearch: (query: string) =>
     `/videos/semantic-search?query=${encodeURIComponent(query)}`,
   purgeFrameCache: '/videos/purge-frame-cache',
   scanFaces: '/videos/scan-faces',
   faceScanStatus: '/videos/face-scan-status',
+};
+
+export const metadataExportEndpoints = {
+  run: '/metadata-export/run',
+  status: '/metadata-export/status',
 };
 
 export const faceClustersEndpoints = {
@@ -24,6 +31,8 @@ export const faceClustersEndpoints = {
   renameCluster: (clusterId: string) => `/face-clusters/${clusterId}`,
   getClusterImages: (clusterId: string) => `/face-clusters/${clusterId}/images`,
   globalRecluster: '/face-clusters/global-recluster',
+  globalReclusterStatus: (taskId: string) =>
+    `/face-clusters/global-recluster/${encodeURIComponent(taskId)}`,
   multiPersonSearch: '/face-clusters/multi-search',
 };
 

@@ -5,23 +5,29 @@ import { Outlet, useLocation } from 'react-router';
 import { clearSearch } from '@/features/searchSlice';
 import { useDispatch } from 'react-redux';
 import { useEffect } from 'react';
+import { isFaceSearchLocation } from '@/utils/faceSearch';
+import { useSidebarOpen } from '@/hooks/useSidebarOpen';
 const Layout: React.FC = () => {
   const dispatch = useDispatch();
   const location = useLocation();
+  const [sidebarOpen, setSidebarOpen] = useSidebarOpen();
   useEffect(() => {
-    if (location.pathname !== '/home') {
+    // The face search results page owns the search state while it is open;
+    // leaving it for any other page resets the search.
+    if (!isFaceSearchLocation(location)) {
       dispatch(clearSearch());
     }
   }, [location, dispatch]);
 
   return (
-    <SidebarProvider>
+    <SidebarProvider open={sidebarOpen} onOpenChange={setSidebarOpen}>
       <div className="flex w-full flex-col">
         <Navbar />
         <div className="flex" style={{ height: 'calc(100vh - 56px)' }}>
           <AppSidebar />
-          {/* Contain scrolling here so Navbar's parent height never exceeds 100vh — now the navbar is stuck it will not go away.
-              hide-scrollbar keeps overflow-y-auto (needed for the sticky navbar) from painting a second, default scrollbar on Windows/WebView2. */}
+          {/* Scrolling is contained here so the Navbar's parent never exceeds
+              100vh and the navbar stays put. hide-scrollbar stops WebView2 from
+              painting a second scrollbar beside the one overflow-y-auto adds. */}
           <div
             id="main-scroll-container"
             className="hide-scrollbar m-4 w-full overflow-y-auto"

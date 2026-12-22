@@ -22,6 +22,7 @@ import {
 import {
   selectCurrentVideoIndex,
   selectIsVideoViewOpen,
+  selectVideos,
 } from '@/features/videoSelectors';
 import { MediaView } from './MediaView';
 import { VideoPlayerOverlay } from '@/components/VideoPlayer/VideoPlayerOverlay';
@@ -62,6 +63,7 @@ export const ChronologicalFavoritesGallery = ({
   const isVideoViewOpen = useSelector(selectIsVideoViewOpen);
   const currentImageIndex = useSelector(selectCurrentViewIndex);
   const currentVideoIndex = useSelector(selectCurrentVideoIndex);
+  const libraryVideos = useSelector(selectVideos);
   const previousImageIdsRef = useRef<string[]>([]);
   const previousVideoIdsRef = useRef<string[]>([]);
 
@@ -142,11 +144,8 @@ export const ChronologicalFavoritesGallery = ({
     return map;
   }, [orderedVideos]);
 
-  // Un-favouriting the item currently open in its viewer (e.g. from the
-  // heart button inside MediaView/VideoPlayerOverlay itself) drops it out of
-  // this gallery's list. The viewer's index is otherwise untouched, so it
-  // would silently show whatever now sits at that index -- or nothing, if
-  // the item was last. Close it instead of drifting to the wrong item.
+  // Un-favouriting the open item removes it from this list but leaves the viewer's
+  // index alone, so it would show the wrong item. Close the viewer instead.
   useEffect(() => {
     const previousIds = previousImageIdsRef.current;
     const currentIds = orderedImages.map((img) => img.id);
@@ -168,12 +167,21 @@ export const ChronologicalFavoritesGallery = ({
       isVideoViewOpen &&
       currentVideoIndex >= 0 &&
       currentVideoIndex < previousIds.length &&
-      !currentIds.includes(previousIds[currentVideoIndex])
+      !currentIds.includes(previousIds[currentVideoIndex]) &&
+      // Un-favouriting keeps the video in the library. Deletion lets the
+      // viewer advance to another video instead of closing it here.
+      libraryVideos.some((video) => video.id === previousIds[currentVideoIndex])
     ) {
       dispatch(closeVideoView());
     }
     previousVideoIdsRef.current = currentIds;
-  }, [orderedVideos, isVideoViewOpen, currentVideoIndex, dispatch]);
+  }, [
+    orderedVideos,
+    isVideoViewOpen,
+    currentVideoIndex,
+    libraryVideos,
+    dispatch,
+  ]);
 
   const renderCard = useCallback(
     (item: FavoriteMediaItem) =>
