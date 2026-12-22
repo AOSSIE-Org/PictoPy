@@ -204,20 +204,13 @@ class TestClearCache:
 
         assert ok is False
 
-    def test_clear_cache_endpoint_returns_envelope(self, storage_env, monkeypatch):
-        # Don't spawn the real regeneration thread in a unit test; it would race
-        # the fixture's temp-DB teardown. Regeneration has its own tests below.
-        monkeypatch.setattr(
-            "app.routes.storage.storage_util_regenerate_thumbnails",
-            lambda: (0, 0),
-        )
+    def test_clear_cache_endpoint_returns_envelope(self, storage_env):
         _write_file(storage_env["thumbnails"] / "t1.webp", 100)
         resp = _client().post("/storage/clear-cache")
         assert resp.status_code == 200
         body = resp.json()
         assert body["success"] is True
         assert body["data"]["reclaimed_bytes"] >= 100
-        assert body["data"]["regenerating"] is True
 
     def test_clear_cache_endpoint_reports_failure(self, storage_env, monkeypatch):
         from app.utils import storage as storage_mod
@@ -233,46 +226,156 @@ class TestClearCache:
         assert resp.status_code == 500
 
 
-class TestRegenerateThumbnails:
-    def test_regenerates_from_indexed_records(self, storage_env):
-        from app.utils.storage import storage_util_regenerate_thumbnails
+class TestClearCacheGuard:
+    """Clearing must never delete indexed originals that happen to live inside
+    the cache folder (e.g. a folder indexed at PictoPy/thumbnails/vacation)."""
 
-        # A real image on disk, indexed with a target thumbnail path.
-        from PIL import Image
-
-        src = storage_env["tmp_path"] / "real.jpg"
-        Image.new("RGB", (32, 32), "red").save(src)
-        thumb = storage_env["thumbnails"] / "real_thumb.jpg"
-        db_bulk_insert_images([_image_record("img-1", str(src))])
-        # Point the record's thumbnailPath at our target.
-        import sqlite3
-
-        conn = sqlite3.connect(storage_env["db_path"])
-        conn.execute(
-            "UPDATE images SET thumbnailPath = ? WHERE id = ?",
-            (str(thumb), "img-1"),
+    def test_clear_rejected_when_original_inside_cache(self, storage_env):
+        from app.utils.storage import (
+            CacheClearRejected,
+            storage_util_clear_cache,
         )
-        conn.commit()
-        conn.close()
 
-        # Clear the thumbnail folder, then regenerate.
-        import shutil as _shutil
+        # An indexed original sitting inside the thumbnail cache folder.
+        originals = storage_env["thumbnails"] / "vacation"
+        originals.mkdir()
+        original_file = originals / "beach.jpg"
+        _write_file(original_file, 2048)
+        db_bulk_insert_images([_image_record("img-inside", str(original_file))])
 
-        _shutil.rmtree(storage_env["thumbnails"])
+        # Also a real thumbnail, to prove nothing gets deleted on rejection.
+        _write_file(storage_env["thumbnails"] / "t1.webp", 100)
 
-        regenerated, failed = storage_util_regenerate_thumbnails()
+        with pytest.raises(CacheClearRejected):
+            storage_util_clear_cache()
 
-        assert regenerated == 1
-        assert failed == 0
-        assert thumb.exists()
+        # Guard runs before any deletion: originals AND cache are untouched.
+        assert original_file.exists()
+        assert (storage_env["thumbnails"] / "t1.webp").exists()
 
-    def test_missing_source_is_skipped(self, storage_env):
-        from app.utils.storage import storage_util_regenerate_thumbnails
+    def test_clear_endpoint_returns_409_when_original_inside_cache(self, storage_env):
+        originals = storage_env["thumbnails"] / "vacation"
+        originals.mkdir()
+        original_file = originals / "beach.jpg"
+        _write_file(original_file, 2048)
+        db_bulk_insert_images([_image_record("img-inside", str(original_file))])
 
-        db_bulk_insert_images([_image_record("img-1", "/does/not/exist.jpg")])
+        resp = _client().post("/storage/clear-cache")
 
-        regenerated, failed = storage_util_regenerate_thumbnails()
+        assert resp.status_code == 409
+        assert resp.json()["detail"]["success"] is False
+        assert original_file.exists()
 
-        # Nonexistent source is skipped, not counted as a failure.
-        assert regenerated == 0
-        assert failed == 0
+    def test_clear_rejected_when_original_inside_frame_cache(self, storage_env):
+        # Same protection for the VIDEO_FRAMES cache, which the clear also
+        # purges. Must reject before deleting ANY cache, incl. thumbnails.
+        from app.utils.storage import (
+            CacheClearRejected,
+            storage_util_clear_cache,
+        )
+
+        originals = storage_env["video_frames"] / "vacation"
+        originals.mkdir()
+        original_file = originals / "clip.jpg"
+        _write_file(original_file, 2048)
+        db_bulk_insert_images([_image_record("img-in-frames", str(original_file))])
+
+        # A thumbnail that must survive: the reject has to fire before the
+        # thumbnail purge, not after it.
+        _write_file(storage_env["thumbnails"] / "t1.webp", 100)
+
+        with pytest.raises(CacheClearRejected):
+            storage_util_clear_cache()
+
+        assert original_file.exists()  # frame-cache original untouched
+        assert (storage_env["thumbnails"] / "t1.webp").exists()  # no early purge
+
+    def test_clear_endpoint_returns_409_when_original_inside_frame_cache(
+        self, storage_env
+    ):
+        originals = storage_env["video_frames"] / "vacation"
+        originals.mkdir()
+        original_file = originals / "clip.jpg"
+        _write_file(original_file, 2048)
+        db_bulk_insert_images([_image_record("img-in-frames", str(original_file))])
+
+        resp = _client().post("/storage/clear-cache")
+
+        assert resp.status_code == 409
+        assert original_file.exists()
+
+    def test_clear_succeeds_when_no_originals_inside_cache(self, storage_env):
+        # An indexed original OUTSIDE the cache must not block clearing.
+        from app.utils.storage import storage_util_clear_cache
+
+        outside = storage_env["tmp_path"] / "library"
+        outside.mkdir()
+        original_file = outside / "photo.jpg"
+        _write_file(original_file, 2048)
+        db_bulk_insert_images([_image_record("img-outside", str(original_file))])
+
+        _write_file(storage_env["thumbnails"] / "t1.webp", 100)
+
+        reclaimed, ok = storage_util_clear_cache()
+
+        assert ok is True
+        assert original_file.exists()  # original untouched
+        assert not storage_env["thumbnails"].exists()  # cache cleared
+
+
+class TestClearCacheSafety:
+    """A failed originals lookup must abort (not read as an empty library), and
+    a frame-purge that leaves files behind must report ok=False."""
+
+    def test_clear_aborts_when_originals_lookup_fails(self, storage_env, monkeypatch):
+        # If the DB lookup raises, we cannot prove the cache is safe to clear, so
+        # the purge must be refused -- never treated as "no originals".
+        from app.utils import storage as storage_mod
+        from app.utils.storage import CacheClearFailed
+
+        _write_file(storage_env["thumbnails"] / "t1.webp", 100)
+
+        def boom(*args, **kwargs):
+            raise sqlite3.Error("database is locked")
+
+        monkeypatch.setattr(storage_mod.sqlite3, "connect", boom)
+
+        with pytest.raises(CacheClearFailed):
+            storage_mod.storage_util_clear_cache()
+
+        # Nothing deleted: the guard runs before any purge.
+        assert (storage_env["thumbnails"] / "t1.webp").exists()
+
+    def test_clear_lookup_failure_endpoint_returns_500(self, storage_env, monkeypatch):
+        from app.utils import storage as storage_mod
+
+        _write_file(storage_env["thumbnails"] / "t1.webp", 100)
+
+        def boom(*args, **kwargs):
+            raise sqlite3.Error("database is locked")
+
+        monkeypatch.setattr(storage_mod.sqlite3, "connect", boom)
+
+        resp = _client().post("/storage/clear-cache")
+        assert resp.status_code == 500
+
+    def test_clear_reports_failure_when_frames_remain(self, storage_env, monkeypatch):
+        # Thumbnails clear fine, but the frame purge leaves its folder behind ->
+        # overall ok must be False, not a false success.
+        from app.utils import storage as storage_mod
+
+        _write_file(storage_env["thumbnails"] / "t1.webp", 100)
+        _write_file(storage_env["video_frames"] / "f1.jpg", 100)
+
+        def fake_frame_purge():
+            # Simulate a purge that reports bytes but does NOT remove the dir.
+            return 100
+
+        monkeypatch.setattr(
+            storage_mod, "video_util_purge_frame_cache", fake_frame_purge
+        )
+
+        reclaimed, ok = storage_mod.storage_util_clear_cache()
+
+        assert ok is False  # frame dir still present
+        assert storage_env["video_frames"].exists()

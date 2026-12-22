@@ -40,9 +40,6 @@ class StorageStatsResponse(BaseModel):
 
 class ClearCacheData(BaseModel):
     reclaimed_bytes: int
-    # Thumbnails rebuild in the background after clearing; this flags that the
-    # regeneration pass was started so the UI can tell the user.
-    regenerating: bool = False
 
 
 class ClearCacheResponse(BaseModel):

@@ -1,5 +1,3 @@
-import threading
-
 from fastapi import APIRouter, HTTPException, status
 
 from app.logging.setup_logging import get_logger
@@ -9,9 +7,10 @@ from app.schemas.storage import (
     StorageStatsResponse,
 )
 from app.utils.storage import (
+    CacheClearFailed,
+    CacheClearRejected,
     storage_util_clear_cache,
     storage_util_get_stats,
-    storage_util_regenerate_thumbnails,
 )
 
 logger = get_logger(__name__)
@@ -51,15 +50,17 @@ def get_storage_stats():
 @router.post(
     "/clear-cache",
     response_model=ClearCacheResponse,
-    responses={500: {"model": ErrorResponse}},
+    responses={
+        409: {"model": ErrorResponse},
+        500: {"model": ErrorResponse},
+    },
 )
 def clear_cache():
-    """Clear regenerable cache (thumbnails + video frames), then rebuild
-    thumbnails in the background so galleries don't fall back to full-size
-    originals.
+    """Clear regenerable cache (thumbnails + video frames).
 
-    AI tags, face clusters, database records, models and the user's original
-    files are left untouched.
+    The freed space stays freed; PictoPy rebuilds a thumbnail the next time it
+    processes that file. AI tags, face clusters, database records, models and
+    the user's original files are left untouched.
     """
     try:
         reclaimed, ok = storage_util_clear_cache()
@@ -75,18 +76,36 @@ def clear_cache():
                 ).model_dump(),
             )
 
-        # Rebuild thumbnails off the request thread so the endpoint returns
-        # immediately; the gallery is usable while they regenerate.
-        threading.Thread(target=storage_util_regenerate_thumbnails, daemon=True).start()
-
         return ClearCacheResponse(
             success=True,
-            message=f"Cleared cache, reclaimed {reclaimed} bytes. "
-            "Thumbnails are rebuilding in the background.",
-            data={"reclaimed_bytes": reclaimed, "regenerating": True},
+            message=f"Cleared cache, reclaimed {reclaimed} bytes",
+            data={"reclaimed_bytes": reclaimed},
         )
     except HTTPException:
         raise
+    except CacheClearRejected as e:
+        # Cache folder holds indexed originals; refuse rather than delete them.
+        logger.warning(f"Cache clear rejected: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=ErrorResponse(
+                success=False,
+                error="Cache clear rejected",
+                message=str(e),
+            ).model_dump(),
+        )
+    except CacheClearFailed as e:
+        # Could not verify safety or purge did not complete; nothing is a
+        # false success.
+        logger.error(f"Cache clear failed: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=ErrorResponse(
+                success=False,
+                error="Internal server error",
+                message=str(e),
+            ).model_dump(),
+        )
     except Exception as e:
         logger.error(f"Failed to clear cache: {e}")
         raise HTTPException(

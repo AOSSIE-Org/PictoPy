@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sqlite3
 from typing import Dict, List, Tuple, TypedDict
 
 from app.config.settings import (
@@ -13,10 +14,24 @@ from app.config.settings import (
 from app.database.images import db_get_all_images
 from app.database.videos import db_get_all_videos
 from app.logging.setup_logging import get_logger
-from app.utils.images import image_util_generate_thumbnail
-from app.utils.videos import video_util_generate_thumbnail, video_util_purge_frame_cache
+from app.utils.videos import video_util_purge_frame_cache
 
 logger = get_logger(__name__)
+
+
+class CacheClearRejected(Exception):
+    """Raised when clearing the cache would delete indexed originals.
+
+    Signals that a purge was refused -- not that one failed partway. The route
+    turns this into a 409 so the user keeps their originals intact."""
+
+
+class CacheClearFailed(Exception):
+    """Raised when the purge cannot proceed safely or did not complete.
+
+    Used when the originals lookup fails (so we cannot prove the cache holds no
+    originals) or when a purge step leaves files behind. The route turns this
+    into a 500; nothing is reported as a false success."""
 
 
 class MediaSize(TypedDict):
@@ -88,10 +103,79 @@ def storage_util_get_stats() -> Dict:
     }
 
 
+def _resolve(path: str) -> str:
+    """Canonical absolute path with symlinks resolved, trailing separator kept
+    off, so containment checks compare real on-disk locations."""
+    return os.path.realpath(os.path.abspath(path))
+
+
+def _is_within(child: str, parent: str) -> bool:
+    """True if `child` is `parent` or sits anywhere beneath it, after both have
+    been resolved to real paths. Guards the rmtree against deleting originals
+    that live inside -- or are symlinked under -- the cache folder."""
+    parent_r = _resolve(parent)
+    child_r = _resolve(child)
+    if child_r == parent_r:
+        return True
+    return child_r.startswith(parent_r + os.sep)
+
+
+def _indexed_original_paths() -> List[str]:
+    """Resolved on-disk paths of every indexed photo and video original.
+
+    Queries the database directly so a failed lookup RAISES (sqlite3.Error)
+    rather than being swallowed into an empty list. The guard relies on this:
+    an empty result must mean "no originals", never "the query failed"."""
+    paths: List[str] = []
+    conn = sqlite3.connect(DATABASE_PATH)
+    try:
+        cursor = conn.cursor()
+        for table in ("images", "videos"):
+            cursor.execute(f"SELECT path FROM {table}")  # noqa: S608 (fixed names)
+            for (file_path,) in cursor.fetchall():
+                if file_path:
+                    paths.append(_resolve(file_path))
+    finally:
+        conn.close()
+    return paths
+
+
+def _guard_caches_have_no_originals(cache_paths: List[str]) -> None:
+    """Refuse the clear if any indexed original resolves to inside ANY of the
+    cache folders we are about to purge. A folder indexed at e.g.
+    PictoPy/thumbnails/vacation OR PictoPy/video_frames/vacation would
+    otherwise have its real files deleted by the recursive purge.
+
+    The lookup runs once, up front, so the clear is rejected BEFORE any purge
+    begins -- never after one cache has already been deleted. If the originals
+    lookup itself fails, raise CacheClearFailed: we cannot prove the caches are
+    safe to delete, so we must not delete them."""
+    roots = [p for p in cache_paths if p and os.path.isdir(p)]
+    if not roots:
+        return
+    try:
+        originals = _indexed_original_paths()
+    except sqlite3.Error as e:
+        logger.error(f"Could not enumerate indexed originals before clear: {e}")
+        raise CacheClearFailed(
+            "Could not verify the cache is safe to clear (database lookup "
+            "failed). No files were deleted; please try again."
+        )
+    for original in originals:
+        for root in roots:
+            if _is_within(original, root):
+                raise CacheClearRejected(
+                    "A cache folder contains indexed originals; refusing to "
+                    "clear so your photos are not deleted. Move the indexed "
+                    f"folder out of {root} and try again."
+                )
+
+
 def _purge_thumbnails() -> Tuple[int, bool]:
     """Delete the thumbnail cache. Returns (bytes reclaimed, ok). ok is False if
     deletion failed, so the caller can report the failure instead of pretending
-    the cache is gone."""
+    the cache is gone. Callers must run _guard_caches_have_no_originals first;
+    this function performs no guard of its own."""
     reclaimed, _ = _sum_folder_size(THUMBNAIL_IMAGES_PATH)
     if os.path.isdir(THUMBNAIL_IMAGES_PATH):
         try:
@@ -105,48 +189,27 @@ def _purge_thumbnails() -> Tuple[int, bool]:
 
 def storage_util_clear_cache() -> Tuple[int, bool]:
     """Clear the regenerable caches (thumbnails + video frames). Returns
-    (total bytes reclaimed, ok). Reuses the existing frame-cache purge so AI
-    tags, face clusters, and database records are left intact. ok is False if
-    any purge step failed, so the route can report partial success honestly."""
+    (total bytes reclaimed, ok).
+
+    The space stays freed; PictoPy rebuilds a thumbnail the next time it
+    processes that file (e.g. on the next folder sync). Until then the gallery
+    falls back to the original image, so nothing is broken -- only the cache is
+    removed. AI tags, face clusters, and database records are left intact.
+
+    ok is False if EITHER the thumbnail purge or the frame purge leaves files
+    behind, so the route can report the failure honestly instead of a false
+    success. Raises CacheClearRejected (before deleting anything) if an indexed
+    original lives inside the cache folder, or CacheClearFailed if the originals
+    lookup could not be completed."""
+    # Check BOTH cache roots before deleting anything from either.
+    _guard_caches_have_no_originals([THUMBNAIL_IMAGES_PATH, VIDEO_FRAMES_PATH])
+
     thumb_reclaimed, thumb_ok = _purge_thumbnails()
+
     frame_reclaimed = video_util_purge_frame_cache()
-    return thumb_reclaimed + frame_reclaimed, thumb_ok
+    # video_util_purge_frame_cache returns 0 on rmtree failure but keeps its own
+    # contract (other callers rely on it), so confirm completion here instead:
+    # if the frame directory still exists, some frames were not removed.
+    frame_ok = not os.path.isdir(VIDEO_FRAMES_PATH)
 
-
-def storage_util_regenerate_thumbnails() -> Tuple[int, int]:
-    """Rebuild thumbnails for every indexed image and video, reusing the same
-    per-item generators the folder scan uses. Returns (regenerated, failed).
-
-    Run after clearing the cache so galleries show thumbnails again instead of
-    falling back to full-resolution originals. Each record carries both the
-    source path and its target thumbnailPath, so no rescan is needed. Missing
-    or unreadable sources are skipped and counted, never fatal.
-    """
-    os.makedirs(THUMBNAIL_IMAGES_PATH, exist_ok=True)
-
-    regenerated = 0
-    failed = 0
-
-    def _regen(records: List[dict], generate) -> None:
-        nonlocal regenerated, failed
-        for record in records:
-            source = record.get("path")
-            thumb = record.get("thumbnailPath")
-            if not source or not thumb or not os.path.exists(source):
-                continue
-            try:
-                if generate(source, thumb):
-                    regenerated += 1
-                else:
-                    failed += 1
-            except Exception as e:  # noqa: BLE001 - never let one file abort the run
-                logger.error(f"Error regenerating thumbnail for {source}: {e}")
-                failed += 1
-
-    _regen(db_get_all_images(), image_util_generate_thumbnail)
-    _regen(db_get_all_videos(), video_util_generate_thumbnail)
-
-    logger.info(
-        f"Regenerated {regenerated} thumbnails after cache clear " f"({failed} failed)"
-    )
-    return regenerated, failed
+    return thumb_reclaimed + frame_reclaimed, thumb_ok and frame_ok

@@ -29,7 +29,7 @@ export interface StorageStatsResponse extends APIResponse {
 }
 
 export interface ClearCacheResponse extends APIResponse {
-  data: { reclaimed_bytes: number; regenerating?: boolean };
+  data: { reclaimed_bytes: number };
 }
 
 export const getStorageStats = async (): Promise<StorageStatsResponse> => {

@@ -26,6 +26,25 @@ import {
   type StorageStats,
 } from '@/api/api-functions';
 import SettingsCard from './SettingsCard';
+import axios from 'axios';
+import type { APIResponse } from '@/types/API';
+
+/**
+ * Pull a user-facing message out of a failed clear. On a 409 the backend
+ * refuses the clear (an indexed original lives inside the cache) and its
+ * message tells the user how to fix it, so surface that verbatim. Any other
+ * failure gets the generic partial-purge message. Narrows the error type
+ * instead of casting, per the coding guidelines.
+ */
+const clearErrorMessage = (err: unknown): string => {
+  const generic =
+    'Could not clear the cache. Some files may not have been removed.';
+  if (axios.isAxiosError(err) && err.response?.status === 409) {
+    const body = err.response.data as APIResponse | undefined;
+    return body?.message ?? generic;
+  }
+  return generic;
+};
 
 /** Human-readable size, e.g. 24117248 -> "23.0 MB". */
 export const formatBytes = (bytes: number): string => {
@@ -78,6 +97,10 @@ const StorageCard: React.FC = () => {
   const clearMutation = usePictoMutation({
     mutationFn: clearAppCache,
     mutationKey: ['storage', 'clear-cache'],
+    // No auto-retry: a retry after a partial purge would re-report only the
+    // remaining bytes and lose what the first attempt already reclaimed. Let
+    // the user retry explicitly instead.
+    retry: false,
   });
 
   const handleClear = useCallback(async () => {
@@ -89,9 +112,7 @@ const StorageCard: React.FC = () => {
       setLastReclaimed(res?.data?.reclaimed_bytes ?? 0);
     } catch (err) {
       console.error('Failed to clear app cache', err);
-      setClearError(
-        'Could not clear the cache. Some files may not have been removed.',
-      );
+      setClearError(clearErrorMessage(err));
     }
     await statsQuery.refetch();
     setClearing(false);
@@ -205,7 +226,7 @@ const StorageCard: React.FC = () => {
                 <div className="flex items-center gap-2 text-sm font-medium">
                   Thumbnail Previews
                   <span className="rounded-full border border-green-600/30 px-2 py-0.5 text-[10px] font-semibold text-green-600 dark:text-green-500">
-                    Regenerates on view
+                    Rebuilt on next sync
                   </span>
                 </div>
                 <div className="text-muted-foreground text-xs">
@@ -223,7 +244,7 @@ const StorageCard: React.FC = () => {
                 <div className="flex items-center gap-2 text-sm font-medium">
                   Saved Video Frames
                   <span className="rounded-full border border-green-600/30 px-2 py-0.5 text-[10px] font-semibold text-green-600 dark:text-green-500">
-                    Regenerates on view
+                    Rebuilt when reprocessed
                   </span>
                 </div>
                 <div className="text-muted-foreground text-xs">
@@ -249,7 +270,7 @@ const StorageCard: React.FC = () => {
               clusters, and database records remain untouched.
               {lastReclaimed !== null && (
                 <span className="mt-1 block text-green-600 dark:text-green-500">
-                  Freed {formatBytes(lastReclaimed)}. Thumbnails are rebuilding.
+                  Freed {formatBytes(lastReclaimed)}.
                 </span>
               )}
               {clearError && (
@@ -275,9 +296,11 @@ const StorageCard: React.FC = () => {
                   <DialogTitle>Clear app cache?</DialogTitle>
                   <DialogDescription>
                     This removes {formatBytes(cacheTotal)} of regenerable
-                    thumbnails and video frames. They rebuild automatically when
-                    you next view your photos and videos. Your AI tags, face
-                    clusters, albums, and original files are not affected.
+                    thumbnails and video frames. Thumbnails are rebuilt on the
+                    next folder sync, and video frames when those videos are
+                    next reprocessed; until then the gallery falls back to your
+                    original files. Your AI tags, face clusters, albums, and
+                    original files are not affected.
                   </DialogDescription>
                 </DialogHeader>
                 <DialogFooter>
