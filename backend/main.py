@@ -45,6 +45,7 @@ from app.routes.folders import router as folders_router
 from app.routes.albums import router as albums_router
 from app.routes.images import router as images_router
 from app.routes.videos import router as videos_router
+from app.routes.storage import router as storage_router
 from app.routes.face_clusters import (
     router as face_clusters_router,
     _cleanup_stale_recluster_tasks,
@@ -208,6 +209,7 @@ app.include_router(folders_router, prefix="/folders", tags=["Folders"])
 app.include_router(albums_router, prefix="/albums", tags=["Albums"])
 app.include_router(images_router, prefix="/images", tags=["Images"])
 app.include_router(videos_router, prefix="/videos", tags=["Videos"])
+app.include_router(storage_router, prefix="/storage", tags=["Storage"])
 app.include_router(
     face_clusters_router, prefix="/face-clusters", tags=["Face Clusters"]
 )
