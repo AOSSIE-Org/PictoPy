@@ -9,11 +9,10 @@ import {
 } from '@/components/ui/tooltip';
 import { useLibraryProcessingStatus } from '@/hooks/useLibraryProcessingStatus';
 
-
 // Shown in the sidebar across routes while library tagging or indexing is active.
 export const BackgroundTaskStatusBar: React.FC = () => {
   const { phase, percentage, semanticAvailable } = useLibraryProcessingStatus();
-  const { state,isMobile } = useSidebar();
+  const { state, isMobile } = useSidebar();
 
   if (phase === 'idle') return null;
 
