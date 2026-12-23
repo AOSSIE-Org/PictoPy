@@ -443,6 +443,34 @@ def db_get_folder_ids_by_paths(
         conn.close()
 
 
+def db_get_folder_paths_by_ids(
+    folder_ids: List[FolderId],
+) -> Dict[FolderId, FolderPath]:
+    """Return a mapping of folder_id to folder_path from the folders table."""
+    if not folder_ids:
+        return {}
+
+    conn = sqlite3.connect(DATABASE_PATH)
+    cursor = conn.cursor()
+
+    try:
+        folder_paths: Dict[FolderId, FolderPath] = {}
+        # Chunked by 500 to stay under SQLite's parameter limit.
+        chunk_size = 500
+        for i in range(0, len(folder_ids), chunk_size):
+            chunk = folder_ids[i : i + chunk_size]
+            placeholders = ",".join("?" for _ in chunk)
+            cursor.execute(
+                f"SELECT folder_id, folder_path FROM folders WHERE folder_id IN ({placeholders})",
+                chunk,
+            )
+            for folder_id, folder_path in cursor.fetchall():
+                folder_paths[folder_id] = folder_path
+        return folder_paths
+    finally:
+        conn.close()
+
+
 def db_get_all_folder_details() -> (
     List[Tuple[str, str, Optional[str], int, bool, Optional[bool], str, int, int]]
 ):

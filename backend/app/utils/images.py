@@ -12,6 +12,7 @@ from PIL import Image, ExifTags
 from pathlib import Path
 
 from app.config.settings import THUMBNAIL_IMAGES_PATH, SUPPORTED_IMAGE_EXTENSIONS
+from app.database.folders import db_get_folder_paths_by_ids
 from app.database.images import (
     FolderId,
     ImageRecord,
@@ -22,7 +23,7 @@ from app.database.images import (
     db_update_image_tagged_status,
     db_insert_image_classes_batch,
     db_get_image_sync_state_by_folder_ids,
-    db_get_images_by_folder_ids,
+    db_get_images_with_folder_by_folder_ids,
     db_get_images_by_ids,
     db_delete_images_by_ids,
     db_exclude_and_delete_images,
@@ -424,6 +425,14 @@ def image_util_prepare_image_records(
     return image_records
 
 
+def _is_within_folder(file_path: str, folder_real: str) -> bool:
+    try:
+        file_real = os.path.realpath(file_path)
+        return os.path.commonpath([folder_real, file_real]) == folder_real
+    except (ValueError, OSError):
+        return False
+
+
 def image_util_get_images_from_folder(
     folder_path: str, recursive: bool = True
 ) -> List[str]:
@@ -437,20 +446,27 @@ def image_util_get_images_from_folder(
         List of image file paths
     """
     image_files = []
+    folder_real = os.path.realpath(folder_path)
 
     if recursive:
         # Recursive scan using os.walk
         for root, _, files in os.walk(folder_path):
             for file in files:
                 file_path = os.path.join(root, file)
-                if image_util_is_valid_image(file_path):
+                if _is_within_folder(
+                    file_path, folder_real
+                ) and image_util_is_valid_image(file_path):
                     image_files.append(file_path)
     else:
         # Non-recursive scan, only direct children
         try:
             for file in os.listdir(folder_path):
                 file_path = os.path.join(folder_path, file)
-                if os.path.isfile(file_path) and image_util_is_valid_image(file_path):
+                if (
+                    _is_within_folder(file_path, folder_real)
+                    and os.path.isfile(file_path)
+                    and image_util_is_valid_image(file_path)
+                ):
                     image_files.append(file_path)
         except OSError as e:
             logger.error(f"Error reading folder {folder_path}: {e}")
@@ -500,9 +516,59 @@ def image_util_remove_files(file_paths: Iterable[Optional[str]]) -> List[str]:
     return failed
 
 
+def _resolve_strict_root(folder_path: str) -> Optional[str]:
+    try:
+        return os.path.realpath(folder_path, strict=True)
+    except OSError as e:
+        logger.warning(
+            f"Skipping obsolete cleanup for unresolvable folder ({folder_path}): {e}"
+        )
+        return None
+
+
+def _collect_obsolete_rows(
+    rows: Iterable[Tuple[str, str, Optional[str], FolderId]],
+    folder_paths: Dict[FolderId, str],
+) -> List[Tuple[str, Optional[str]]]:
+    """Return obsolete (id, thumbnailPath) pairs while tolerating root retargeting."""
+    candidates: List[Tuple[str, Optional[str], FolderId, str]] = []
+    for media_id, media_path, thumbnail_path, folder_id in rows:
+        folder_path = folder_paths.get(folder_id)
+        if not folder_path:
+            continue
+        root_before = _resolve_strict_root(folder_path)
+        if root_before is None:
+            continue
+        is_missing = not os.path.exists(media_path)
+        is_escaping = not is_missing and not _is_within_folder(media_path, root_before)
+        if not is_missing and not is_escaping:
+            continue
+        # Re-resolve right after the check so a root retargeted mid-check
+        # cannot misclassify a valid file as escaping.
+        root_after = _resolve_strict_root(folder_path)
+        if root_after is None or root_after != root_before:
+            continue
+        candidates.append((media_id, thumbnail_path, folder_id, root_after))
+
+    if not candidates:
+        return []
+
+    # Re-verify every affected folder root right before committing deletions.
+    affected_folders = {folder_id for _, _, folder_id, _ in candidates}
+    current_roots = {
+        folder_id: _resolve_strict_root(folder_paths[folder_id])
+        for folder_id in affected_folders
+    }
+    return [
+        (media_id, thumbnail_path)
+        for media_id, thumbnail_path, folder_id, checked_root in candidates
+        if current_roots.get(folder_id) == checked_root
+    ]
+
+
 def image_util_remove_obsolete_images(folder_id_list: List[FolderId]) -> int:
     """
-    Remove obsolete images that no longer exist in the filesystem.
+    Remove obsolete images that no longer exist or resolve outside their folder root.
 
     Args:
         folder_id_list: List of folder IDs to check for obsolete images
@@ -510,20 +576,25 @@ def image_util_remove_obsolete_images(folder_id_list: List[FolderId]) -> int:
     Returns:
         Number of obsolete images removed
     """
-    existing_db_images = db_get_images_by_folder_ids(folder_id_list)
+    folder_paths = db_get_folder_paths_by_ids(folder_id_list)
+    if not folder_paths:
+        return 0
 
-    obsolete_images = []
-    obsolete_thumbnails = []
-    for image_id, image_path, thumbnail_path in existing_db_images:
-        if not os.path.exists(image_path):
-            obsolete_images.append(image_id)
-            obsolete_thumbnails.append(thumbnail_path)
+    existing_db_images = db_get_images_with_folder_by_folder_ids(
+        list(folder_paths.keys())
+    )
+    obsolete = _collect_obsolete_rows(existing_db_images, folder_paths)
+    if not obsolete:
+        return 0
 
-    if obsolete_images:
-        image_util_remove_files(obsolete_thumbnails)
-        db_delete_images_by_ids(obsolete_images)
-        logger.info(f"Removed {len(obsolete_images)} obsolete image(s) from database")
+    obsolete_images = [image_id for image_id, _ in obsolete]
+    obsolete_thumbnails = [thumb for _, thumb in obsolete]
 
+    if not db_delete_images_by_ids(obsolete_images):
+        return 0
+
+    image_util_remove_files(obsolete_thumbnails)
+    logger.info(f"Removed {len(obsolete_images)} obsolete image(s) from database")
     return len(obsolete_images)
 
 

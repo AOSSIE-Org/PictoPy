@@ -250,6 +250,16 @@ class TestVideoThumbnailAndMetadata:
         assert records[0]["path"] == fake
 
 
+def _set_folder_path(db_path: str, folder_id: str, folder_path: str) -> None:
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "UPDATE folders SET folder_path = ? WHERE folder_id = ?",
+        (os.path.abspath(folder_path), folder_id),
+    )
+    conn.commit()
+    conn.close()
+
+
 class TestProcessFolderVideos:
     def test_scan_insert_and_obsolete_removal(
         self, test_db, test_folder_id, real_video_file, temp_media_dir, monkeypatch
@@ -264,6 +274,7 @@ class TestProcessFolderVideos:
         video_path = os.path.join(temp_media_dir, "clip.mp4")
         shutil.copyfile(real_video_file, video_path)
         os.remove(real_video_file)
+        _set_folder_path(test_db, test_folder_id, temp_media_dir)
 
         folder_data = [(temp_media_dir, test_folder_id, False)]
         assert video_util_process_folder_videos(folder_data) is True
@@ -294,6 +305,7 @@ class TestProcessFolderVideos:
         video_path = os.path.join(temp_media_dir, "clip.mp4")
         shutil.copyfile(real_video_file, video_path)
         os.remove(real_video_file)
+        _set_folder_path(test_db, test_folder_id, temp_media_dir)
 
         folder_data = [(temp_media_dir, test_folder_id, False)]
         assert video_util_process_folder_videos(folder_data) is True
@@ -321,6 +333,7 @@ class TestProcessFolderVideos:
 
         video_path = os.path.join(temp_media_dir, "clip.mp4")
         shutil.copyfile(real_video_file, video_path)
+        _set_folder_path(test_db, test_folder_id, temp_media_dir)
 
         folder_data = [(temp_media_dir, test_folder_id, False)]
         video_util_process_folder_videos(folder_data)
@@ -360,6 +373,7 @@ class TestProcessFolderVideos:
 
         video_path = os.path.join(temp_media_dir, "clip.mp4")
         shutil.copyfile(real_video_file, video_path)
+        _set_folder_path(test_db, test_folder_id, temp_media_dir)
 
         folder_data = [(temp_media_dir, test_folder_id, False)]
         videos_module.video_util_process_folder_videos(folder_data)
@@ -391,6 +405,7 @@ class TestProcessFolderVideos:
 
     def test_rescan_keeps_the_poster_when_source_verification_skips_the_upsert(
         self,
+        test_db: str,
         test_folder_id: str,
         real_video_file: str,
         tmp_path: Path,
@@ -400,6 +415,7 @@ class TestProcessFolderVideos:
 
         thumb_dir = tmp_path / "thumbs"
         monkeypatch.setattr(videos_module, "THUMBNAIL_IMAGES_PATH", str(thumb_dir))
+        _set_folder_path(test_db, test_folder_id, str(tmp_path))
         missing = tmp_path / "missing.mp4"
         present = tmp_path / "present.mp4"
         for source in (missing, present):
@@ -447,6 +463,7 @@ class TestProcessFolderVideos:
         video_path = os.path.join(temp_media_dir, "clip.mp4")
         shutil.copyfile(real_video_file, video_path)
         os.remove(real_video_file)
+        _set_folder_path(test_db, test_folder_id, temp_media_dir)
 
         folder_data = [(temp_media_dir, test_folder_id, False)]
         video_util_process_folder_videos(folder_data)
