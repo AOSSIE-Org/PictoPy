@@ -23,9 +23,7 @@ import { useLocation, Link } from 'react-router';
 import { ROUTES } from '@/constants/routes';
 import { getVersion } from '@tauri-apps/api/app';
 import { useEffect, useState } from 'react';
-<<<<<<< HEAD
 import { BackgroundTaskStatusBar } from '@/components/BackgroundTasks/BackgroundTaskStatusBar';
-=======
 import { Button } from '@/components/ui/button';
 import {
   Tooltip,
@@ -33,7 +31,6 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
->>>>>>> upstream/dev
 
 export function AppSidebar() {
   const location = useLocation();
