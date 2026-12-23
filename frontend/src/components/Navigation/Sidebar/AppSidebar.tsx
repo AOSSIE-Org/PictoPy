@@ -23,6 +23,7 @@ import { useLocation, Link } from 'react-router';
 import { ROUTES } from '@/constants/routes';
 import { getVersion } from '@tauri-apps/api/app';
 import { useEffect, useState } from 'react';
+import { BackgroundTaskStatusBar } from '@/components/BackgroundTasks/BackgroundTaskStatusBar';
 import { Button } from '@/components/ui/button';
 import {
   Tooltip,
@@ -95,6 +96,9 @@ export function AppSidebar() {
           ))}
         </SidebarMenu>
       </SidebarContent>
+      <div className="px-3 pb-3 group-data-[collapsible=icon]:px-0">
+        <BackgroundTaskStatusBar />
+      </div>
       <SidebarFooter className="border-border/40 mt-auto border-t py-4">
         <div className="flex items-center pr-1 transition-[padding] duration-300 group-data-[collapsible=icon]:pr-0">
           {/* Shrinks to nothing when collapsed, so the toggle keeps its height. */}
