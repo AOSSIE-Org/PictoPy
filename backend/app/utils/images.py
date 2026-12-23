@@ -516,19 +516,54 @@ def image_util_remove_files(file_paths: Iterable[Optional[str]]) -> List[str]:
     return failed
 
 
-def _resolve_strict_folder_roots(
-    folder_id_list: List[FolderId],
-) -> Dict[FolderId, str]:
-    """Resolve registered folder roots strictly, skipping unresolvable roots."""
-    folder_reals: Dict[FolderId, str] = {}
-    for folder_id, folder_path in db_get_folder_paths_by_ids(folder_id_list).items():
-        try:
-            folder_reals[folder_id] = os.path.realpath(folder_path, strict=True)
-        except OSError as e:
-            logger.warning(
-                f"Skipping obsolete cleanup for unresolvable folder {folder_id} ({folder_path}): {e}"
-            )
-    return folder_reals
+def _resolve_strict_root(folder_path: str) -> Optional[str]:
+    try:
+        return os.path.realpath(folder_path, strict=True)
+    except OSError as e:
+        logger.warning(
+            f"Skipping obsolete cleanup for unresolvable folder ({folder_path}): {e}"
+        )
+        return None
+
+
+def _collect_obsolete_rows(
+    rows: Iterable[Tuple[str, str, Optional[str], FolderId]],
+    folder_paths: Dict[FolderId, str],
+) -> List[Tuple[str, Optional[str]]]:
+    """Return obsolete (id, thumbnailPath) pairs while tolerating root retargeting."""
+    candidates: List[Tuple[str, Optional[str], FolderId, str]] = []
+    for media_id, media_path, thumbnail_path, folder_id in rows:
+        folder_path = folder_paths.get(folder_id)
+        if not folder_path:
+            continue
+        root_before = _resolve_strict_root(folder_path)
+        if root_before is None:
+            continue
+        is_missing = not os.path.exists(media_path)
+        is_escaping = not is_missing and not _is_within_folder(media_path, root_before)
+        if not is_missing and not is_escaping:
+            continue
+        # Re-resolve right after the check so a root retargeted mid-check
+        # cannot misclassify a valid file as escaping.
+        root_after = _resolve_strict_root(folder_path)
+        if root_after is None or root_after != root_before:
+            continue
+        candidates.append((media_id, thumbnail_path, folder_id, root_after))
+
+    if not candidates:
+        return []
+
+    # Re-verify every affected folder root right before committing deletions.
+    affected_folders = {folder_id for _, _, folder_id, _ in candidates}
+    current_roots = {
+        folder_id: _resolve_strict_root(folder_paths[folder_id])
+        for folder_id in affected_folders
+    }
+    return [
+        (media_id, thumbnail_path)
+        for media_id, thumbnail_path, folder_id, checked_root in candidates
+        if current_roots.get(folder_id) == checked_root
+    ]
 
 
 def image_util_remove_obsolete_images(folder_id_list: List[FolderId]) -> int:
@@ -541,28 +576,19 @@ def image_util_remove_obsolete_images(folder_id_list: List[FolderId]) -> int:
     Returns:
         Number of obsolete images removed
     """
-    folder_reals = _resolve_strict_folder_roots(folder_id_list)
-    if not folder_reals:
+    folder_paths = db_get_folder_paths_by_ids(folder_id_list)
+    if not folder_paths:
         return 0
 
     existing_db_images = db_get_images_with_folder_by_folder_ids(
-        list(folder_reals.keys())
+        list(folder_paths.keys())
     )
-
-    obsolete_images = []
-    obsolete_thumbnails = []
-    for image_id, image_path, thumbnail_path, folder_id in existing_db_images:
-        folder_real = folder_reals.get(folder_id)
-        if folder_real is None:
-            continue
-        if not os.path.exists(image_path) or not _is_within_folder(
-            image_path, folder_real
-        ):
-            obsolete_images.append(image_id)
-            obsolete_thumbnails.append(thumbnail_path)
-
-    if not obsolete_images:
+    obsolete = _collect_obsolete_rows(existing_db_images, folder_paths)
+    if not obsolete:
         return 0
+
+    obsolete_images = [image_id for image_id, _ in obsolete]
+    obsolete_thumbnails = [thumb for _, thumb in obsolete]
 
     if not db_delete_images_by_ids(obsolete_images):
         return 0

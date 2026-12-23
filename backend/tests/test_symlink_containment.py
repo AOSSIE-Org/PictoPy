@@ -498,3 +498,98 @@ def test_obsolete_cleanup_skips_unresolvable_aliased_root(
     assert {vid["id"] for vid in db_get_all_videos()} == {"vid-1"}
     assert img_thumb.exists()
     assert vid_thumb.exists()
+
+
+def test_obsolete_cleanup_preserves_valid_rows_when_alias_retargeted(
+    tmp_path: Path, containment_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root_a = tmp_path / "root_a"
+    root_b = tmp_path / "root_b"
+    alias_root = tmp_path / "alias"
+    thumbs = tmp_path / "thumbs"
+    frames = tmp_path / "frames"
+    root_a.mkdir()
+    root_b.mkdir()
+    thumbs.mkdir()
+    frames.mkdir()
+    monkeypatch.setattr("app.utils.videos.VIDEO_FRAMES_PATH", str(frames))
+
+    (root_a / "photo.jpg").write_bytes(b"img-a")
+    (root_b / "photo.jpg").write_bytes(b"img-b")
+    (root_a / "clip.mp4").write_bytes(b"vid-a")
+    (root_b / "clip.mp4").write_bytes(b"vid-b")
+    os.symlink(root_a, alias_root)
+
+    img_thumb = thumbs / "photo.jpg"
+    vid_thumb = thumbs / "clip.jpg"
+    img_thumb.write_bytes(b"thumb")
+    vid_thumb.write_bytes(b"thumb")
+
+    conn = sqlite3.connect(containment_db)
+    conn.execute(
+        "INSERT INTO folders (folder_id, folder_path, last_modified_time, AI_Tagging) "
+        "VALUES (?, ?, 0, 1)",
+        ("folder-1", str(alias_root)),
+    )
+    conn.commit()
+    conn.close()
+
+    assert (
+        db_bulk_insert_images(
+            [
+                {
+                    "id": "img-1",
+                    "path": str(alias_root / "photo.jpg"),
+                    "folder_id": "folder-1",
+                    "thumbnailPath": str(img_thumb),
+                    "metadata": "{}",
+                    "isTagged": False,
+                    "isEmbedded": False,
+                    "latitude": None,
+                    "longitude": None,
+                    "captured_at": None,
+                },
+            ]
+        )
+        is True
+    )
+    assert (
+        db_bulk_insert_videos(
+            [
+                {
+                    "id": "vid-1",
+                    "path": str(alias_root / "clip.mp4"),
+                    "folder_id": "folder-1",
+                    "thumbnailPath": str(vid_thumb),
+                    "metadata": "{}",
+                    "isTagged": False,
+                    "captured_at": None,
+                },
+            ]
+        )
+        is True
+    )
+
+    import app.utils.images as images_module
+
+    orig_is_within = images_module._is_within_folder
+
+    def retarget_mid_check(file_path: str, folder_real: str) -> bool:
+        if os.path.realpath(alias_root) == str(root_a.resolve()):
+            alias_root.unlink()
+            os.symlink(root_b, alias_root)
+            return False
+        return orig_is_within(file_path, folder_real)
+
+    with patch.object(
+        images_module, "_is_within_folder", side_effect=retarget_mid_check
+    ):
+        assert image_util_remove_obsolete_images(["folder-1"]) == 0
+        alias_root.unlink()
+        os.symlink(root_a, alias_root)
+        assert video_util_remove_obsolete_videos(["folder-1"]) == 0
+
+    assert {img["id"] for img in db_get_all_images()} == {"img-1"}
+    assert {vid["id"] for vid in db_get_all_videos()} == {"vid-1"}
+    assert img_thumb.exists()
+    assert vid_thumb.exists()
