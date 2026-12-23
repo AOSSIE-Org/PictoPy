@@ -209,7 +209,7 @@ TAURI_SIGNING_PRIVATE_KEY_PASSWORD=<your key password>
 ```
 
 ```bash
-npm run tauri build
+npm run tauri build -- --features bundled-sidecars
 ```
 
 ### Release Management
