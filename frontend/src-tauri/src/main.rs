@@ -179,7 +179,12 @@ fn main() {
             let resource_path = app.path().resolve("resources", BaseDirectory::Resource)?;
             println!("Resource path: {:?}", resource_path);
 
-            services::sidecars::prod(app.handle(), &resource_path)?;
+            let started = services::sidecars::prod(app.handle(), &resource_path);
+            #[cfg(windows)]
+            if let Err(error) = &started {
+                services::sidecars::show_startup_error(error);
+            }
+            started?;
 
             app.manage(memories::MemoryTaskState::default());
             memories::spawn_memory_task(app.handle().clone());

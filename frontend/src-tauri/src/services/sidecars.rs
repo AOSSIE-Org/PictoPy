@@ -145,6 +145,18 @@ fn prod_without_bundled_sidecars() -> Result<(), String> {
     )
 }
 
+// Windows release builds have no console, so a startup error would never be seen there.
+#[cfg(windows)]
+pub fn show_startup_error(message: &str) {
+    use winapi::um::winuser::{MessageBoxW, MB_ICONERROR, MB_OK};
+
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (body, title) = (wide(message), wide("PictoPy could not start"));
+    let flags = MB_OK | MB_ICONERROR;
+    // SAFETY: both strings are NUL terminated and outlive the call.
+    unsafe { MessageBoxW(std::ptr::null_mut(), body.as_ptr(), title.as_ptr(), flags) };
+}
+
 #[cfg(all(test, not(feature = "bundled-sidecars")))]
 mod tests {
     use super::*;
