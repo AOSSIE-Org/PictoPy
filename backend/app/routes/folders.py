@@ -191,7 +191,6 @@ def resume_unfinished_imports(app_state: State) -> None:
         if not os.access(folder_path, os.R_OK | os.X_OK):
             logger.warning(f"Cannot resume import, folder unavailable: {folder_path}")
             continue
-        logger.info(f"Resuming unfinished import: {folder_path}")
         _submit_folder_import(folder_path, folder_id, app_state)
 
 
@@ -251,13 +250,8 @@ def post_sync_folder_sequence(
         logger.info(f"Sync folder: {folder_data}")
         db_set_tagging_completed(False)
         # Process images and videos in all folders
-        images_indexed = image_util_process_folder_images(folder_data)
-        videos_indexed = video_util_process_folder_videos(folder_data)
-
-        if images_indexed and videos_indexed:
-            for _, synced_folder_id, _ in folder_data:
-                db_update_folder_indexing_status(synced_folder_id, INDEXING_COMPLETED)
-
+        image_util_process_folder_images(folder_data)
+        video_util_process_folder_videos(folder_data)
         image_util_process_untagged_images()
         cluster_util_face_clusters_sync()
         image_util_process_unembedded_images()
