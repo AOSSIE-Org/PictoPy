@@ -43,7 +43,7 @@ import { getErrorMessage } from '@/lib/utils';
 import { isSemanticSearchAvailable } from '@/types/models';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { RootState } from '@/app/store';
-import { FACE_SEARCH_MODE } from '@/utils/faceSearch';
+import { FACE_SEARCH_MODE, skippedFacesText } from '@/utils/faceSearch';
 import { ROUTES } from '@/constants/routes';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -322,6 +322,7 @@ export const SearchResults = () => {
 
   const detectedData = detectData?.data ?? null;
   const detectedFaces = detectedData?.faces ?? [];
+  const facesSkipped = detectedData?.faces_skipped ?? 0;
   const detectFailure =
     isDetectSuccess && detectData && !detectData.success
       ? detectData.message || 'Failed to detect faces.'
@@ -410,7 +411,18 @@ export const SearchResults = () => {
     : isDetectError
       ? getErrorMessage(detectError, detectErrorMessage) ||
         'There was an error while detecting faces.'
-      : detectFailure;
+      : (detectFailure ??
+        // Nothing was compared, so "no matches" would be wrong.
+        (isFaceSuccess && faceData && !faceData.success
+          ? faceData.message || 'Failed to search for faces.'
+          : null));
+
+  // The faces the results are for: the picks, or the only usable one.
+  const searchedFaces = faceSelection
+    ? detectedFaces.filter((face) => faceSelection.indices.includes(face.index))
+    : detectedFaces.length === 1
+      ? detectedFaces
+      : [];
 
   const thumbnailSrc = faceQueryImage
     ? faceQueryImage.startsWith('data:')
@@ -510,7 +522,7 @@ export const SearchResults = () => {
 
   // Says which faces the results are for, and lets the user pick again even
   // when nothing matched.
-  const faceSelectionBar = faceSelection && detectedFaces.length > 1 && (
+  const faceSelectionBar = faceSelection && (
     <div className="mb-4 flex flex-wrap items-center gap-3">
       <span className="text-muted-foreground text-sm">
         {faceSelection.indices.length === 1
@@ -561,29 +573,27 @@ export const SearchResults = () => {
         </Button>
       </div>
       {isFaceMode ? (
-        !needsFacePicker && (
+        !needsFacePicker &&
+        !detectFailure && (
           <h1 className="mb-6 flex items-center gap-3 text-2xl font-bold">
             Results for
             {thumbnailSrc &&
             failedThumbnail !== thumbnailSrc &&
-            faceSelection &&
             detectedData &&
-            detectedFaces.length > 1 ? (
-              // A group photo is not the face searched for, so show the picks.
+            searchedFaces.length > 0 ? (
+              // A group photo is not the face searched for, so show the faces.
               <span className="flex -space-x-2">
-                {detectedFaces
-                  .filter((face) => faceSelection.indices.includes(face.index))
-                  .map((face) => (
-                    <FaceCrop
-                      key={face.index}
-                      src={thumbnailSrc}
-                      face={face}
-                      imageWidth={detectedData.image_width}
-                      imageHeight={detectedData.image_height}
-                      className="ring-background ring-2"
-                      onError={() => setFailedThumbnail(thumbnailSrc)}
-                    />
-                  ))}
+                {searchedFaces.map((face) => (
+                  <FaceCrop
+                    key={face.index}
+                    src={thumbnailSrc}
+                    face={face}
+                    imageWidth={detectedData.image_width}
+                    imageHeight={detectedData.image_height}
+                    className="ring-background ring-2"
+                    onError={() => setFailedThumbnail(thumbnailSrc)}
+                  />
+                ))}
               </span>
             ) : (
               thumbnailSrc &&
@@ -675,7 +685,8 @@ export const SearchResults = () => {
             <h3 className="text-destructive mb-2 text-xl font-medium">
               Search Failed
             </h3>
-            <p>{faceSearchError}</p>
+            <p className="mb-4">{faceSearchError}</p>
+            {faceSelectionBar}
           </div>
         ) : needsFacePicker && detectedData && thumbnailSrc ? (
           <FacePicker
@@ -683,19 +694,29 @@ export const SearchResults = () => {
             faces={detectedFaces}
             imageWidth={detectedData.image_width}
             imageHeight={detectedData.image_height}
-            facesSkipped={detectedData.faces_skipped}
+            facesSkipped={facesSkipped}
             onSearch={(indices, matchMode) =>
               dispatch(setFaceSelection({ indices, matchMode }))
             }
           />
         ) : hasNoFaces ? (
           <div className="text-muted-foreground flex flex-col items-center justify-center py-12">
-            <p>No faces were detected in this photo.</p>
+            <p>
+              {facesSkipped > 0
+                ? 'The faces in this photo are too small or blurry to search with.'
+                : 'No faces were detected in this photo.'}
+            </p>
           </div>
         ) : (
           isFaceSuccess && (
             <>
               {faceSelectionBar}
+              {!faceSelection && facesSkipped > 0 && (
+                <p className="text-muted-foreground mb-4 text-sm">
+                  Searched for the only clear face in this photo.{' '}
+                  {skippedFacesText(facesSkipped)}
+                </p>
+              )}
               {displayImages.length > 0 || displayVideos.length > 0 ? (
                 <>
                   {displayImages.length > 0 && (

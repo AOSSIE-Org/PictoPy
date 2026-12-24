@@ -139,6 +139,7 @@ export const fetchDetectedFaces = async (
   const response = await apiClient.post<BackendRes<DetectedFacesData | null>>(
     faceClustersEndpoints.detectFaces,
     request,
+    { timeout: LONG_REQUEST_TIMEOUT_MS },
   );
   return response.data;
 };
@@ -149,6 +150,7 @@ export const fetchDetectedFacesBase64 = async (
   const response = await apiClient.post<BackendRes<DetectedFacesData | null>>(
     faceClustersEndpoints.detectFacesBase64,
     request,
+    { timeout: LONG_REQUEST_TIMEOUT_MS },
   );
   return response.data;
 };

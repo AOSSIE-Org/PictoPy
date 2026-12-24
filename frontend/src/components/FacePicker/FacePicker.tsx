@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { ScanFace } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { MatchModeToggle } from '@/components/MatchModeToggle';
+import { FaceCrop } from '@/components/FacePicker/FaceCrop';
 import { cn } from '@/lib/utils';
-import { MAX_SELECTED_FACES } from '@/utils/faceSearch';
+import { MAX_SELECTED_FACES, skippedFacesText } from '@/utils/faceSearch';
 import type { DetectedFace } from '@/api/api-functions/face_clusters';
 import type { FaceMatchMode } from '@/types/Media';
 
@@ -40,6 +41,29 @@ function inReadingOrder(faces: DetectedFace[]): DetectedFace[] {
   return rows.flatMap((row) => row.sort((a, b) => centreX(a) - centreX(b)));
 }
 
+interface FaceNumberProps {
+  value: number;
+  isSelected: boolean;
+  className: string;
+}
+
+/** The number that ties a box on the photo to its close-up below. */
+function FaceNumber({ value, isSelected, className }: FaceNumberProps) {
+  return (
+    <span
+      className={cn(
+        'absolute flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold',
+        isSelected
+          ? 'bg-primary text-primary-foreground'
+          : 'bg-background text-foreground border',
+        className,
+      )}
+    >
+      {value}
+    </span>
+  );
+}
+
 /** Lets the user pick which of the faces in a photo to search with. */
 export function FacePicker({
   imageSrc,
@@ -58,9 +82,12 @@ export function FacePicker({
   // The detector lists faces by confidence, which looks random on screen, so
   // the numbers on the boxes follow reading order. The backend still gets the
   // detector's own index.
-  const labelByIndex = new Map(
-    inReadingOrder(faces).map((face, position) => [face.index, position + 1]),
-  );
+  const orderedFaces = inReadingOrder(faces);
+
+  const stateOf = (face: DetectedFace) => {
+    const isSelected = selected.includes(face.index);
+    return { isSelected, isBlocked: atLimit && !isSelected };
+  };
 
   const toggle = (index: number) =>
     setSelected((previous) =>
@@ -89,85 +116,125 @@ export function FacePicker({
           This photo could not be shown.
         </p>
       ) : (
-        <div className="relative mx-auto w-fit overflow-hidden rounded-lg border">
-          <img
-            src={imageSrc}
-            alt="Photo to search with"
-            draggable={false}
-            onError={() => setImageFailed(true)}
-            className="block max-h-[60vh] w-auto max-w-full"
-          />
-          {faces.map((face) => {
-            const isSelected = selected.includes(face.index);
-            const isBlocked = atLimit && !isSelected;
-            return (
-              <button
-                key={face.index}
-                type="button"
-                aria-pressed={isSelected}
-                aria-label={`Face ${labelByIndex.get(face.index)}`}
-                disabled={isBlocked}
-                onClick={() => toggle(face.index)}
-                style={{
-                  left: toPercent(face.bbox.x, imageWidth),
-                  top: toPercent(face.bbox.y, imageHeight),
-                  width: toPercent(face.bbox.width, imageWidth),
-                  height: toPercent(face.bbox.height, imageHeight),
-                }}
-                className={cn(
-                  'absolute rounded-md border-2 transition-colors',
-                  'focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none',
-                  isSelected
-                    ? 'border-primary bg-primary/25'
-                    : 'hover:border-primary hover:bg-primary/10 border-white/90',
-                  isBlocked && 'cursor-not-allowed opacity-40',
-                )}
-              >
-                <span
+        <>
+          <div className="relative mx-auto w-fit">
+            <img
+              src={imageSrc}
+              alt="Photo to search with"
+              draggable={false}
+              onError={() => setImageFailed(true)}
+              className="block max-h-[40vh] w-auto max-w-full rounded-lg"
+            />
+            {orderedFaces.map((face, position) => {
+              const { isSelected, isBlocked } = stateOf(face);
+              return (
+                <button
+                  key={face.index}
+                  type="button"
+                  aria-pressed={isSelected}
+                  aria-label={`Face ${position + 1}`}
+                  disabled={isBlocked}
+                  onClick={() => toggle(face.index)}
+                  style={{
+                    left: toPercent(face.bbox.x, imageWidth),
+                    top: toPercent(face.bbox.y, imageHeight),
+                    width: toPercent(face.bbox.width, imageWidth),
+                    height: toPercent(face.bbox.height, imageHeight),
+                  }}
                   className={cn(
-                    'absolute -top-2.5 -left-2.5 flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold',
+                    'absolute rounded-md border-2 transition-colors',
+                    'focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none',
                     isSelected
-                      ? 'bg-primary text-primary-foreground'
-                      : 'bg-background text-foreground border',
+                      ? 'border-primary bg-primary/25'
+                      : 'hover:border-primary hover:bg-primary/10 border-white/90',
+                    // Once someone is picked, grey out the faces left out.
+                    selected.length > 0 && !isSelected && 'bg-black/50',
+                    isBlocked && 'cursor-not-allowed opacity-40',
                   )}
                 >
-                  {labelByIndex.get(face.index)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+                  <FaceNumber
+                    value={position + 1}
+                    isSelected={isSelected}
+                    className="-top-2.5 -left-2.5"
+                  />
+                </button>
+              );
+            })}
+          </div>
+
+          {/* In a big group photo the boxes get too small to see or hit, so the
+            same faces are listed close up. Keyboards and screen readers already
+            have the boxes. */}
+          <div
+            aria-hidden="true"
+            className="flex flex-wrap justify-center gap-3"
+          >
+            {orderedFaces.map((face, position) => {
+              const { isSelected, isBlocked } = stateOf(face);
+              return (
+                <button
+                  key={face.index}
+                  type="button"
+                  tabIndex={-1}
+                  disabled={isBlocked}
+                  onClick={() => toggle(face.index)}
+                  className={cn(
+                    'relative rounded-full ring-2 transition',
+                    isSelected
+                      ? 'ring-primary'
+                      : 'ring-border hover:ring-primary',
+                    selected.length > 0 && !isSelected && 'opacity-60',
+                    isBlocked && 'cursor-not-allowed opacity-40',
+                  )}
+                >
+                  <FaceCrop
+                    src={imageSrc}
+                    face={face}
+                    imageWidth={imageWidth}
+                    imageHeight={imageHeight}
+                    className="block h-14 w-14"
+                  />
+                  <FaceNumber
+                    value={position + 1}
+                    isSelected={isSelected}
+                    className="-top-1 -left-1"
+                  />
+                </button>
+              );
+            })}
+          </div>
+        </>
       )}
 
       {facesSkipped > 0 && (
         <p className="text-muted-foreground text-xs">
-          {facesSkipped === 1
-            ? '1 more face was too small or blurry to use.'
-            : `${facesSkipped} more faces were too small or blurry to use.`}
+          {skippedFacesText(facesSkipped)}
         </p>
       )}
 
-      {selected.length >= 2 && (
-        <MatchModeToggle value={matchMode} onChange={setMatchMode} />
-      )}
-
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-muted-foreground text-xs">
-          {atLimit
-            ? `You can pick up to ${MAX_SELECTED_FACES} faces at a time.`
-            : `${selected.length} selected`}
-        </span>
-        <Button
-          disabled={selected.length === 0}
-          onClick={() =>
-            onSearch(
-              [...selected].sort((a, b) => a - b),
-              matchMode,
-            )
-          }
-        >
-          Search{selected.length > 0 ? ` (${selected.length})` : ''}
-        </Button>
+      {/* Stays in view, however many faces there are to scroll through. */}
+      <div className="bg-background sticky bottom-0 flex flex-col gap-3 py-2">
+        {selected.length >= 2 && (
+          <MatchModeToggle value={matchMode} onChange={setMatchMode} />
+        )}
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-muted-foreground text-xs">
+            {atLimit
+              ? `You can pick up to ${MAX_SELECTED_FACES} faces at a time.`
+              : `${selected.length} selected`}
+          </span>
+          <Button
+            disabled={selected.length === 0}
+            onClick={() =>
+              onSearch(
+                [...selected].sort((a, b) => a - b),
+                matchMode,
+              )
+            }
+          >
+            Search{selected.length > 0 ? ` (${selected.length})` : ''}
+          </Button>
+        </div>
       </div>
     </div>
   );

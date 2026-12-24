@@ -420,6 +420,87 @@ describe('SearchResults face mode', () => {
       expect(fetchSearchedFaces).not.toHaveBeenCalled();
     });
 
+    test('says so when only one face was clear enough to search with', async () => {
+      (fetchDetectedFaces as jest.Mock).mockResolvedValue(
+        detected([face(0, 100)], 2),
+      );
+
+      renderPage('/photos/group.jpg');
+
+      expect(
+        await screen.findByText(
+          /only clear face in this photo. 2 more faces were too small or blurry/i,
+        ),
+      ).toBeInTheDocument();
+      // The heading shows that face, cropped out of the photo.
+      expect(screen.getByAltText('Searched face')).toHaveStyle({
+        left: '-50%',
+      });
+    });
+
+    test('tells unusable faces apart from no faces', async () => {
+      (fetchDetectedFaces as jest.Mock).mockResolvedValue(detected([], 3));
+
+      renderPage('/photos/far-away.jpg');
+
+      expect(
+        await screen.findByText(/too small or blurry to search with/i),
+      ).toBeInTheDocument();
+      expect(fetchSearchedFaces).not.toHaveBeenCalled();
+    });
+
+    test('offers to choose again after a failed search', async () => {
+      (fetchSearchedFaces as jest.Mock).mockRejectedValue(
+        new Error('Network Error'),
+      );
+      renderPage('/photos/group.jpg');
+      await screen.findByText('Who do you want to find?');
+      pick('Face 1');
+      search();
+
+      expect(await screen.findByText('Search Failed')).toBeInTheDocument();
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Choose different faces' }),
+      );
+
+      expect(
+        await screen.findByText('Who do you want to find?'),
+      ).toBeInTheDocument();
+      expect(screen.queryByText('Search Failed')).not.toBeInTheDocument();
+    });
+
+    test('does not report a failed search as no matches', async () => {
+      (fetchSearchedFaces as jest.Mock).mockResolvedValue({
+        success: false,
+        message: 'This photo could not be read.',
+        data: [],
+      });
+      renderPage('/photos/group.jpg');
+      await screen.findByText('Who do you want to find?');
+      pick('Face 1');
+      search();
+
+      expect(
+        await screen.findByText('This photo could not be read.'),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/No matching faces/i)).not.toBeInTheDocument();
+    });
+
+    test('an unreadable photo has no results to put a heading on', async () => {
+      (fetchDetectedFaces as jest.Mock).mockResolvedValue({
+        success: false,
+        message: 'This photo could not be read.',
+        data: null,
+      });
+      renderPage('/photos/broken.jpg');
+
+      expect(
+        await screen.findByText('This photo could not be read.'),
+      ).toBeInTheDocument();
+      expect(screen.queryByText('Results for')).not.toBeInTheDocument();
+      expect(fetchSearchedFaces).not.toHaveBeenCalled();
+    });
+
     test('says so when the photo has no faces, without searching', async () => {
       (fetchDetectedFaces as jest.Mock).mockResolvedValue(detected([]));
 

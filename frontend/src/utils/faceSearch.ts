@@ -6,6 +6,11 @@ export const FACE_SEARCH_MODE = 'face';
 // (FACE_SEARCH_MAX_SELECTED_FACES in backend/app/config/settings.py).
 export const MAX_SELECTED_FACES = 5;
 
+export const skippedFacesText = (count: number): string =>
+  count === 1
+    ? '1 more face was too small or blurry to use.'
+    : `${count} more faces were too small or blurry to use.`;
+
 export const FACE_SEARCH_PATH = `/${ROUTES.SEARCH}?mode=${FACE_SEARCH_MODE}`;
 
 export const isFaceSearchLocation = (location: {

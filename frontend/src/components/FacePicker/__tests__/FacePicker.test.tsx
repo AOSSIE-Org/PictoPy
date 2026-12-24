@@ -75,6 +75,13 @@ describe('FacePicker', () => {
     expect(face(2)).toHaveStyle({ left: '45%' });
     expect(face(3)).toHaveStyle({ left: '80%' });
 
+    // Tab moves through the faces in the order they are numbered.
+    expect(
+      screen
+        .getAllByRole('button', { name: /^Face / })
+        .map((button) => button.getAttribute('aria-label')),
+    ).toEqual(['Face 1', 'Face 2', 'Face 3']);
+
     // Picking "Face 3" (rightmost) still sends the detector's index 0.
     fireEvent.click(face(3));
     fireEvent.click(searchButton());
@@ -136,6 +143,37 @@ describe('FacePicker', () => {
     expect(searchButton()).toBeDisabled();
   });
 
+  test('greys out the faces left out once one is picked', () => {
+    setup(2);
+    expect(face(2)).not.toHaveClass('bg-black/50');
+
+    fireEvent.click(face(1));
+
+    expect(face(1)).not.toHaveClass('bg-black/50');
+    expect(face(2)).toHaveClass('bg-black/50');
+  });
+
+  test('lists the faces close up, to pick from when the boxes are tiny', () => {
+    const onSearch = setup(3);
+    const closeUps = screen
+      .getAllByAltText('Searched face')
+      .map((image) => image.closest('button')!);
+    expect(closeUps.map((button) => button.textContent)).toEqual([
+      '1',
+      '2',
+      '3',
+    ]);
+
+    fireEvent.click(closeUps[2]);
+
+    expect(face(3)).toHaveAttribute('aria-pressed', 'true');
+    // One control per face for keyboards and screen readers.
+    expect(screen.getAllByRole('button', { name: /3/ })).toEqual([face(3)]);
+
+    fireEvent.click(searchButton());
+    expect(onSearch).toHaveBeenCalledWith([2], 'match_any');
+  });
+
   test('sends the picked indices in order, with match_any by default', () => {
     const onSearch = setup();
 
@@ -173,6 +211,9 @@ describe('FacePicker', () => {
 
     const extra = face(MAX_SELECTED_FACES + 1);
     expect(extra).toBeDisabled();
+    expect(
+      screen.getAllByAltText('Searched face').at(-1)!.closest('button'),
+    ).toBeDisabled();
     expect(
       screen.getByText(
         `You can pick up to ${MAX_SELECTED_FACES} faces at a time.`,
