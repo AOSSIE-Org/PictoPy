@@ -125,6 +125,10 @@ def _queue_post_index_tagging_sweep(index_future: Future, app_state: State) -> N
         logger.error(f"Failed to queue post-index tagging sweep: {e}")
 
 
+def _folder_is_accessible(folder_path: str) -> bool:
+    return os.access(folder_path, os.R_OK | os.X_OK)
+
+
 def post_folder_add_sequence(folder_path: str, folder_id: str):
     """
     Post-addition sequence for a folder.
@@ -139,19 +143,27 @@ def post_folder_add_sequence(folder_path: str, folder_id: str):
 
         # recursive=False: the prefix match already lists every subfolder.
         for folder_id_from_db, folder_path_from_db in folder_ids_and_paths:
+            if not _folder_is_accessible(folder_path_from_db):
+                logger.warning(f"Skipping unavailable folder: {folder_path_from_db}")
+                db_update_folder_indexing_status(
+                    folder_id_from_db, INDEXING_INTERRUPTED
+                )
+                continue
+
             folder_data.append((folder_path_from_db, folder_id_from_db, False))
 
             db_update_folder_indexing_status(folder_id_from_db, INDEXING_IN_PROGRESS)
 
         logger.info(f"Add folder: {folder_data}")
         # Process images and videos in all folders
-        image_util_process_folder_images(folder_data)
-        video_util_process_folder_videos(folder_data)
+        images_saved = image_util_process_folder_images(folder_data)
+        if not video_util_process_folder_videos(folder_data) or not images_saved:
+            raise RuntimeError("some images or videos could not be saved")
 
         # Restart sync microservice watcher after processing images
         API_util_restart_sync_microservice_watcher()
 
-        for folder_id_from_db, _ in folder_ids_and_paths:
+        for _, folder_id_from_db, _ in folder_data:
             db_update_folder_indexing_status(folder_id_from_db, INDEXING_COMPLETED)
 
         # No AI has run yet, so only the date-driven triggers can produce
@@ -188,7 +200,7 @@ def _submit_folder_import(folder_path: str, folder_id: str, app_state: State) ->
 def resume_unfinished_imports(app_state: State) -> None:
     """Restart the folder imports that the previous session did not finish."""
     for folder_id, folder_path in db_get_unfinished_import_roots():
-        if not os.access(folder_path, os.R_OK | os.X_OK):
+        if not _folder_is_accessible(folder_path):
             logger.warning(f"Cannot resume import, folder unavailable: {folder_path}")
             continue
         _submit_folder_import(folder_path, folder_id, app_state)
@@ -326,6 +338,7 @@ def add_folder(request: AddFolderRequest, app_state: State = Depends(get_state))
             parent_folder_id=parent_folder_id,
             AI_Tagging=False,
             taggingCompleted=request.taggingCompleted,
+            indexing_status=INDEXING_IN_PROGRESS,
         )
 
         # Step 5: Update parent ids for the subtree

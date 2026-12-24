@@ -1,6 +1,7 @@
 import sqlite3
 import os
 import uuid
+from pathlib import Path
 from typing import List, Tuple, Dict, Optional
 from app.config.settings import DATABASE_PATH
 from app.logging.setup_logging import get_logger
@@ -54,7 +55,9 @@ def db_create_folders_table() -> None:
             conn.close()
 
 
-def db_insert_folders_batch(folders_data: List[FolderData]) -> None:
+def db_insert_folders_batch(
+    folders_data: List[FolderData], indexing_status: str = INDEXING_NOT_STARTED
+) -> None:
     """
     Insert multiple folders in a single database transaction.
     folders_data: list of tuples (folder_id, folder_path,
@@ -65,8 +68,8 @@ def db_insert_folders_batch(folders_data: List[FolderData]) -> None:
 
     try:
         cursor.executemany(
-            """INSERT OR IGNORE INTO folders (folder_id, folder_path, parent_folder_id, last_modified_time, AI_Tagging, taggingCompleted) VALUES (?, ?, ?, ?, ?, ?)""",
-            folders_data,
+            """INSERT OR IGNORE INTO folders (folder_id, folder_path, parent_folder_id, last_modified_time, AI_Tagging, taggingCompleted, indexing_status) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            [(*folder, indexing_status) for folder in folders_data],
         )
         conn.commit()
     except sqlite3.Error as e:
@@ -384,18 +387,18 @@ def db_disable_ai_tagging_batch(folder_ids: List[FolderId]) -> int:
 
 
 def db_get_folder_ids_by_path_prefix(root_path: str) -> List[FolderIdPath]:
-    """Get all folder IDs and paths whose path starts with the given root path."""
+    """Get the IDs and paths of the root folder and every folder below it."""
+    prefix = os.path.join(root_path, "")
     conn = sqlite3.connect(DATABASE_PATH)
     cursor = conn.cursor()
 
     try:
-        # Use path LIKE with wildcard to match all subfolders
         cursor.execute(
             """
-            SELECT folder_id, folder_path FROM folders 
-            WHERE folder_path LIKE ? || '%'
+            SELECT folder_id, folder_path FROM folders
+            WHERE folder_path = ? OR substr(folder_path, 1, length(?)) = ?
         """,
-            (root_path,),
+            (root_path, prefix, prefix),
         )
 
         return cursor.fetchall()
@@ -594,20 +597,27 @@ def db_get_unfinished_import_roots() -> List[FolderIdPath]:
     cursor = conn.cursor()
 
     try:
-        # Folders found by a sync also stay 'not_started', but always have a parent.
+        # Parentless 'not_started' rows are imports queued by older versions.
         cursor.execute(
             """
             SELECT f.folder_id, f.folder_path
               FROM folders f
               LEFT JOIN folders p ON p.folder_id = f.parent_folder_id
-             WHERE (f.indexing_status = ? AND p.indexing_status IS NOT ?)
+             WHERE f.indexing_status = ?
                 OR (f.indexing_status = ? AND p.folder_id IS NULL)
             """,
-            (INDEXING_INTERRUPTED, INDEXING_INTERRUPTED, INDEXING_NOT_STARTED),
+            (INDEXING_INTERRUPTED, INDEXING_NOT_STARTED),
         )
-        return cursor.fetchall()
+        candidates = cursor.fetchall()
     finally:
         conn.close()
+
+    paths = {path for _, path in candidates}
+    return [
+        (folder_id, path)
+        for folder_id, path in candidates
+        if paths.isdisjoint(map(str, Path(path).parents))
+    ]
 
 
 def db_update_folder_indexing_status(folder_id: str, status: str) -> None:
