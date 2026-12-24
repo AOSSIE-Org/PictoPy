@@ -41,7 +41,10 @@ from app.utils.semantic_labels import (
     semantic_util_score_videos,
 )
 
-from app.routes.folders import router as folders_router
+from app.routes.folders import (
+    router as folders_router,
+    resume_unfinished_imports,
+)
 from app.routes.albums import router as albums_router
 from app.routes.images import router as images_router
 from app.routes.videos import router as videos_router
@@ -109,6 +112,7 @@ async def lifespan(app: FastAPI):
     # Its own pool, so folder indexing never queues behind AI tagging.
     app.state.indexing_executor = ProcessPoolExecutor(max_workers=INDEXING_MAX_WORKERS)
     app.state.executor = ProcessPoolExecutor(max_workers=1)
+    resume_unfinished_imports(app.state)
     # Self-gating no-ops unless something is missing/stale (fresh install,
     # checkpoint swap, edited seed). Single-worker executor runs them in
     # order: the scoring sweep needs the label embeddings.

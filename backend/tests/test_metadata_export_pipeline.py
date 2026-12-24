@@ -5,6 +5,7 @@ photo stage, before the videos; and a failing export must not break anything.
 
 from pathlib import Path
 from typing import Callable, List
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -102,7 +103,7 @@ def test_non_semantic_model_install_queues_nothing():
     assert submitted == []
 
 
-def test_startup_creates_and_shutdown_closes_the_debouncer(
+def test_startup_resumes_imports_and_shutdown_closes_the_debouncer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from fastapi.testclient import TestClient
@@ -115,7 +116,11 @@ def test_startup_creates_and_shutdown_closes_the_debouncer(
     import main
     from app.utils.xmp.debounce import ExportDebouncer
 
+    resume_imports = MagicMock()
+    monkeypatch.setattr(main, "resume_unfinished_imports", resume_imports)
+
     with TestClient(main.app):
+        resume_imports.assert_called_once_with(main.app.state)
         debouncer = main.app.state.metadata_export_debouncer
         assert isinstance(debouncer, ExportDebouncer)
     assert debouncer._closed
