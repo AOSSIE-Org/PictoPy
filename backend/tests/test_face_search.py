@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Iterator, Optional
 from unittest.mock import MagicMock, patch
 
@@ -384,6 +385,43 @@ class TestSelectedFaces:
         counts = {image.id: image.match_count for image in response.data}
         assert counts == {"both": 2, "one": 1}
 
+    def test_match_any_puts_photos_with_more_of_the_faces_first(
+        self, detector: MagicMock
+    ) -> None:
+        """The same order as multi-person search, for photos and videos."""
+        response = self._search(
+            detector,
+            _detected(SAME_PERSON, SOMEONE_ELSE),
+            [
+                _image_face("one-closer", SAME_PERSON),
+                _image_face("one", _near(0, 0.9)),
+                _image_face("both", _near(0, 0.7)),
+                _image_face("both", _near(1, 0.7)),
+            ],
+            [
+                _video_face("one", SAME_PERSON),
+                _video_face("both", _near(0, 0.7)),
+                _video_face("both", _near(1, 0.7)),
+            ],
+            face_indices=[0, 1],
+        )
+
+        assert [image.id for image in response.data] == ["both", "one-closer", "one"]
+        assert [video.id for video in response.videos] == ["both", "one"]
+
+    def test_one_stored_face_never_counts_for_two_selected_faces(
+        self, detector: MagicMock
+    ) -> None:
+        """Two alike people picked, one face in the photo: that is one match."""
+        response = self._search(
+            detector,
+            _detected(SAME_PERSON, SAME_PERSON),
+            [_image_face("one", SAME_PERSON)],
+            face_indices=[0, 1],
+        )
+
+        assert response.data[0].match_count == 1
+
     def test_match_all_needs_every_selected_face_in_the_photo(self, detector):
         response = self._search(
             detector,
@@ -476,21 +514,24 @@ class TestSelectedFaces:
 
         assert response.data == []
 
-    def test_match_all_ranks_by_the_mean_similarity_of_the_matches(self, detector):
+    def test_match_all_ranks_by_the_mean_similarity_of_the_matches(
+        self, detector: MagicMock
+    ) -> None:
+        """Mean 0.85 beats mean 0.8, though its weaker match is the lowest of all."""
         response = self._search(
             detector,
             _detected(SAME_PERSON, SOMEONE_ELSE),
             [
-                _image_face("weak", SAME_PERSON),
-                _image_face("weak", _near(1, 0.7)),
-                _image_face("strong", SAME_PERSON),
-                _image_face("strong", SOMEONE_ELSE),
+                _image_face("even", _near(0, 0.8)),
+                _image_face("even", _near(1, 0.8)),
+                _image_face("uneven", SAME_PERSON),
+                _image_face("uneven", _near(1, 0.7)),
             ],
             face_indices=[0, 1],
             match_mode="match_all",
         )
 
-        assert [image.id for image in response.data] == ["strong", "weak"]
+        assert [image.id for image in response.data] == ["uneven", "even"]
 
     def test_match_all_frames_the_best_matching_face(self, detector):
         response = self._search(
@@ -563,11 +604,24 @@ class TestSelectedFaces:
         assert [image.id for image in at_the_cap.data] == ["a"]
         assert [image.id for image in repeated.data] == ["a"]
 
-    def test_a_photo_without_faces_reports_it_whatever_was_selected(self, detector):
-        response = self._search(detector, _detected(), face_indices=[3])
+    def test_a_photo_without_faces_reports_it(self, detector: MagicMock) -> None:
+        response = self._search(detector, _detected())
 
         assert response.success
         assert response.message == "No faces detected in the image."
+
+    def test_a_selection_in_a_photo_without_faces_is_rejected(
+        self, detector: MagicMock
+    ) -> None:
+        """An empty success would read as "nobody matched" though nothing ran."""
+        with pytest.raises(InvalidFaceSelection, match="no faces"):
+            self._search(detector, _detected(), face_indices=[0])
+
+    def test_an_unreadable_photo_is_a_failure(self, detector: MagicMock) -> None:
+        response = self._search(detector, None)
+
+        assert not response.success
+        assert response.message == "This photo could not be read."
 
     def test_match_all_finds_videos_holding_every_selected_face(self, detector):
         response = self._search(
@@ -623,12 +677,13 @@ class TestDetectFacesForPreview:
         assert response.data.faces == []
         assert response.data.faces_skipped == 2
 
-    def test_an_unreadable_image_has_no_data(self, detector):
+    def test_an_unreadable_image_is_a_failure(self, detector: MagicMock) -> None:
         detector.detect_faces.return_value = None
 
         response = detect_faces_for_preview("/query.jpg")
 
-        assert response.success
+        assert not response.success
+        assert response.message == "This photo could not be read."
         assert response.data is None
 
     def test_detector_failure_is_reported_not_raised(self, detector):
@@ -720,6 +775,38 @@ class TestDetectionIsReusedBetweenRequests:
         detect_faces_for_preview(str(photo))
         photo.write_bytes(b"edited-photo-bytes")
         detect_faces_for_preview(str(photo))
+
+        assert detector_cls.return_value.detect_faces.call_count == 2
+
+    def test_a_photo_replaced_during_detection_is_not_kept(
+        self, detector_cls: MagicMock, photo: Path
+    ) -> None:
+        """The faces found would be filed under the photo that was hashed."""
+        original = photo.read_bytes()
+        detect = detector_cls.return_value.detect_faces
+
+        def replace_then_detect(image_path: str) -> FaceDetectionResult:
+            photo.write_bytes(b"another-photo")
+            return _detected(SOMEONE_ELSE)
+
+        detect.side_effect = replace_then_detect
+        detect_faces_for_preview(str(photo))
+
+        photo.write_bytes(original)
+        detect.side_effect = None
+        detect_faces_for_preview(str(photo))
+
+        assert detect.call_count == 2
+
+    def test_another_face_model_detects_again(
+        self, detector_cls: MagicMock, photo: Path
+    ) -> None:
+        """Switching the model in Settings must not repeat the old answer."""
+        with patch("app.utils.faceSearch.YOLO_util_get_model_path") as model_path:
+            model_path.return_value = "nano.onnx"
+            detect_faces_for_preview(str(photo))
+            model_path.return_value = "medium.onnx"
+            detect_faces_for_preview(str(photo))
 
         assert detector_cls.return_value.detect_faces.call_count == 2
 
