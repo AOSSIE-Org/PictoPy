@@ -171,7 +171,7 @@ export function MediaView({
           toggleFavourite(currentImage.id);
         }
       }
-      if (location.pathname === ROUTES.FAVOURITES) handleClose();
+      if (location.pathname === `/${ROUTES.FAVOURITES}`) handleClose();
     }
   }, [
     currentImage,

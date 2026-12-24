@@ -1,6 +1,8 @@
 import { render, screen } from '@/test-utils';
 import { waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Link, Route, Routes } from 'react-router';
+import { Home } from '../Home/Home';
 import { MyFav } from '../Home/MyFav';
 import { fetchAllImages, fetchAllVideos } from '@/api/api-functions';
 import { Image, Video } from '@/types/Media';
@@ -18,13 +20,6 @@ jest.mock('@tauri-apps/api/core', () => ({
 jest.mock('@/components/VideoPlayer/NetflixStylePlayer', () => ({
   __esModule: true,
   default: ({ title }: { title: string }) => <h2>{title}</h2>,
-}));
-
-jest.mock('@/hooks/useToggleFav', () => ({
-  useToggleFav: () => ({
-    toggleFavourite: jest.fn(),
-    toggleFavouritePending: false,
-  }),
 }));
 
 jest.mock('@/hooks/useToggleVideoFav', () => ({
@@ -93,6 +88,46 @@ describe('MyFav (Favorites) page', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     localStorage.clear();
+  });
+
+  test('unfavouriting the last photo in MediaView keeps it closed on Home', async () => {
+    jest
+      .mocked(fetchAllImages)
+      .mockResolvedValueOnce({ success: true, data: [makeImage()] })
+      .mockResolvedValue({
+        success: true,
+        data: [makeImage({ isFavourite: false })],
+      });
+    jest.mocked(fetchAllVideos).mockResolvedValue({ success: true, data: [] });
+    jest
+      .mocked(apiClient.post)
+      .mockResolvedValueOnce({ data: { success: true } });
+
+    const user = userEvent.setup();
+    const { store } = render(
+      <>
+        <Link to="/home">Home</Link>
+        <Routes>
+          <Route path="/favourites" element={<MyFav />} />
+          <Route path="/home" element={<Home />} />
+        </Routes>
+      </>,
+      { initialRoutes: ['/favourites'] },
+    );
+
+    await user.click(await screen.findByAltText('summer-photo.jpg'));
+    expect(store.getState().images.currentViewIndex).toBe(0);
+    await user.click(
+      screen.getByRole('button', { name: 'Remove from favourites' }),
+    );
+
+    expect(await screen.findByText('No Favorites Yet')).toBeInTheDocument();
+    expect(store.getState().images.currentViewIndex).toBe(-1);
+    await user.click(screen.getByRole('link', { name: 'Home' }));
+    expect(await screen.findByAltText('summer-photo.jpg')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Close' }),
+    ).not.toBeInTheDocument();
   });
 
   test('continues to the next favourite after deleting the middle video', async () => {
