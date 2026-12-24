@@ -50,6 +50,7 @@ from app.schemas.face_clusters import (
 from app.schemas.images import FaceSearchRequest, InputType
 from app.utils.faceSearch import (
     DetectFacesResponse,
+    GetAllImagesResponse,
     InvalidFaceSelection,
     detect_faces_for_preview,
     perform_face_search,
@@ -454,7 +455,7 @@ def detect_query_faces(
     input_type: Annotated[
         InputType, Query(description="Choose input type: 'path' or 'base64'")
     ] = InputType.path,
-):
+) -> DetectFacesResponse:
     """List the faces in a photo, so the caller can choose which to search with."""
     with _query_image_path(payload, input_type) as image_path:
         return detect_faces_for_preview(image_path)
@@ -462,6 +463,7 @@ def detect_query_faces(
 
 @router.post(
     "/face-search",
+    response_model=None,
     responses={code: {"model": ErrorResponse} for code in [400, 500]},
 )
 def face_tagging(
@@ -469,7 +471,7 @@ def face_tagging(
     input_type: Annotated[
         InputType, Query(description="Choose input type: 'path' or 'base64'")
     ] = InputType.path,
-):
+) -> GetAllImagesResponse:
     if payload.face_indices is not None and not payload.face_indices:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

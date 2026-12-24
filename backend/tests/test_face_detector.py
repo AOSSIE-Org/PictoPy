@@ -19,7 +19,8 @@ def photo(tmp_path) -> str:
     """Random noise, so every crop is sharp enough for the blur check."""
     path = tmp_path / "photo.png"
     rng = np.random.default_rng(0)
-    cv2.imwrite(str(path), rng.integers(0, 256, (200, 200, 3), dtype=np.uint8))
+    # Wider than tall, so swapping the two sizes would show.
+    cv2.imwrite(str(path), rng.integers(0, 256, (200, 240, 3), dtype=np.uint8))
     return str(path)
 
 
@@ -58,10 +59,12 @@ class TestDetectFaces:
         assert [e[0] for e in result["embeddings"]] == [1.0, 2.0]
         assert result["faces_skipped"] == 1
 
-    def test_reports_the_size_the_boxes_are_measured_in(self, models, photo):
+    def test_reports_the_size_the_boxes_are_measured_in(
+        self, models: SimpleNamespace, photo: str
+    ) -> None:
         result = models.detector.detect_faces(photo)
 
-        assert (result["image_width"], result["image_height"]) == (200, 200)
+        assert (result["image_width"], result["image_height"]) == (240, 200)
 
     def test_rejected_faces_are_never_embedded(self, models, photo):
         models.detector.detect_faces(photo)
