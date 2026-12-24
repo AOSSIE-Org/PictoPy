@@ -107,7 +107,8 @@ export function FacePicker({
         </h2>
         <p className="text-muted-foreground text-sm">
           {faces.length} faces were found in this photo. Select one or more to
-          search for.
+          search for.{' '}
+          {facesSkipped > 0 && <span>{skippedFacesText(facesSkipped)}</span>}
         </p>
       </div>
 
@@ -123,7 +124,7 @@ export function FacePicker({
               alt="Photo to search with"
               draggable={false}
               onError={() => setImageFailed(true)}
-              className="block max-h-[40vh] w-auto max-w-full rounded-lg"
+              className="block max-h-[38vh] w-auto max-w-full rounded-lg"
             />
             {orderedFaces.map((face, position) => {
               const { isSelected, isBlocked } = stateOf(face);
@@ -167,7 +168,7 @@ export function FacePicker({
             have the boxes. */}
           <div
             aria-hidden="true"
-            className="flex flex-wrap justify-center gap-3"
+            className="flex flex-wrap justify-center gap-2"
           >
             {orderedFaces.map((face, position) => {
               const { isSelected, isBlocked } = stateOf(face);
@@ -206,35 +207,31 @@ export function FacePicker({
         </>
       )}
 
-      {facesSkipped > 0 && (
-        <p className="text-muted-foreground text-xs">
-          {skippedFacesText(facesSkipped)}
-        </p>
-      )}
-
-      {/* Stays in view, however many faces there are to scroll through. */}
-      <div className="bg-background sticky bottom-0 flex flex-col gap-3 py-2">
+      {/* Stays in view, however many faces there are to scroll through. One row,
+          so that on a laptop screen it does not cover the close-ups. */}
+      <div className="bg-background sticky bottom-0 flex items-center gap-4 py-2">
         {selected.length >= 2 && (
-          <MatchModeToggle value={matchMode} onChange={setMatchMode} />
+          <div className="flex-1">
+            <MatchModeToggle value={matchMode} onChange={setMatchMode} />
+          </div>
         )}
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-muted-foreground text-xs">
-            {atLimit
-              ? `You can pick up to ${MAX_SELECTED_FACES} faces at a time.`
-              : `${selected.length} selected`}
-          </span>
-          <Button
-            disabled={selected.length === 0}
-            onClick={() =>
-              onSearch(
-                [...selected].sort((a, b) => a - b),
-                matchMode,
-              )
-            }
-          >
-            Search{selected.length > 0 ? ` (${selected.length})` : ''}
-          </Button>
-        </div>
+        <span className="text-muted-foreground text-xs">
+          {atLimit
+            ? `You can pick up to ${MAX_SELECTED_FACES} faces at a time.`
+            : `${selected.length} selected`}
+        </span>
+        <Button
+          className="ml-auto"
+          disabled={selected.length === 0}
+          onClick={() =>
+            onSearch(
+              [...selected].sort((a, b) => a - b),
+              matchMode,
+            )
+          }
+        >
+          Search{selected.length > 0 ? ` (${selected.length})` : ''}
+        </Button>
       </div>
     </div>
   );
