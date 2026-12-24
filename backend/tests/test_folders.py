@@ -10,12 +10,19 @@ import tempfile
 import os
 import shutil
 from concurrent.futures import Future, ProcessPoolExecutor
+from contextlib import ExitStack
 
 
 from app.routes.folders import router as folders_router
-from app.routes.folders import _curate_memories
+from app.routes.folders import (
+    _curate_memories,
+    post_folder_add_sequence,
+    post_sync_folder_sequence,
+    resume_unfinished_imports,
+)
 
 from app.database.folders import (
+    db_clear_stale_processing_flags,
     db_create_folders_table,
     db_disable_ai_tagging_batch,
     db_enable_ai_tagging_batch,
@@ -413,6 +420,110 @@ class TestFoldersAPI:
         # Indexing finishes -> catch-up sweep must be queued now
         index_future.set_result(True)
         app_state.executor.submit.assert_called_once()
+
+    def test_startup_resumes_only_unfinished_imports(
+        self, test_db, app_with_state, tmp_path
+    ):
+        """Each unfinished import is submitted once, from its topmost folder."""
+        rows = [
+            # (path, parent, indexing_status)
+            ("killed", None, "in_progress"),
+            ("killed/sub", "killed", "in_progress"),
+            ("failed", None, "interrupted"),
+            ("queued", None, "not_started"),
+            ("queued/sub", "queued", "not_started"),
+            ("done", None, "completed"),
+            ("done/partial", "done", "in_progress"),
+            ("done/synced", "done", "not_started"),
+            ("unplugged", None, "in_progress"),
+        ]
+        conn = sqlite3.connect(test_db)
+        for path, parent, status in rows:
+            if path != "unplugged":
+                (tmp_path / path).mkdir()
+            conn.execute(
+                "INSERT INTO folders (folder_id, folder_path, parent_folder_id, "
+                "indexing_status) VALUES (?, ?, ?, ?)",
+                (path, str(tmp_path / path), parent, status),
+            )
+        conn.commit()
+
+        state = app_with_state.state
+        index_future: Future = Future()
+        state.indexing_executor.submit.return_value = index_future
+
+        db_clear_stale_processing_flags()
+        resume_unfinished_imports(state)
+
+        submitted = [call.args for call in state.indexing_executor.submit.mock_calls]
+        assert sorted(submitted, key=lambda args: args[2]) == [
+            (post_folder_add_sequence, str(tmp_path / path), path)
+            for path in ("done/partial", "failed", "killed", "queued")
+        ]
+        unplugged_status = conn.execute(
+            "SELECT indexing_status FROM folders WHERE folder_id = 'unplugged'"
+        ).fetchone()[0]
+        conn.close()
+        assert unplugged_status == "interrupted"
+
+        state.executor.submit.assert_not_called()
+        index_future.set_result(True)
+        assert state.executor.submit.call_count == len(submitted)
+
+    @pytest.mark.parametrize(
+        "failed_step, expected",
+        [
+            (None, "completed"),
+            ("image_util_process_folder_images", "interrupted"),
+            ("video_util_process_folder_videos", "interrupted"),
+        ],
+    )
+    def test_sync_marks_synced_folders_completed(self, test_db, failed_step, expected):
+        """A sync re-reads the folder, so an interrupted folder is indexed again."""
+        conn = sqlite3.connect(test_db)
+        for folder_id in ("synced", "added", "other"):
+            conn.execute(
+                "INSERT INTO folders (folder_id, folder_path, indexing_status) "
+                "VALUES (?, ?, 'interrupted')",
+                (folder_id, f"/photos/{folder_id}"),
+            )
+        conn.commit()
+
+        steps = (
+            "image_util_process_folder_images",
+            "video_util_process_folder_videos",
+            "image_util_process_untagged_images",
+            "cluster_util_face_clusters_sync",
+            "image_util_process_unembedded_images",
+            "semantic_util_score_images",
+            "_curate_memories",
+            "_export_metadata",
+            "video_util_process_untagged_videos",
+            "video_util_backfill_video_faces",
+            "cluster_util_attach_keyframe_faces",
+            "video_util_process_unembedded_frames",
+            "semantic_util_score_videos",
+            "API_util_restart_sync_microservice_watcher",
+        )
+        with ExitStack() as stack:
+            for step in steps:
+                stack.enter_context(
+                    patch(
+                        f"app.routes.folders.{step}",
+                        return_value=step != failed_step,
+                    )
+                )
+            assert post_sync_folder_sequence(
+                "/photos/synced", "synced", [("added", "/photos/added")]
+            )
+
+        statuses = dict(conn.execute("SELECT folder_id, indexing_status FROM folders"))
+        conn.close()
+        assert statuses == {
+            "synced": expected,
+            "added": expected,
+            "other": "interrupted",
+        }
 
     # ============================================================================
     # POST /folders/enable-ai-tagging - Enable AI Tagging Tests

@@ -588,6 +588,28 @@ def db_clear_stale_processing_flags() -> int:
         conn.close()
 
 
+def db_get_unfinished_import_roots() -> List[FolderIdPath]:
+    """Get the topmost folder of every import that was interrupted or never started."""
+    conn = sqlite3.connect(DATABASE_PATH)
+    cursor = conn.cursor()
+
+    try:
+        # Folders found by a sync also stay 'not_started', but always have a parent.
+        cursor.execute(
+            """
+            SELECT f.folder_id, f.folder_path
+              FROM folders f
+              LEFT JOIN folders p ON p.folder_id = f.parent_folder_id
+             WHERE (f.indexing_status = ? AND p.indexing_status IS NOT ?)
+                OR (f.indexing_status = ? AND p.folder_id IS NULL)
+            """,
+            (INDEXING_INTERRUPTED, INDEXING_INTERRUPTED, INDEXING_NOT_STARTED),
+        )
+        return cursor.fetchall()
+    finally:
+        conn.close()
+
+
 def db_update_folder_indexing_status(folder_id: str, status: str) -> None:
     """
     Update the indexing_status of a specific folder.

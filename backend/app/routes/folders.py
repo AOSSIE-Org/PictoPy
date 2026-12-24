@@ -16,6 +16,7 @@ from app.database.folders import (
     db_get_all_folder_details,
     db_get_direct_child_folders,
     db_get_folder_ids_by_path_prefix,
+    db_get_unfinished_import_roots,
     db_set_tagging_completed,
     db_update_folder_indexing_status,
     db_update_parent_ids_for_subtree,
@@ -170,6 +171,30 @@ def post_folder_add_sequence(folder_path: str, folder_id: str):
     return True
 
 
+def _submit_folder_import(folder_path: str, folder_id: str, app_state: State) -> None:
+    """Index a folder tree in the background, then queue a tagging sweep."""
+    # Own pool so this never waits on another folder's AI tagging.
+    indexing_executor: ProcessPoolExecutor = app_state.indexing_executor
+    index_future = indexing_executor.submit(
+        post_folder_add_sequence, folder_path, folder_id
+    )
+    # Indexing and tagging use separate pools, so a sweep can finish before these images
+    # reach the DB. Queue a catch-up sweep for once indexing lands.
+    index_future.add_done_callback(
+        lambda future: _queue_post_index_tagging_sweep(future, app_state)
+    )
+
+
+def resume_unfinished_imports(app_state: State) -> None:
+    """Restart the folder imports that the previous session did not finish."""
+    for folder_id, folder_path in db_get_unfinished_import_roots():
+        if not os.access(folder_path, os.R_OK | os.X_OK):
+            logger.warning(f"Cannot resume import, folder unavailable: {folder_path}")
+            continue
+        logger.info(f"Resuming unfinished import: {folder_path}")
+        _submit_folder_import(folder_path, folder_id, app_state)
+
+
 def post_AI_tagging_enabled_sequence():
     """
     Post-enabling AI tagging sequence.
@@ -226,8 +251,13 @@ def post_sync_folder_sequence(
         logger.info(f"Sync folder: {folder_data}")
         db_set_tagging_completed(False)
         # Process images and videos in all folders
-        image_util_process_folder_images(folder_data)
-        video_util_process_folder_videos(folder_data)
+        images_indexed = image_util_process_folder_images(folder_data)
+        videos_indexed = video_util_process_folder_videos(folder_data)
+
+        if images_indexed and videos_indexed:
+            for _, synced_folder_id, _ in folder_data:
+                db_update_folder_indexing_status(synced_folder_id, INDEXING_COMPLETED)
+
         image_util_process_untagged_images()
         cluster_util_face_clusters_sync()
         image_util_process_unembedded_images()
@@ -308,16 +338,7 @@ def add_folder(request: AddFolderRequest, app_state: State = Depends(get_state))
         db_update_parent_ids_for_subtree(request.folder_path, folder_map)
 
         # Step 6: Call the post-addition sequence in a separate process.
-        # Own pool so this never waits on another folder's AI tagging.
-        indexing_executor: ProcessPoolExecutor = app_state.indexing_executor
-        index_future = indexing_executor.submit(
-            post_folder_add_sequence, request.folder_path, root_folder_id
-        )
-        # Indexing and tagging use separate pools, so a sweep can finish before these images
-        # reach the DB. Queue a catch-up sweep for once indexing lands.
-        index_future.add_done_callback(
-            lambda future: _queue_post_index_tagging_sweep(future, app_state)
-        )
+        _submit_folder_import(request.folder_path, root_folder_id, app_state)
 
         return AddFolderResponse(
             data=AddFolderData(
