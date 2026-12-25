@@ -31,9 +31,10 @@ class FaceDetectionResult(TypedDict):
 
 
 class FaceDetector:
-    def __init__(self):
+    def __init__(self, yolo_model_path: Optional[str] = None):
+        """Uses the face model picked in Settings unless a path is given."""
         self.yolo_detector = YOLO(
-            YOLO_util_get_model_path("face"),
+            yolo_model_path or YOLO_util_get_model_path("face"),
             conf_threshold=PICTO_CLUSTERING_CONF_THRESHOLD,
             iou_threshold=0.45,
         )

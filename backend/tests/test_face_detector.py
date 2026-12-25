@@ -47,6 +47,21 @@ def models() -> Iterator[SimpleNamespace]:
         detector.close()
 
 
+class TestModelChoice:
+    def test_loads_the_model_it_is_given(self) -> None:
+        with (
+            patch("app.models.FaceDetector.YOLO_util_get_model_path") as from_settings,
+            patch("app.models.FaceDetector.YOLO") as yolo_cls,
+            patch("app.models.FaceDetector.FaceNet"),
+        ):
+            from_settings.return_value = "settings.onnx"
+            FaceDetector("given.onnx").close()
+            assert yolo_cls.call_args.args == ("given.onnx",)
+
+            FaceDetector().close()
+            assert yolo_cls.call_args.args == ("settings.onnx",)
+
+
 class TestDetectFaces:
     def test_returns_aligned_faces_that_pass_the_gate(self, models, photo):
         result = models.detector.detect_faces(photo)
