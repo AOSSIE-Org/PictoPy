@@ -25,12 +25,16 @@ class FaceDetectionResult(TypedDict):
     bboxes: List[Dict[str, int]]  # x, y, width, height in source-image pixels
     confidences: List[float]
     faces_skipped: int  # detections rejected by the quality gate
+    # Size of the decoded image the boxes are measured in.
+    image_width: int
+    image_height: int
 
 
 class FaceDetector:
-    def __init__(self):
+    def __init__(self, yolo_model_path: Optional[str] = None):
+        """Uses the face model picked in Settings unless a path is given."""
         self.yolo_detector = YOLO(
-            YOLO_util_get_model_path("face"),
+            yolo_model_path or YOLO_util_get_model_path("face"),
             conf_threshold=PICTO_CLUSTERING_CONF_THRESHOLD,
             iou_threshold=0.45,
         )
@@ -88,6 +92,8 @@ class FaceDetector:
             bboxes=bboxes,
             confidences=confidences,
             faces_skipped=faces_skipped,
+            image_width=img.shape[1],
+            image_height=img.shape[0],
         )
 
     def close(self):
