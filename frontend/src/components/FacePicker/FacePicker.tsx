@@ -18,6 +18,9 @@ interface FacePickerProps {
   onSearch: (indices: number[], matchMode: FaceMatchMode) => void;
 }
 
+// Past this many faces the numbers on the photo would cover the faces.
+const MAX_NUMBERED_BOXES = 20;
+
 const toPercent = (value: number, total: number) => `${(value / total) * 100}%`;
 
 const centreX = (face: DetectedFace) => face.bbox.x + face.bbox.width / 2;
@@ -78,6 +81,8 @@ export function FacePicker({
   const [imageFailed, setImageFailed] = useState(false);
 
   const atLimit = selected.length >= MAX_SELECTED_FACES;
+
+  const isCrowded = faces.length > MAX_NUMBERED_BOXES;
 
   // The detector lists faces by confidence, which looks random on screen, so
   // the numbers on the boxes follow reading order. The backend still gets the
@@ -143,7 +148,8 @@ export function FacePicker({
                     height: toPercent(face.bbox.height, imageHeight),
                   }}
                   className={cn(
-                    'absolute rounded-md border-2 transition-colors',
+                    'group absolute transition-colors',
+                    isCrowded ? 'rounded-xs border' : 'rounded-md border-2',
                     'focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none',
                     isSelected
                       ? 'border-primary bg-primary/25'
@@ -156,7 +162,12 @@ export function FacePicker({
                   <FaceNumber
                     value={position + 1}
                     isSelected={isSelected}
-                    className="-top-2.5 -left-2.5"
+                    className={cn(
+                      '-top-2.5 -left-2.5',
+                      isCrowded &&
+                        !isSelected &&
+                        'hidden group-hover:z-10 group-hover:flex group-focus-visible:flex',
+                    )}
                   />
                 </button>
               );

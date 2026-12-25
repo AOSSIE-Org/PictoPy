@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { FacePicker } from '../FacePicker';
 import { MAX_SELECTED_FACES } from '@/utils/faceSearch';
 
@@ -172,6 +172,24 @@ describe('FacePicker', () => {
 
     fireEvent.click(searchButton());
     expect(onSearch).toHaveBeenCalledWith([2], 'match_any');
+  });
+
+  test('keeps the numbers off the photo in a crowd, except for picked faces', () => {
+    setup(21);
+    const number = (n: number) => within(face(n)).getByText(String(n));
+
+    expect(number(4)).toHaveClass('hidden');
+
+    fireEvent.click(face(4));
+
+    expect(number(4)).not.toHaveClass('hidden');
+    expect(number(5)).toHaveClass('hidden');
+  });
+
+  test('numbers every box on the photo up to 20 faces', () => {
+    setup(20);
+
+    expect(within(face(20)).getByText('20')).not.toHaveClass('hidden');
   });
 
   test('sends the picked indices in order, with match_any by default', () => {
