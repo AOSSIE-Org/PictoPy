@@ -7798,6 +7798,17 @@
           "faces_skipped": {
             "type": "integer",
             "title": "Faces Skipped"
+          },
+          "detection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detection Id"
           }
         },
         "type": "object",

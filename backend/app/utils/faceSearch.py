@@ -78,6 +78,8 @@ class DetectFacesData(BaseModel):
     image_height: int
     faces: List[DetectedFace]
     faces_skipped: int
+    # Names this photo and face model; the face indices only hold for both.
+    detection_id: Optional[str] = None
 
 
 class DetectFacesResponse(BaseModel):
@@ -104,9 +106,13 @@ def _image_digest(image_path: str) -> Optional[str]:
         return None
 
 
-def _detect_faces_cached(image_path: str) -> Optional[FaceDetectionResult]:
+def _detect_faces_cached(
+    image_path: str,
+) -> Tuple[Optional[FaceDetectionResult], Optional[str]]:
     """
     Detect the faces of a photo, reusing a recent detection of the same bytes.
+
+    Also returns an id that changes with the photo or the face model.
 
     Raises whatever the detector raises; failures are never cached.
     """
@@ -115,13 +121,16 @@ def _detect_faces_cached(image_path: str) -> Optional[FaceDetectionResult]:
     # faces must be filed under the model that found them.
     model_path = YOLO_util_get_model_path("face")
     key = (digest, model_path) if digest is not None else None
+    detection_id = (
+        hashlib.sha256(f"{digest}:{model_path}".encode()).hexdigest() if key else None
+    )
     now = time.monotonic()
     if key is not None:
         with _detection_cache_lock:
             cached = _detection_cache.get(key)
             if cached and now - cached[0] < _DETECTION_CACHE_TTL_SECONDS:
                 _detection_cache.move_to_end(key)
-                return cached[1]
+                return cached[1], detection_id
 
     fd = FaceDetector(model_path)
     try:
@@ -137,7 +146,7 @@ def _detect_faces_cached(image_path: str) -> Optional[FaceDetectionResult]:
             _detection_cache.move_to_end(key)
             while len(_detection_cache) > _DETECTION_CACHE_SIZE:
                 _detection_cache.popitem(last=False)
-    return result
+    return result, detection_id
 
 
 class _GroupMatch(NamedTuple):
@@ -215,7 +224,7 @@ def detect_faces_for_preview(image_path: str) -> DetectFacesResponse:
     The indices are the ones perform_face_search accepts as face_indices.
     """
     try:
-        result = _detect_faces_cached(image_path)
+        result, detection_id = _detect_faces_cached(image_path)
     except Exception as e:
         return DetectFacesResponse(
             success=False, message=f"Failed to process image: {str(e)}"
@@ -241,6 +250,7 @@ def detect_faces_for_preview(image_path: str) -> DetectFacesResponse:
             image_height=result["image_height"],
             faces=faces,
             faces_skipped=result["faces_skipped"],
+            detection_id=detection_id,
         ),
     )
 
@@ -269,7 +279,7 @@ def perform_face_search(
             faces were selected.
     """
     try:
-        result = _detect_faces_cached(image_path)
+        result, _ = _detect_faces_cached(image_path)
     except Exception as e:
         return GetAllImagesResponse(
             success=False,

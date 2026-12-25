@@ -825,6 +825,27 @@ class TestDetectionIsReusedBetweenRequests:
         detector_cls.assert_called_with("medium.onnx")
         assert detector_cls.call_count == 2
 
+    def test_the_preview_id_changes_with_the_photo_and_the_model(
+        self, detector_cls: MagicMock, photo: Path
+    ) -> None:
+        def preview_id(model_path: str) -> Optional[str]:
+            with patch(
+                "app.utils.faceSearch.YOLO_util_get_model_path",
+                return_value=model_path,
+            ):
+                preview = detect_faces_for_preview(str(photo))
+            assert preview.data is not None
+            return preview.data.detection_id
+
+        first = preview_id("/models/small.onnx")
+        assert first is not None
+        assert "small" not in first
+        assert preview_id("/models/small.onnx") == first
+        assert preview_id("/models/medium.onnx") != first
+
+        photo.write_bytes(b"edited-photo-bytes")
+        assert preview_id("/models/small.onnx") != first
+
     def test_the_same_bytes_under_another_name_share_a_detection(
         self, detector_cls, photo, tmp_path
     ):
