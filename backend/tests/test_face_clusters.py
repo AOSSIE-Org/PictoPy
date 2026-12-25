@@ -1523,7 +1523,7 @@ class TestFaceSearchRoute:
         response = client.post(self.URL, json={"path": query_photo})
 
         assert response.status_code == 200
-        mock_search.assert_called_once_with(query_photo, None, "match_any")
+        mock_search.assert_called_once_with(query_photo, None, "match_any", None)
 
     @patch("app.routes.face_clusters.perform_face_search")
     def test_passes_the_selected_faces_and_mode_through(self, mock_search, query_photo):
@@ -1535,10 +1535,13 @@ class TestFaceSearchRoute:
                 "path": query_photo,
                 "face_indices": [0, 2],
                 "match_mode": "match_all",
+                "detection_id": "from-the-preview",
             },
         )
 
-        mock_search.assert_called_once_with(query_photo, [0, 2], "match_all")
+        mock_search.assert_called_once_with(
+            query_photo, [0, 2], "match_all", "from-the-preview"
+        )
 
     @patch("app.routes.face_clusters.perform_face_search")
     def test_an_empty_selection_is_rejected(self, mock_search, query_photo):
@@ -1607,7 +1610,7 @@ class TestFaceSearchRoute:
     ):
         seen = {}
 
-        def search(image_path, face_indices, match_mode):
+        def search(image_path, face_indices, match_mode, detection_id):
             seen["bytes"] = open(image_path, "rb").read()
             seen["suffix"] = image_path.rsplit(".", 1)[-1]
             return _search_response()

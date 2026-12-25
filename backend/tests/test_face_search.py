@@ -743,7 +743,7 @@ def photo(tmp_path):
 
 class TestDetectionIsReusedBetweenRequests:
     @staticmethod
-    def _search(path, face_indices=None):
+    def _search(path, face_indices=None, detection_id=None):
         with (
             patch(
                 "app.utils.faceSearch.db_get_all_image_face_embeddings",
@@ -754,7 +754,9 @@ class TestDetectionIsReusedBetweenRequests:
                 return_value=[],
             ),
         ):
-            return perform_face_search(str(path), face_indices)
+            return perform_face_search(
+                str(path), face_indices, detection_id=detection_id
+            )
 
     def test_the_search_after_a_preview_does_not_detect_again(
         self, detector_cls, photo
@@ -845,6 +847,33 @@ class TestDetectionIsReusedBetweenRequests:
 
         photo.write_bytes(b"edited-photo-bytes")
         assert preview_id("/models/small.onnx") != first
+
+    def test_faces_picked_with_another_model_are_rejected(
+        self, detector_cls: MagicMock, photo: Path
+    ) -> None:
+        """The new model may list the same people in another order."""
+        with patch("app.utils.faceSearch.YOLO_util_get_model_path") as model_path:
+            model_path.return_value = "small.onnx"
+            preview = detect_faces_for_preview(str(photo))
+            assert preview.data is not None
+            picked = preview.data.detection_id
+            assert self._search(photo, [1], picked).success
+
+            model_path.return_value = "medium.onnx"
+            with pytest.raises(InvalidFaceSelection, match="has changed"):
+                self._search(photo, [1], picked)
+            # Callers that never ask for a preview are not affected.
+            assert self._search(photo, [1]).success
+
+    def test_faces_picked_in_a_replaced_photo_are_rejected(
+        self, detector_cls: MagicMock, photo: Path
+    ) -> None:
+        preview = detect_faces_for_preview(str(photo))
+        assert preview.data is not None
+        photo.write_bytes(b"another-photo")
+
+        with pytest.raises(InvalidFaceSelection, match="has changed"):
+            self._search(photo, [1], preview.data.detection_id)
 
     def test_the_same_bytes_under_another_name_share_a_detection(
         self, detector_cls, photo, tmp_path

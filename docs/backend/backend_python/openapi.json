@@ -3952,6 +3952,17 @@
             ],
             "title": "Match Mode",
             "default": "match_any"
+          },
+          "detection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detection Id"
           }
         },
         "type": "object",

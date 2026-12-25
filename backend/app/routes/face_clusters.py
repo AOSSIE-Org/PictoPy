@@ -485,7 +485,10 @@ def face_tagging(
     with _query_image_path(payload, input_type) as image_path:
         try:
             return perform_face_search(
-                image_path, payload.face_indices, payload.match_mode
+                image_path,
+                payload.face_indices,
+                payload.match_mode,
+                payload.detection_id,
             )
         except InvalidFaceSelection as e:
             raise HTTPException(

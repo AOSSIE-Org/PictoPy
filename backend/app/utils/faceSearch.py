@@ -259,6 +259,7 @@ def perform_face_search(
     image_path: str,
     face_indices: Optional[List[int]] = None,
     match_mode: str = "match_any",
+    detection_id: Optional[str] = None,
 ) -> GetAllImagesResponse:
     """
     Performs face detection, embedding generation, and similarity search.
@@ -269,17 +270,19 @@ def perform_face_search(
             listed by detect_faces_for_preview. Defaults to the first face.
         match_mode (str): With several faces, "match_any" returns photos holding
             any of them and "match_all" only photos holding all of them.
+        detection_id (Optional[str]): The id detect_faces_for_preview returned
+            with the faces. When given, the search only runs if it still holds.
 
     Returns:
         GetAllImagesResponse: Search result containing matched images.
 
     Raises:
         InvalidFaceSelection: A face index is outside the detected faces (or the
-            photo has none), or more than FACE_SEARCH_MAX_SELECTED_FACES distinct
-            faces were selected.
+            photo has none), more than FACE_SEARCH_MAX_SELECTED_FACES distinct
+            faces were selected, or detection_id is out of date.
     """
     try:
-        result, _ = _detect_faces_cached(image_path)
+        result, current_id = _detect_faces_cached(image_path)
     except Exception as e:
         return GetAllImagesResponse(
             success=False,
@@ -289,6 +292,12 @@ def perform_face_search(
     if result is None:
         return GetAllImagesResponse(
             success=False, message=_UNREADABLE_IMAGE_MESSAGE, data=[]
+        )
+    # Another photo or model lists other faces, so the same index can be another
+    # person.
+    if detection_id is not None and detection_id != current_id:
+        raise InvalidFaceSelection(
+            "The photo or the face model has changed. Choose the faces again."
         )
     if not result["embeddings"]:
         if face_indices:

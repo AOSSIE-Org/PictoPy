@@ -16,6 +16,8 @@ class FaceSearchRequest(BaseModel):
     # Positions in the detector's face list; omitted means the first face.
     face_indices: Optional[List[int]] = None
     match_mode: Literal["match_any", "match_all"] = "match_any"
+    # From detect-faces: rejects the search if the photo or the model has changed.
+    detection_id: Optional[str] = None
 
 
 class AddMultipleImagesRequest(BaseModel):
