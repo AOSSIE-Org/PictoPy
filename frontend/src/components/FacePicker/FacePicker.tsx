@@ -207,11 +207,11 @@ export function FacePicker({
         </>
       )}
 
-      {/* Stays in view, however many faces there are to scroll through. One row,
-          so that on a laptop screen it does not cover the close-ups. */}
-      <div className="bg-background sticky bottom-0 flex items-center gap-4 py-2">
+      {/* Stays in view, however many faces there are to scroll through. One row
+          where it fits, so that on a laptop it does not cover the close-ups. */}
+      <div className="bg-background sticky bottom-0 flex flex-wrap items-center gap-x-4 gap-y-2 py-2">
         {selected.length >= 2 && (
-          <div className="flex-1">
+          <div className="min-w-0 grow basis-80">
             <MatchModeToggle value={matchMode} onChange={setMatchMode} />
           </div>
         )}
