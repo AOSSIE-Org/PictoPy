@@ -1,5 +1,6 @@
 import { Routes, Route } from 'react-router';
 import { act, fireEvent } from '@testing-library/react';
+import { focusManager } from '@tanstack/react-query';
 import { startSearch } from '@/features/searchSlice';
 import { render, screen, waitFor } from '@/test-utils';
 import { SearchResults } from '../SearchResults/SearchResults';
@@ -500,6 +501,26 @@ describe('SearchResults face mode', () => {
       ).toBeInTheDocument();
       expect(screen.queryByText('Results for')).not.toBeInTheDocument();
       expect(fetchSearchedFaces).not.toHaveBeenCalled();
+    });
+
+    test('coming back to the window does not swap the faces under the picks', async () => {
+      const { queryClient, store } = renderPage('/photos/me.jpg');
+      // The app's own default: data is stale at once.
+      queryClient.setDefaultOptions({ queries: { staleTime: 0 } });
+      act(() => {
+        store.dispatch(startSearch('/photos/group.jpg'));
+      });
+      await screen.findByText('Who do you want to find?');
+      pick('Face 1');
+      (fetchDetectedFaces as jest.Mock).mockClear();
+
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+
+      expect(fetchDetectedFaces).not.toHaveBeenCalled();
+      focusManager.setFocused(undefined);
     });
 
     test('choosing the same photo again starts over', async () => {

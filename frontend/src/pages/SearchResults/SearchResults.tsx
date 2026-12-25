@@ -319,6 +319,9 @@ export const SearchResults = () => {
     enabled: isFaceMode && !!faceQueryImage,
     retry: false,
     gcTime: 0,
+    // No refetch when the window gets focus back: if the photo changed on disk,
+    // the picks would move to other faces. Choosing the photo again re-reads it.
+    staleTime: Infinity,
   });
 
   const detectedData = detectData?.data ?? null;
@@ -370,6 +373,7 @@ export const SearchResults = () => {
       !needsFacePicker,
     retry: false,
     gcTime: 0,
+    staleTime: Infinity,
   });
 
   // Nothing to search for (the photo was cleared, or the app was reloaded on
