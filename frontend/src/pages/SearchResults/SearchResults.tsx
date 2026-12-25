@@ -16,7 +16,11 @@ import {
 } from '@/features/videoSlice';
 import { showLoader, hideLoader } from '@/features/loaderSlice';
 import { showInfoDialog } from '@/features/infoDialogSlice';
-import { clearFaceSelection, setFaceSelection } from '@/features/searchSlice';
+import {
+  clearFaceSelection,
+  setFaceSelection,
+  startSearch,
+} from '@/features/searchSlice';
 import { selectImages, selectIsImageViewOpen } from '@/features/imageSelectors';
 import { selectIsVideoViewOpen, selectVideos } from '@/features/videoSelectors';
 import { usePictoQuery } from '@/hooks/useQueryExtension';
@@ -540,7 +544,14 @@ export const SearchResults = () => {
         variant="outline"
         size="sm"
         className="cursor-pointer rounded-full text-xs"
-        onClick={() => dispatch(clearFaceSelection())}
+        onClick={() =>
+          dispatch(
+            // After a failure the faces may be out of date, so find them again.
+            faceSearchError && faceQueryImage
+              ? startSearch(faceQueryImage)
+              : clearFaceSelection(),
+          )
+        }
       >
         Choose different faces
       </Button>

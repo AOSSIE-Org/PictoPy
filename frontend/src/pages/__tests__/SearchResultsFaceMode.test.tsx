@@ -469,6 +469,8 @@ describe('SearchResults face mode', () => {
         await screen.findByText('Who do you want to find?'),
       ).toBeInTheDocument();
       expect(screen.queryByText('Search Failed')).not.toBeInTheDocument();
+      // The old faces may be why it failed, so they are looked for again.
+      expect(fetchDetectedFaces).toHaveBeenCalledTimes(2);
     });
 
     test('does not report a failed search as no matches', async () => {
