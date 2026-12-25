@@ -111,7 +111,10 @@ def _detect_faces_cached(image_path: str) -> Optional[FaceDetectionResult]:
     Raises whatever the detector raises; failures are never cached.
     """
     digest = _image_digest(image_path)
-    key = (digest, YOLO_util_get_model_path("face")) if digest is not None else None
+    # Read once: the model can be switched in Settings while this runs, and the
+    # faces must be filed under the model that found them.
+    model_path = YOLO_util_get_model_path("face")
+    key = (digest, model_path) if digest is not None else None
     now = time.monotonic()
     if key is not None:
         with _detection_cache_lock:
@@ -120,7 +123,7 @@ def _detect_faces_cached(image_path: str) -> Optional[FaceDetectionResult]:
                 _detection_cache.move_to_end(key)
                 return cached[1]
 
-    fd = FaceDetector()
+    fd = FaceDetector(model_path)
     try:
         result = fd.detect_faces(image_path)
     finally:
