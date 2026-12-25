@@ -143,14 +143,16 @@ describe('FacePicker', () => {
     expect(searchButton()).toBeDisabled();
   });
 
-  test('greys out the faces left out once one is picked', () => {
+  test('leaves the other faces clear once one is picked', () => {
     setup(2);
-    expect(face(2)).not.toHaveClass('bg-black/50');
+    const closeUp = screen
+      .getAllByAltText('Searched face')[1]
+      .closest('button')!;
+    const before = [face(2).className, closeUp.className];
 
     fireEvent.click(face(1));
 
-    expect(face(1)).not.toHaveClass('bg-black/50');
-    expect(face(2)).toHaveClass('bg-black/50');
+    expect([face(2).className, closeUp.className]).toEqual(before);
   });
 
   test('lists the faces close up, to pick from when the boxes are tiny', () => {

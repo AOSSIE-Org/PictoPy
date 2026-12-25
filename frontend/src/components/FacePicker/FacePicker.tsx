@@ -154,8 +154,6 @@ export function FacePicker({
                     isSelected
                       ? 'border-primary bg-primary/25'
                       : 'hover:border-primary hover:bg-primary/10 border-white/90',
-                    // Once someone is picked, grey out the faces left out.
-                    selected.length > 0 && !isSelected && 'bg-black/50',
                     isBlocked && 'cursor-not-allowed opacity-40',
                   )}
                 >
@@ -195,7 +193,6 @@ export function FacePicker({
                     isSelected
                       ? 'ring-primary'
                       : 'ring-border hover:ring-primary',
-                    selected.length > 0 && !isSelected && 'opacity-60',
                     isBlocked && 'cursor-not-allowed opacity-40',
                   )}
                 >
