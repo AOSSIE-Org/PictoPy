@@ -10,12 +10,15 @@ export interface FaceSelection {
 
 interface SearchState {
   queryImage?: string;
+  // Grows with every search, so choosing the same photo again starts a new one.
+  searchId: number;
   // Set once the user has picked faces; a photo with one face never needs it.
   faceSelection?: FaceSelection;
 }
 
 const initialState: SearchState = {
   queryImage: undefined,
+  searchId: 0,
   faceSelection: undefined,
 };
 
@@ -25,11 +28,13 @@ const searchSlice = createSlice({
   reducers: {
     startSearch(state, action: PayloadAction<string>) {
       state.queryImage = action.payload;
+      state.searchId += 1;
       // A new photo must not inherit the faces picked in the old one.
       state.faceSelection = undefined;
     },
     clearSearch(state) {
       state.queryImage = undefined;
+      state.searchId = 0;
       state.faceSelection = undefined;
     },
     setFaceSelection(state, action: PayloadAction<FaceSelection>) {

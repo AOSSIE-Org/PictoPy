@@ -1,5 +1,6 @@
 import { Routes, Route } from 'react-router';
-import { fireEvent } from '@testing-library/react';
+import { act, fireEvent } from '@testing-library/react';
+import { startSearch } from '@/features/searchSlice';
 import { render, screen, waitFor } from '@/test-utils';
 import { SearchResults } from '../SearchResults/SearchResults';
 import {
@@ -69,7 +70,7 @@ const renderPage = (
     {
       initialRoutes,
       preloadedState: {
-        search: { queryImage },
+        search: { queryImage, searchId: 1 },
       },
     },
   );
@@ -499,6 +500,24 @@ describe('SearchResults face mode', () => {
       ).toBeInTheDocument();
       expect(screen.queryByText('Results for')).not.toBeInTheDocument();
       expect(fetchSearchedFaces).not.toHaveBeenCalled();
+    });
+
+    test('choosing the same photo again starts over', async () => {
+      // The first read fails, e.g. while the backend is still starting.
+      (fetchDetectedFaces as jest.Mock).mockRejectedValueOnce(
+        new Error('Network Error'),
+      );
+      const { store } = renderPage('/photos/group.jpg');
+      expect(await screen.findByText('Search Failed')).toBeInTheDocument();
+
+      act(() => {
+        store.dispatch(startSearch('/photos/group.jpg'));
+      });
+
+      expect(
+        await screen.findByText('Who do you want to find?'),
+      ).toBeInTheDocument();
+      expect(fetchDetectedFaces).toHaveBeenCalledTimes(2);
     });
 
     test('says so when the photo has no faces, without searching', async () => {

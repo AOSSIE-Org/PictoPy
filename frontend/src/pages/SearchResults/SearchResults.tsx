@@ -92,6 +92,7 @@ export const SearchResults = () => {
   const faceQueryImage = useSelector(
     (state: RootState) => state.search.queryImage,
   );
+  const faceSearchId = useSelector((state: RootState) => state.search.searchId);
   const faceSelection = useSelector(
     (state: RootState) => state.search.faceSelection,
   );
@@ -308,7 +309,7 @@ export const SearchResults = () => {
     error: detectError,
     errorMessage: detectErrorMessage,
   } = usePictoQuery({
-    queryKey: ['face-detect', faceQueryImage],
+    queryKey: ['face-detect', faceQueryImage, faceSearchId],
     queryFn: async (): Promise<BackendRes<DetectedFacesData | null>> => {
       if (faceQueryImage!.startsWith('data:')) {
         return fetchDetectedFacesBase64({ base64_data: faceQueryImage! });
@@ -343,7 +344,7 @@ export const SearchResults = () => {
     error: faceError,
     errorMessage: faceErrorMessage,
   } = usePictoQuery({
-    queryKey: ['face-search', faceQueryImage, faceSelection],
+    queryKey: ['face-search', faceQueryImage, faceSearchId, faceSelection],
     queryFn: async (): Promise<FaceSearchResponse> => {
       const selection = faceSelection
         ? {

@@ -12,6 +12,7 @@ describe('searchSlice', () => {
   test('starts with nothing selected', () => {
     expect(empty).toEqual({
       queryImage: undefined,
+      searchId: 0,
       faceSelection: undefined,
     });
   });
@@ -72,6 +73,12 @@ describe('searchSlice', () => {
     const state = reducer(picked, startSearch('/photos/new.jpg'));
     expect(state.queryImage).toBe('/photos/new.jpg');
     expect(state.faceSelection).toBeUndefined();
+  });
+
+  test('choosing the same photo again counts as a new search', () => {
+    const first = reducer(empty, startSearch('/photos/a.jpg'));
+    const again = reducer(first, startSearch('/photos/a.jpg'));
+    expect(again.searchId).not.toBe(first.searchId);
   });
 
   test('clearSearch clears the photo and the selection', () => {
