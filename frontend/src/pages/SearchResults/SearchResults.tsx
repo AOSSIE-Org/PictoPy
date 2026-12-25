@@ -357,6 +357,8 @@ export const SearchResults = () => {
         ? {
             face_indices: faceSelection.indices,
             match_mode: faceSelection.matchMode,
+            // The search refuses the picks if the photo or the model has changed.
+            detection_id: detectedData?.detection_id ?? undefined,
           }
         : {};
       // Webcam captures arrive as a data URL, uploaded files as a path.

@@ -473,6 +473,26 @@ describe('SearchResults face mode', () => {
       expect(fetchDetectedFaces).toHaveBeenCalledTimes(2);
     });
 
+    test('sends the id of the detection the faces were picked from', async () => {
+      (fetchDetectedFaces as jest.Mock).mockResolvedValue({
+        ...TWO_FACES,
+        data: { ...TWO_FACES.data, detection_id: 'photo-and-model' },
+      });
+      renderPage('/photos/group.jpg');
+      await screen.findByText('Who do you want to find?');
+      pick('Face 2');
+      search();
+
+      await waitFor(() =>
+        expect(fetchSearchedFaces).toHaveBeenCalledWith({
+          path: '/photos/group.jpg',
+          face_indices: [1],
+          match_mode: 'match_any',
+          detection_id: 'photo-and-model',
+        }),
+      );
+    });
+
     test('does not report a failed search as no matches', async () => {
       (fetchSearchedFaces as jest.Mock).mockResolvedValue({
         success: false,

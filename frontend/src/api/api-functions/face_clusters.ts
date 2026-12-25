@@ -17,6 +17,8 @@ export interface FetchClusterImagesRequest {
 export interface FaceSelectionParams {
   face_indices?: number[];
   match_mode?: FaceMatchMode;
+  /** The id detect-faces returned with the faces the indices point at. */
+  detection_id?: string;
 }
 
 export interface FetchSearchedFacesRequest extends FaceSelectionParams {
@@ -70,6 +72,7 @@ export interface DetectedFacesData {
   image_height: number;
   faces: DetectedFace[];
   faces_skipped: number;
+  detection_id?: string | null;
 }
 
 /** Face search puts its videos beside `data`, not inside it. */
