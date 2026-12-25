@@ -810,6 +810,21 @@ class TestDetectionIsReusedBetweenRequests:
 
         assert detector_cls.return_value.detect_faces.call_count == 2
 
+    def test_the_detector_runs_the_model_the_result_is_filed_under(
+        self, detector_cls: MagicMock, photo: Path
+    ) -> None:
+        """Even when the model is switched right after the lookup."""
+        with patch(
+            "app.utils.faceSearch.YOLO_util_get_model_path",
+            side_effect=["nano.onnx", "medium.onnx"],
+        ):
+            detect_faces_for_preview(str(photo))
+            detector_cls.assert_called_once_with("nano.onnx")
+            detect_faces_for_preview(str(photo))
+
+        detector_cls.assert_called_with("medium.onnx")
+        assert detector_cls.call_count == 2
+
     def test_the_same_bytes_under_another_name_share_a_detection(
         self, detector_cls, photo, tmp_path
     ):
