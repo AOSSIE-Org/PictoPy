@@ -22,7 +22,6 @@
     "noFallthroughCasesInSwitch": true,
 
     /* Type checking */
-    "baseUrl": ".",
     "paths": {
       "@/*": ["./src/*"]
     }
