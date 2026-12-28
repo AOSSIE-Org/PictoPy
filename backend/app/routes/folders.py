@@ -18,7 +18,6 @@ from app.database.folders import (
     db_get_folder_ids_by_path_prefix,
     db_set_tagging_completed,
     db_update_folder_indexing_status,
-    db_update_parent_ids_for_subtree,
 )
 from app.logging.setup_logging import get_logger
 from app.routes.dependencies import get_state
@@ -296,18 +295,15 @@ def add_folder(request: AddFolderRequest, app_state: State = Depends(get_state))
         if parent_folder_id is None:
             parent_folder_id = db_find_parent_folder_id(request.folder_path)
 
-        # Step 4: Add folder tree to database
-        root_folder_id, folder_map = folder_util_add_folder_tree(
+        # Step 4: Atomically add folder tree and link parent IDs in one transaction
+        root_folder_id, _folder_map = folder_util_add_folder_tree(
             root_path=request.folder_path,
             parent_folder_id=parent_folder_id,
             AI_Tagging=False,
             taggingCompleted=request.taggingCompleted,
         )
 
-        # Step 5: Update parent ids for the subtree
-        db_update_parent_ids_for_subtree(request.folder_path, folder_map)
-
-        # Step 6: Call the post-addition sequence in a separate process.
+        # Step 5: Call the post-addition sequence in a separate process.
         # Own pool so this never waits on another folder's AI tagging.
         indexing_executor: ProcessPoolExecutor = app_state.indexing_executor
         index_future = indexing_executor.submit(
