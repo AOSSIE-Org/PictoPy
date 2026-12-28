@@ -252,6 +252,14 @@ class TestAggregateFrameClasses:
             [[68]], 2, frame_scores=[{68: 0.75}], single_frame_min_confidence=0.6
         ) == [(68, 1)]
 
+    def test_short_video_keeps_two_frame_weak_detections(self):
+        assert video_util_aggregate_frame_classes(
+            [[68], [68]],
+            2,
+            frame_scores=[{68: 0.45}, {68: 0.45}],
+            single_frame_min_confidence=0.6,
+        ) == [(68, 2)]
+
     def test_longer_video_keeps_multi_frame_detections_under_normal_threshold(self):
         assert video_util_aggregate_frame_classes(
             [[68], [68], [15]],

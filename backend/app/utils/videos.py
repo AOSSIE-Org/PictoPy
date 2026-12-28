@@ -743,7 +743,8 @@ def video_util_aggregate_frame_classes(
         if count < required:
             continue
         if (
-            required == 1
+            count == 1
+            and required == 1
             and frame_scores is not None
             and class_id in max_scores
             and max_scores[class_id] < single_frame_min_confidence
