@@ -2,7 +2,7 @@ import { faceClustersEndpoints } from '../apiEndpoints';
 import { apiClient, LONG_REQUEST_TIMEOUT_MS } from '../axiosConfig';
 import { APIResponse } from '@/types/API';
 import { BackendRes } from '@/hooks/useQueryExtension';
-import type { Image, ImageMetadata, Video } from '@/types/Media';
+import type { FaceMatchMode, Image, ImageMetadata, Video } from '@/types/Media';
 
 //Request Types
 export interface RenameClusterRequest {
@@ -13,13 +13,28 @@ export interface FetchClusterImagesRequest {
   clusterId: string;
 }
 
-export interface FetchSearchedFacesRequest {
+/** Which faces of the query photo to search with; omitted means the first. */
+export interface FaceSelectionParams {
+  face_indices?: number[];
+  match_mode?: FaceMatchMode;
+  /** The id detect-faces returned with the faces the indices point at. */
+  detection_id?: string;
+}
+
+export interface FetchSearchedFacesRequest extends FaceSelectionParams {
   path: string;
 }
 
-export interface FetchSearchedFacesBase64Request {
+export interface FetchSearchedFacesBase64Request extends FaceSelectionParams {
   base64_data: string;
 }
+
+export type FetchDetectedFacesRequest = Pick<FetchSearchedFacesRequest, 'path'>;
+
+export type FetchDetectedFacesBase64Request = Pick<
+  FetchSearchedFacesBase64Request,
+  'base64_data'
+>;
 
 //Response Types
 /** A photo as the face routes return it: less than a full `Image`. */
@@ -43,6 +58,21 @@ export interface ClusterImagesData {
   total_images: number;
   videos: Video[];
   total_videos: number;
+}
+
+/** A face found in the query photo; `bbox` is in source-image pixels. */
+export interface DetectedFace {
+  index: number;
+  bbox: { x: number; y: number; width: number; height: number };
+  confidence: number;
+}
+
+export interface DetectedFacesData {
+  image_width: number;
+  image_height: number;
+  faces: DetectedFace[];
+  faces_skipped: number;
+  detection_id?: string | null;
 }
 
 /** Face search puts its videos beside `data`, not inside it. */
@@ -106,6 +136,28 @@ export const fetchSearchedFacesBase64 = async (
   return response.data;
 };
 
+export const fetchDetectedFaces = async (
+  request: FetchDetectedFacesRequest,
+): Promise<BackendRes<DetectedFacesData | null>> => {
+  const response = await apiClient.post<BackendRes<DetectedFacesData | null>>(
+    faceClustersEndpoints.detectFaces,
+    request,
+    { timeout: LONG_REQUEST_TIMEOUT_MS },
+  );
+  return response.data;
+};
+
+export const fetchDetectedFacesBase64 = async (
+  request: FetchDetectedFacesBase64Request,
+): Promise<BackendRes<DetectedFacesData | null>> => {
+  const response = await apiClient.post<BackendRes<DetectedFacesData | null>>(
+    faceClustersEndpoints.detectFacesBase64,
+    request,
+    { timeout: LONG_REQUEST_TIMEOUT_MS },
+  );
+  return response.data;
+};
+
 export interface GlobalReclusterStartData {
   task_id: string;
 }
@@ -140,7 +192,7 @@ export const getGlobalReclusterStatus = async (
 
 export interface MultiPersonSearchRequest {
   cluster_ids: string[];
-  match_mode: 'match_any' | 'match_all';
+  match_mode: FaceMatchMode;
 }
 
 export const fetchMultiPersonSearch = async (
