@@ -7,6 +7,7 @@ import { Image } from '@/types/Media';
 import { ImageTags } from './ImageTags';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { useToggleFav } from '@/hooks/useToggleFav';
+import { PLACEHOLDER_IMAGE_SRC } from '@/utils/imageFallback';
 
 interface ImageCardViewProps {
   image: Image;
@@ -57,7 +58,7 @@ export function ImageCard({
         <AspectRatio ratio={1}>
           <img
             src={convertFileSrc(
-              image.thumbnailPath || image.path || '/placeholder.svg',
+              image.thumbnailPath || image.path || PLACEHOLDER_IMAGE_SRC,
             )}
             alt={
               image.metadata?.name || image.path.split(/[/\\]/).pop() || 'Image'
