@@ -476,3 +476,27 @@ describe('UserPreferencesCard delete subfolders', () => {
     ).toBeNull();
   });
 });
+
+describe('UserPreferencesCard dock magnification', () => {
+  beforeEach(() => localStorage.clear());
+
+  const renderCard = () =>
+    act(async () => {
+      render(<UserPreferencesCard />);
+    });
+
+  it('is off by default and saves the setting', async () => {
+    const user = userEvent.setup();
+    await renderCard();
+
+    const toggle = screen.getByRole('switch', { name: 'Dock Magnification' });
+    expect(toggle).not.toBeChecked();
+
+    await user.click(toggle);
+
+    expect(
+      screen.getByRole('switch', { name: 'Dock Magnification' }),
+    ).toBeChecked();
+    expect(localStorage.getItem('pictopy:dockMagnification')).toBe('true');
+  });
+});
