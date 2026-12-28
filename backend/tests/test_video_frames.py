@@ -239,6 +239,27 @@ class TestAggregateFrameClasses:
     def test_no_frames_means_no_tags(self):
         assert video_util_aggregate_frame_classes([], 2) == []
 
+    def test_short_video_drops_weak_single_frame_detection(self):
+        assert (
+            video_util_aggregate_frame_classes(
+                [[68]], 2, frame_scores=[{68: 0.45}], single_frame_min_confidence=0.6
+            )
+            == []
+        )
+
+    def test_short_video_keeps_strong_single_frame_detection(self):
+        assert video_util_aggregate_frame_classes(
+            [[68]], 2, frame_scores=[{68: 0.75}], single_frame_min_confidence=0.6
+        ) == [(68, 1)]
+
+    def test_longer_video_keeps_multi_frame_detections_under_normal_threshold(self):
+        assert video_util_aggregate_frame_classes(
+            [[68], [68], [15]],
+            2,
+            frame_scores=[{68: 0.45}, {68: 0.45}, {15: 0.5}],
+            single_frame_min_confidence=0.6,
+        ) == [(68, 2)]
+
 
 # ##############################
 # Frame extraction

@@ -13,18 +13,27 @@ class ObjectClassifier:
         self.yolo_classifier = YOLO(
             YOLO_util_get_model_path("object"), conf_threshold=0.4, iou_threshold=0.5
         )
+        self.last_scores: dict[int, float] = {}
 
     def get_classes(self, img_path) -> list[int] | None:
         img = cv2.imread(img_path)
         if img is None:
             logger.error(f"Failed to load image: {img_path}")
+            self.last_scores = {}
             return None
 
-        _, _, class_ids = self.yolo_classifier(img)
+        _, scores, class_ids = self.yolo_classifier(img)
         logger.debug(f"Class IDs detected: {class_ids}")
-        # convert class_ids to a list of integers from numpy array
-        class_ids = [int(class_id) for class_id in class_ids]
-        return class_ids
+        scores_by_class: dict[int, float] = {}
+        parsed_ids: list[int] = []
+        for class_id, score in zip(class_ids, scores):
+            cid = int(class_id)
+            conf = float(score)
+            parsed_ids.append(cid)
+            if conf > scores_by_class.get(cid, -1.0):
+                scores_by_class[cid] = conf
+        self.last_scores = scores_by_class
+        return parsed_ids
 
     def close(self):
         """
