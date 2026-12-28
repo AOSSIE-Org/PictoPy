@@ -10,6 +10,7 @@ import AccountSettingsCard, {
   AccountSettingsCardHandle,
 } from './components/AccountSettingsCard';
 import SystemSettingsCard from './components/SystemSettingsCard';
+import StorageCard from './components/StorageCard';
 
 /**
  * Settings page component
@@ -88,6 +89,7 @@ const Settings: React.FC = () => {
                 <MetadataExportCard />
                 <ApplicationControlsCard />
                 <SystemSettingsCard />
+                <StorageCard />
               </>
             )}
 

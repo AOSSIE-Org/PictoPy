@@ -29,6 +29,25 @@ export function ImageCard({
   const tags = image.tags || [];
   const { toggleFavourite } = useToggleFav();
 
+  // Prefer the generated thumbnail, but fall back to the original image and
+  // finally a bundled placeholder. After the cache is cleared the DB still
+  // holds a thumbnailPath whose file is gone, so without this the card would
+  // show a broken image until the next folder sync regenerates the thumbnail.
+  // Disk paths go through convertFileSrc; the bundled asset is served as-is.
+  const PLACEHOLDER_SRC = '/placeholder-album.svg';
+  const diskCandidates = [image.thumbnailPath, image.path].filter(
+    (p): p is string => Boolean(p),
+  );
+  const [srcIndex, setSrcIndex] = useState(0);
+  const imgSrc =
+    srcIndex < diskCandidates.length
+      ? convertFileSrc(diskCandidates[srcIndex])
+      : PLACEHOLDER_SRC;
+  const handleImgError = useCallback(() => {
+    // Step down through disk candidates, then stop on the placeholder.
+    setSrcIndex((i) => (i < diskCandidates.length ? i + 1 : i));
+  }, [diskCandidates.length]);
+
   const handleToggleFavourite = useCallback(() => {
     if (image?.id) {
       toggleFavourite(image.id);
@@ -56,9 +75,8 @@ export function ImageCard({
 
         <AspectRatio ratio={1}>
           <img
-            src={convertFileSrc(
-              image.thumbnailPath || image.path || '/placeholder.svg',
-            )}
+            src={imgSrc}
+            onError={handleImgError}
             alt={
               image.metadata?.name || image.path.split(/[/\\]/).pop() || 'Image'
             }

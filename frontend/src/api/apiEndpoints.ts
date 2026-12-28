@@ -7,6 +7,11 @@ export const imagesEndpoints = {
     `/images/semantic-search?query=${encodeURIComponent(query)}`,
 };
 
+export const storageEndpoints = {
+  stats: '/storage/stats',
+  clearCache: '/storage/clear-cache',
+};
+
 export const videosEndpoints = {
   getAllVideos: '/videos/',
   setFavourite: '/videos/toggle-favourite',
