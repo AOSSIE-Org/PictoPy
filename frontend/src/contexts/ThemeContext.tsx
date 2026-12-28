@@ -36,13 +36,16 @@ export function ThemeProvider({
     root.classList.remove('light', 'dark');
 
     if (theme === 'system') {
-      const systemTheme = window.matchMedia('(prefers-color-scheme: dark)')
-        .matches
-        ? 'dark'
-        : 'light';
+      // Listen as well as read, so an OS switch while the app is open applies.
+      const query = window.matchMedia('(prefers-color-scheme: dark)');
+      const applySystemTheme = () => {
+        root.classList.remove('light', 'dark');
+        root.classList.add(query.matches ? 'dark' : 'light');
+      };
 
-      root.classList.add(systemTheme);
-      return;
+      applySystemTheme();
+      query.addEventListener('change', applySystemTheme);
+      return () => query.removeEventListener('change', applySystemTheme);
     }
 
     root.classList.add(theme);

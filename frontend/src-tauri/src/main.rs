@@ -4,6 +4,8 @@
 mod commands;
 mod memories;
 mod services;
+#[cfg(target_os = "linux")]
+mod system_theme;
 
 use sysinfo::System;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -308,6 +310,9 @@ fn main() {
             app.manage(memories::MemoryTaskState::default());
             memories::spawn_memory_task(app.handle().clone());
             memories::spawn_periodic_check(app.handle().clone());
+
+            #[cfg(target_os = "linux")]
+            system_theme::spawn_color_scheme_watch(app.handle().clone());
 
             // When auto-started at boot (--minimized flag), keep the window hidden
             if std::env::args().any(|a| a == "--minimized") {

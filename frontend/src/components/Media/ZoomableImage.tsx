@@ -1,4 +1,10 @@
-import { useImperativeHandle, forwardRef } from 'react';
+import {
+  useCallback,
+  useImperativeHandle,
+  useState,
+  forwardRef,
+  type SyntheticEvent,
+} from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { useZoomTransform } from '@/hooks/useZoomTransform';
 import {
@@ -11,6 +17,9 @@ interface ZoomableImageProps {
   alt: string;
   rotation: number;
   resetSignal?: number;
+  /** Shown when `imagePath` fails to load, before the generic placeholder. */
+  fallbackPath?: string;
+  onFallback?: () => void;
 }
 
 export interface ZoomableImageRef {
@@ -20,7 +29,27 @@ export interface ZoomableImageRef {
 }
 
 export const ZoomableImage = forwardRef<ZoomableImageRef, ZoomableImageProps>(
-  ({ imagePath, alt, rotation, resetSignal }, ref) => {
+  (
+    { imagePath, alt, rotation, resetSignal, fallbackPath, onFallback },
+    ref,
+  ) => {
+    // Keyed by path, so switching images starts from the original again.
+    const [failedPath, setFailedPath] = useState<string | null>(null);
+    const showFallback = Boolean(fallbackPath) && failedPath === imagePath;
+    const sourcePath = showFallback && fallbackPath ? fallbackPath : imagePath;
+
+    const handleImageError = useCallback(
+      (event: SyntheticEvent<HTMLImageElement>) => {
+        if (fallbackPath && failedPath !== imagePath) {
+          setFailedPath(imagePath);
+          onFallback?.();
+          return;
+        }
+        handlePlaceholderImageError(event);
+      },
+      [fallbackPath, failedPath, imagePath, onFallback],
+    );
+
     const {
       viewportRef,
       imageRef,
@@ -95,11 +124,11 @@ export const ZoomableImage = forwardRef<ZoomableImageRef, ZoomableImageProps>(
           <img
             key={imagePath}
             ref={imageRef}
-            src={convertFileSrc(imagePath) || PLACEHOLDER_IMAGE_SRC}
+            src={convertFileSrc(sourcePath) || PLACEHOLDER_IMAGE_SRC}
             alt={alt}
             draggable={false}
             onLoad={handleImageLoad}
-            onError={handlePlaceholderImageError}
+            onError={handleImageError}
             style={{
               position: contentDimensions ? 'absolute' : 'relative',
               left: `${imageOffset.left}px`,
