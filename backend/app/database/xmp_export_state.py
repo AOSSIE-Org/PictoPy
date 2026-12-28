@@ -312,13 +312,13 @@ def db_record_xmp_export_success(
 
 
 def db_record_xmp_export_failure(image_id: str, error: str) -> None:
-    """Leaves exported_count alone, so the image stays pending and is retried."""
+    """Clear exported_count so the image stays pending and is retried."""
     conn = _connect()
     try:
         conn.execute(
             """
             UPDATE image_xmp_state
-            SET last_outcome = 'failed', last_error = ?,
+            SET exported_count = NULL, last_outcome = 'failed', last_error = ?,
                 failure_count = failure_count + 1,
                 last_attempt_at = CURRENT_TIMESTAMP
             WHERE image_id = ?
