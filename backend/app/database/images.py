@@ -1,6 +1,7 @@
 # Standard library imports
 import os
 import sqlite3
+import uuid
 from typing import Any, Dict, List, Mapping, Set, Tuple, TypedDict, Union, Optional
 import json
 
@@ -90,6 +91,14 @@ def _normalise_path(path: ImagePath) -> ImagePath:
     return os.path.normcase(os.path.abspath(path))
 
 
+def _file_size(path: ImagePath) -> Optional[int]:
+    """Size on disk, or None when the file can't be read."""
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return None
+
+
 def db_create_images_table() -> None:
     conn = _connect()
     cursor = conn.cursor()
@@ -164,10 +173,22 @@ def db_create_images_table() -> None:
         CREATE TABLE IF NOT EXISTS excluded_image_paths (
             path TEXT PRIMARY KEY,
             folder_id TEXT,
+            file_size INTEGER,
+            token TEXT,
             FOREIGN KEY (folder_id) REFERENCES folders(folder_id) ON DELETE CASCADE
         )
     """
     )
+    # file_size lets a scan tell the removed photo from a different one saved
+    # under the same name. NULL on rows from before it existed.
+    # token is unique to each exclusion, so a cleanup can delete the exact entry
+    # it inspected and not a newer one written for the same path.
+    cursor.execute("PRAGMA table_info(excluded_image_paths)")
+    columns = {row[1] for row in cursor.fetchall()}
+    if "file_size" not in columns:
+        cursor.execute("ALTER TABLE excluded_image_paths ADD COLUMN file_size INTEGER")
+    if "token" not in columns:
+        cursor.execute("ALTER TABLE excluded_image_paths ADD COLUMN token TEXT")
 
     conn.commit()
     conn.close()
@@ -656,10 +677,14 @@ def db_exclude_image_paths(entries: List[Tuple[ImagePath, Optional[FolderId]]]) 
     try:
         cursor.executemany(
             """
-            INSERT OR IGNORE INTO excluded_image_paths (path, folder_id)
-            VALUES (?, ?)
+            INSERT OR IGNORE INTO excluded_image_paths
+                (path, folder_id, file_size, token)
+            VALUES (?, ?, ?, ?)
             """,
-            [(_normalise_path(path), folder_id) for path, folder_id in entries],
+            [
+                (_normalise_path(path), folder_id, _file_size(path), uuid.uuid4().hex)
+                for path, folder_id in entries
+            ],
         )
         conn.commit()
         logger.info(f"Excluded {len(entries)} image path(s) from future scans")
@@ -707,10 +732,19 @@ def db_exclude_and_delete_images(
         if entries:
             cursor.executemany(
                 """
-                INSERT OR IGNORE INTO excluded_image_paths (path, folder_id)
-                VALUES (?, ?)
+                INSERT OR IGNORE INTO excluded_image_paths
+                    (path, folder_id, file_size, token)
+                VALUES (?, ?, ?, ?)
                 """,
-                [(_normalise_path(path), folder_id) for path, folder_id in entries],
+                [
+                    (
+                        _normalise_path(path),
+                        folder_id,
+                        _file_size(path),
+                        uuid.uuid4().hex,
+                    )
+                    for path, folder_id in entries
+                ],
             )
         if image_ids:
             placeholders = ",".join("?" for _ in image_ids)
@@ -745,6 +779,68 @@ def db_get_excluded_image_paths() -> Set[ImagePath]:
         # removed photo reappears, which is better than importing nothing.
         logger.error(f"Error getting excluded image paths: {e}")
         return set()
+    finally:
+        conn.close()
+
+
+def db_get_excluded_image_paths_by_folder_ids(
+    folder_ids: List[FolderId],
+) -> List[Tuple[str, Optional[int], Optional[str]]]:
+    """(path, size when excluded, token) for these folders; paths keyed like the scan."""
+    if not folder_ids:
+        return []
+
+    conn = _connect()
+    cursor = conn.cursor()
+
+    try:
+        placeholders = ",".join("?" for _ in folder_ids)
+        cursor.execute(
+            "SELECT path, file_size, token FROM excluded_image_paths "
+            f"WHERE folder_id IN ({placeholders})",
+            folder_ids,
+        )
+        return [(row[0], row[1], row[2]) for row in cursor.fetchall() if row[0]]
+    except sqlite3.Error as e:
+        logger.error(f"Error getting excluded image paths by folder: {e}")
+        return []
+    finally:
+        conn.close()
+
+
+def db_delete_excluded_image_paths(entries: List[Tuple[str, Optional[str]]]) -> int:
+    """
+    Drop exclusions so a file saved at one of these paths is scanned again.
+
+    Each entry is the (path, token) of an exclusion the caller inspected, as
+    returned by db_get_excluded_image_paths_by_folder_ids(). The delete only
+    matches that exact exclusion, so one written after the inspection (the user
+    removed the replacement photo from the gallery) is left in place even if it
+    has the same path and size.
+
+    Returns:
+        The number of exclusions removed.
+    """
+    if not entries:
+        return 0
+
+    conn = _connect()
+    cursor = conn.cursor()
+
+    try:
+        removed = 0
+        for path, token in entries:
+            cursor.execute(
+                "DELETE FROM excluded_image_paths WHERE path = ? AND token IS ?",
+                (path, token),
+            )
+            removed += cursor.rowcount
+        conn.commit()
+        return removed
+    except sqlite3.Error as e:
+        logger.error(f"Error deleting excluded image paths: {e}")
+        conn.rollback()
+        return 0
     finally:
         conn.close()
 
