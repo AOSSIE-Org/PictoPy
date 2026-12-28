@@ -70,6 +70,7 @@ export const useDeleteImages = () => {
       // and matches by prefix, so neither of these matches ['images'].
       queryClient.invalidateQueries({ queryKey: ['album-images'] });
       queryClient.invalidateQueries({ queryKey: ['person-images'] });
+      queryClient.invalidateQueries({ queryKey: MEMORIES_QUERY_KEY });
     },
   });
 
