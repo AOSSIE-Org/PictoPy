@@ -26,13 +26,14 @@ from PIL import Image
 from pydantic import ValidationError
 
 from app.config.settings import THUMBNAIL_IMAGES_PATH, VIDEO_FRAMES_PATH
+from app.database.folders import db_get_folder_paths_by_ids
 from app.database.videos import (
     VideoRecord,
     db_bulk_upsert_videos,
     db_delete_videos,
     db_get_excluded_video_paths,
     db_get_video_index_by_folder_ids,
-    db_get_videos_by_folder_ids,
+    db_get_videos_with_folder_by_folder_ids,
     db_get_videos_by_ids,
 )
 from app.utils.extract_location_metadata import (
@@ -46,6 +47,8 @@ from app.schemas.videos import VideoData
 from app.utils.takeout_sidecar import takeout_sidecar_read
 from app.utils.video_capture_date import video_capture_date_candidates
 from app.utils.images import (
+    _collect_obsolete_rows,
+    _is_within_folder,
     image_util_find_folder_id_for_image,
     image_util_parse_metadata,
     image_util_remove_files,
@@ -328,18 +331,25 @@ def video_util_get_videos_from_folder(
         List of video file paths
     """
     video_files = []
+    folder_real = os.path.realpath(folder_path)
 
     if recursive:
         for root, _, files in os.walk(folder_path):
             for file in files:
                 file_path = os.path.join(root, file)
-                if video_util_is_valid_video(file_path):
+                if _is_within_folder(
+                    file_path, folder_real
+                ) and video_util_is_valid_video(file_path):
                     video_files.append(file_path)
     else:
         try:
             for file in os.listdir(folder_path):
                 file_path = os.path.join(folder_path, file)
-                if os.path.isfile(file_path) and video_util_is_valid_video(file_path):
+                if (
+                    _is_within_folder(file_path, folder_real)
+                    and os.path.isfile(file_path)
+                    and video_util_is_valid_video(file_path)
+                ):
                     video_files.append(file_path)
         except OSError as e:
             logger.error(f"Error reading folder {folder_path}: {e}")
@@ -494,7 +504,7 @@ def video_util_extract_metadata(
 
 def video_util_remove_obsolete_videos(folder_id_list: List[str]) -> int:
     """
-    Remove obsolete videos that no longer exist in the filesystem.
+    Remove obsolete videos that no longer exist or resolve outside their folder root.
 
     Args:
         folder_id_list: List of folder IDs to check for obsolete videos
@@ -502,10 +512,16 @@ def video_util_remove_obsolete_videos(folder_id_list: List[str]) -> int:
     Returns:
         Number of obsolete videos removed
     """
+    folder_paths = db_get_folder_paths_by_ids(folder_id_list)
+    if not folder_paths:
+        return 0
+
+    existing_db_videos = db_get_videos_with_folder_by_folder_ids(
+        list(folder_paths.keys())
+    )
     obsolete_videos = [
         video_id
-        for video_id, video_path, _ in db_get_videos_by_folder_ids(folder_id_list)
-        if not os.path.exists(video_path)
+        for video_id, _ in _collect_obsolete_rows(existing_db_videos, folder_paths)
     ]
     deleted_videos = db_delete_videos(obsolete_videos)
     if not deleted_videos:

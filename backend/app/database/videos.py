@@ -347,6 +347,39 @@ def db_get_videos_by_folder_ids(
         conn.close()
 
 
+def db_get_videos_with_folder_by_folder_ids(
+    folder_ids: List[FolderId],
+) -> List[Tuple[VideoId, VideoPath, Optional[str], FolderId]]:
+    """Get (video_id, path, thumbnailPath, folder_id) rows for the given folder IDs."""
+    if not folder_ids:
+        return []
+
+    conn = _connect()
+    cursor = conn.cursor()
+
+    try:
+        rows: List[Tuple[VideoId, VideoPath, Optional[str], FolderId]] = []
+        chunk_size = 500
+        for i in range(0, len(folder_ids), chunk_size):
+            chunk = folder_ids[i : i + chunk_size]
+            placeholders = ",".join("?" for _ in chunk)
+            cursor.execute(
+                f"""
+                SELECT id, path, thumbnailPath, folder_id
+                FROM videos
+                WHERE folder_id IN ({placeholders})
+                """,
+                chunk,
+            )
+            rows.extend(cursor.fetchall())
+        return rows
+    except sqlite3.Error as e:
+        logger.error(f"Error getting videos with folder by folder IDs: {e}")
+        return []
+    finally:
+        conn.close()
+
+
 def db_delete_videos_by_ids(video_ids: List[VideoId]) -> bool:
     """Delete videos from the database by ID."""
     return db_delete_videos(video_ids) is not None
