@@ -13,9 +13,14 @@ from concurrent.futures import Future, ProcessPoolExecutor
 
 
 from app.routes.folders import router as folders_router
-from app.routes.folders import _curate_memories
+from app.routes.folders import (
+    _curate_memories,
+    post_folder_add_sequence,
+    resume_unfinished_imports,
+)
 
 from app.database.folders import (
+    db_clear_stale_processing_flags,
     db_create_folders_table,
     db_disable_ai_tagging_batch,
     db_enable_ai_tagging_batch,
@@ -413,6 +418,96 @@ class TestFoldersAPI:
         # Indexing finishes -> catch-up sweep must be queued now
         index_future.set_result(True)
         app_state.executor.submit.assert_called_once()
+
+    def test_startup_resumes_only_unfinished_imports(
+        self, test_db, app_with_state, tmp_path
+    ):
+        """Each unfinished import is submitted once, from its topmost folder."""
+        rows = [
+            # (path, parent, indexing_status)
+            ("killed", None, "in_progress"),
+            ("killed/sub", "killed", "in_progress"),
+            ("failed", None, "interrupted"),
+            ("queued", None, "not_started"),
+            ("done", None, "completed"),
+            ("done/partial", "done", "in_progress"),
+            ("done/synced", "done", "not_started"),
+            ("detached", None, "not_started"),
+            ("detached/sub", None, "not_started"),
+            ("detached-other", None, "not_started"),
+            ("unplugged", None, "in_progress"),
+        ]
+        conn = sqlite3.connect(test_db)
+        for path, parent, status in rows:
+            if path != "unplugged":
+                (tmp_path / path).mkdir()
+            conn.execute(
+                "INSERT INTO folders (folder_id, folder_path, parent_folder_id, "
+                "indexing_status) VALUES (?, ?, ?, ?)",
+                (path, str(tmp_path / path), parent, status),
+            )
+        conn.commit()
+        conn.close()
+
+        state = app_with_state.state
+        db_clear_stale_processing_flags()
+        resume_unfinished_imports(state)
+
+        submitted = sorted(
+            c.args for c in state.indexing_executor.submit.call_args_list
+        )
+        assert submitted == [
+            (post_folder_add_sequence, str(tmp_path / path), path)
+            for path in (
+                "detached",
+                "detached-other",
+                "done/partial",
+                "failed",
+                "killed",
+                "queued",
+            )
+        ]
+
+    def test_startup_resumes_import_queued_under_a_registered_parent(
+        self, test_db, client, app_with_state, tmp_path
+    ):
+        trip = tmp_path / "trip"
+        (trip / "day1").mkdir(parents=True)
+        db_insert_folders_batch(
+            [("top", str(tmp_path), None, 0, False, False)], "completed"
+        )
+        with patch("app.routes.folders.db_update_parent_ids_for_subtree"):
+            client.post("/folders/add-folder", json={"folder_path": str(trip)})
+        [(trip_id, _)] = db_get_direct_child_folders("top")
+        assert len(db_get_direct_child_folders(trip_id)) == 1
+
+        submit = app_with_state.state.indexing_executor.submit
+        submit.reset_mock()
+        db_clear_stale_processing_flags()
+        resume_unfinished_imports(app_with_state.state)
+        submit.assert_called_once_with(post_folder_add_sequence, str(trip), trip_id)
+
+    @pytest.mark.parametrize("images_ok, videos_ok", [(1, 1), (0, 1), (1, 0)])
+    def test_import_completes_only_when_media_is_saved(
+        self, test_db, tmp_path, images_ok, videos_ok
+    ):
+        root = str(tmp_path)
+        db_insert_folders_batch(
+            [(p, p, None, 0, False, False) for p in (root, str(tmp_path / "gone"))]
+        )
+        with patch.multiple(
+            "app.routes.folders",
+            image_util_process_folder_images=MagicMock(return_value=images_ok),
+            video_util_process_folder_videos=MagicMock(return_value=videos_ok),
+            API_util_restart_sync_microservice_watcher=MagicMock(),
+            _curate_memories=MagicMock(),
+        ):
+            saved = post_folder_add_sequence(root, root)
+        assert saved is bool(images_ok and videos_ok)
+        assert [row[6] for row in db_get_all_folder_details()] == [
+            "completed" if saved else "interrupted",
+            "interrupted",
+        ]
 
     # ============================================================================
     # POST /folders/enable-ai-tagging - Enable AI Tagging Tests
@@ -1351,6 +1446,7 @@ class TestFoldersUnit:
                 ("folder-id-1", "/tmp/photos"),
                 ("folder-id-2", "/tmp/photos/2024"),
                 ("folder-id-3", "/other/documents"),
+                ("folder-id-4", "/tmp-backup"),
             ],
         )
         conn.commit()

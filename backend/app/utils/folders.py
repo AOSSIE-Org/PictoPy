@@ -4,6 +4,8 @@ from typing import List, Tuple
 
 from fastapi import HTTPException, status
 from app.database.folders import (
+    INDEXING_NOT_STARTED,
+    FolderMap,
     db_insert_folders_batch,
     db_update_parent_ids_for_subtree,
     db_delete_folders_batch,
@@ -15,22 +17,24 @@ logger = get_logger(__name__)
 
 
 def folder_util_add_folder_tree(
-    root_path, parent_folder_id=None, AI_Tagging=False, taggingCompleted=None
+    root_path,
+    parent_folder_id=None,
+    AI_Tagging=False,
+    taggingCompleted=None,
+    indexing_status: str = INDEXING_NOT_STARTED,
 ):
     """
     Recursively collect folder data and insert all folders in a single database transaction.
-    All folders are initially inserted with NULL parent_id, which is updated after insertion.
     Returns the root folder's UUID and the folder map (containing folder_id and parent_id).
     """
     folders_data = []
-    folder_map = {}  # Maps path to (folder_id, parent_id)
+    folder_map: FolderMap = {}  # Maps path to (folder_id, parent_id)
 
     for dirpath, dirnames, _ in os.walk(root_path, topdown=True):
         dirpath = os.path.abspath(dirpath)
         # Generate a UUID for this folder
         this_folder_id = str(uuid.uuid4())
 
-        # Determine parent ID for the map (not for initial insert)
         if dirpath == root_path:
             parent_id = parent_folder_id
         else:
@@ -45,12 +49,11 @@ def folder_util_add_folder_tree(
         # Time is in Unix format
         last_modified_time = int(os.path.getmtime(dirpath))
 
-        # Add to batch data - always set parent_id to NULL initially
         folders_data.append(
             (
                 this_folder_id,
                 dirpath,
-                None,  # parent_folder_id is always NULL initially
+                parent_id,
                 last_modified_time,
                 AI_Tagging,
                 taggingCompleted,
@@ -58,7 +61,7 @@ def folder_util_add_folder_tree(
         )
 
     # Insert all folders in a single database transaction
-    db_insert_folders_batch(folders_data)
+    db_insert_folders_batch(folders_data, indexing_status)
 
     return folder_map[root_path][0], folder_map
 
