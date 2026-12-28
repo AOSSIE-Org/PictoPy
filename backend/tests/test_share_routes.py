@@ -1,6 +1,8 @@
 import io
 import os
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 from datetime import datetime, timedelta, timezone
 from email.utils import formatdate
@@ -32,6 +34,7 @@ from app.share.registry import (
 JPEG_BYTES = b"\xff\xd8\xff\xe0fake-jpeg-body\xff\xd9"
 THUMB_BYTES = b"\xff\xd8\xff\xe0fake-thumb-body\xff\xd9"
 PASSWORD = "correct-horse-battery"
+JS_DIR = Path(__file__).parent / "js"
 
 
 @pytest.fixture(autouse=True)
@@ -239,6 +242,30 @@ class TestViewerChrome:
         assert 'id="filmstrip"' in body
         assert body.count('class="filmstrip-thumb"') == 2
 
+    def test_download_button_has_the_album_name(self, share_env: ShareEnv) -> None:
+        """The script names saved files after the album; that name comes from here."""
+        body = share_env["client"].get(f"/s/{share_env['token']}").text
+        assert 'id="lbDownload"' in body
+        assert 'var ALBUM_NAME = "Trip to Goa";' in body
+
+    @pytest.mark.skipif(shutil.which("node") is None, reason="node is not on PATH")
+    def test_download_button_saves_the_right_photo_and_name(
+        self, share_env: ShareEnv, tmp_path: Path
+    ) -> None:
+        """Every outcome keeps its own name; a failure keeps the clicked photo."""
+        page = tmp_path / "album.html"
+        page.write_bytes(share_env["client"].get(f"/s/{share_env['token']}").content)
+
+        result = subprocess.run(
+            ["node", str(JS_DIR / "share_album_download.mjs"), str(page)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=60,
+        )
+
+        assert result.returncode == 0, result.stdout + result.stderr
+
     def test_theme_control_is_present(self, share_env: ShareEnv) -> None:
         body = share_env["client"].get(f"/s/{share_env['token']}").text
         for choice in ('data-theme="auto"', 'data-theme="light"', 'data-theme="dark"'):
@@ -274,6 +301,9 @@ class TestViewerChrome:
         body = share_env["client"].get(f"/s/{share_env['token']}").text
         assert "<script>alert(1)</script>" not in body
         assert "&lt;script&gt;" in body
+        # The same name is injected into the script for the download filename.
+        assert "var ALBUM_NAME = " in body
+        assert "\\u003cscript\\u003ealert(1)" in body
 
 
 class TestPasswordGate:
