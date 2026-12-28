@@ -1,9 +1,12 @@
 import asyncio
+import hmac
 import os
 import platform
 import signal
-from fastapi import APIRouter
+from typing import Optional
+from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel
+from app.config import settings
 from app.utils.watcher import watcher_util_stop_folder_watcher
 from app.logging.setup_logging import get_sync_logger
 
@@ -38,18 +41,20 @@ async def _delayed_shutdown(delay: float = 0.1):
 
 
 @router.post("/shutdown", response_model=ShutdownResponse)
-async def shutdown():
-    """
-    Gracefully shutdown the sync microservice.
+async def shutdown(x_shutdown_token: Optional[str] = Header(default=None)):
+    """Gracefully shutdown the sync microservice (requires X-Shutdown-Token)."""
+    if x_shutdown_token is None:
+        logger.warning("Shutdown attempt rejected: missing token")
+        raise HTTPException(status_code=401, detail="Unauthorized")
 
-    This endpoint:
-    1. Stops the folder watcher
-    2. Schedules server termination after response is sent
-    3. Returns confirmation to the caller
+    if not settings.SHUTDOWN_TOKEN:
+        raise HTTPException(status_code=503, detail="Service not ready")
 
-    Returns:
-        ShutdownResponse with status and message
-    """
+    # Prevent timing-based token guessing
+    if not hmac.compare_digest(x_shutdown_token, settings.SHUTDOWN_TOKEN):
+        logger.warning("Shutdown attempt rejected: invalid token")
+        raise HTTPException(status_code=403, detail="Forbidden")
+
     logger.info("Shutdown request received for sync microservice")
 
     try:

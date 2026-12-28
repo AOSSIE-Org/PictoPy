@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+
 from platformdirs import user_data_dir
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,9 @@ else:
 THUMBNAIL_IMAGES_PATH = os.path.join(user_data_dir("PictoPy"), "thumbnails")
 VIDEO_FRAMES_PATH = os.path.join(user_data_dir("PictoPy"), "video_frames")
 IMAGES_PATH = "./images"
+
+# Per-session token for authenticated shutdown, provided by Tauri via env var.
+SHUTDOWN_TOKEN: str = os.environ.get("PICTOPY_SHUTDOWN_TOKEN", "")
 
 
 def _get_env_float(
