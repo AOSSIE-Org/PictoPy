@@ -237,9 +237,12 @@ def share_registry_is_unlocked(entry: ShareEntry, cookie: Optional[str]) -> bool
         return True
     if not cookie:
         return False
-    return hmac.compare_digest(
-        cookie, _unlock_signature(entry.token, entry.password_hash)
-    )
+    try:
+        cookie_bytes = cookie.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    expected_bytes = _unlock_signature(entry.token, entry.password_hash).encode("utf-8")
+    return hmac.compare_digest(cookie_bytes, expected_bytes)
 
 
 def _unlock_signature(token: str, password_hash: bytes) -> str:
