@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { useQueryClient } from '@tanstack/react-query';
+import { focusManager, useQueryClient } from '@tanstack/react-query';
 import { usePictoMutation, usePictoQuery } from '@/hooks/useQueryExtension';
 import {
   enableAITagging,
@@ -29,12 +29,27 @@ export const useFolderOperations = () => {
   const foldersQuery = usePictoQuery({
     queryKey: ['folders'],
     queryFn: getAllFolders,
-    refetchInterval: folders.some(
-      (f) => f.AI_Tagging && isIndexingPending(f.indexing_status),
-    )
-      ? 1000
-      : false,
+    refetchInterval: (query) => {
+      const hasPending = folders.some(
+        (f) => f.AI_Tagging && isIndexingPending(f.indexing_status),
+      );
+      if (!hasPending) return false;
+
+      if (query.state.status === 'error') {
+        // Back off after a failure instead of stopping outright, so progress
+        // recovers if the backend comes back during indexing. But unlike the
+        // healthy case below, don't keep hammering a failing backend while
+        // the window isn't in focus -- refetchIntervalInBackground only
+        // takes a static value, so this is the per-state equivalent of
+        // setting it to false just for the error branch.
+        return focusManager.isFocused() ? 10000 : false;
+      }
+      return 1000;
+    },
     refetchIntervalInBackground: true,
+    staleTime: 1000,
+    retryOnMount: false, // Don't retry on component mount
+    refetchOnWindowFocus: false, // Don't refetch when window gains focus
   });
 
   const taggingStatusQuery = usePictoQuery({
@@ -55,10 +70,12 @@ export const useFolderOperations = () => {
       isPending: foldersQuery.isLoading,
       isSuccess: foldersQuery.isSuccess,
       isError: foldersQuery.isError,
+      error: foldersQuery.error,
     },
     {
       loadingMessage: 'Loading folders',
       showSuccess: false,
+      errorMessage: 'Failed to load folders. Please try again.',
       onSuccess: () => {
         const folders = foldersQuery.data?.data?.folders as FolderDetails[];
         dispatch(setFolders(folders));
@@ -193,6 +210,8 @@ export const useFolderOperations = () => {
     // Data
     folders,
     isLoading: foldersQuery.isLoading,
+    isError: foldersQuery.isError,
+    refetchFolders: foldersQuery.refetch,
 
     // Operations
     toggleAITagging,

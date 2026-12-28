@@ -1,8 +1,12 @@
 import React from 'react';
-import { renderHook, waitFor } from '@testing-library/react';
+import { renderHook, waitFor, act } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  QueryClient,
+  QueryClientProvider,
+  focusManager,
+} from '@tanstack/react-query';
 import { rootReducer } from '@/app/store';
 import { useFolderOperations } from '@/hooks/useFolderOperations';
 import * as foldersApi from '@/api/api-functions/folders';
@@ -21,6 +25,7 @@ jest.mock('@/api/api-functions/folders', () => ({
 }));
 
 const deleteFolders = foldersApi.deleteFolders as jest.Mock;
+const getAllFolders = foldersApi.getAllFolders as jest.Mock;
 
 function renderUseFolderOperations() {
   const queryClient = new QueryClient({
@@ -157,5 +162,125 @@ describe('useFolderOperations - delete folder request', () => {
         keep_subfolders: true,
       });
     });
+  });
+});
+
+describe('useFolderOperations - error-state recovery poll', () => {
+  const pendingFolder = {
+    folder_id: 'f1',
+    folder_path: '/f1',
+    last_modified_time: 0,
+    AI_Tagging: true,
+    indexing_status: 'in_progress' as const,
+  };
+
+  // React Query delivers results on a zero-delay timer, which fake timers run
+  // 1ms later when another timer set it. Step a few ms so each result lands.
+  const flush = async (ms = 0) => {
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(ms);
+      for (let i = 0; i < 5; i++) {
+        await jest.advanceTimersByTimeAsync(1);
+      }
+    });
+  };
+
+  // One failed poll burns through usePictoQuery's hardcoded retry: 2 (500ms
+  // apart) before the query settles into 'error'. Advance past the interval
+  // and both retries in one go so a cycle costs a single `act` flush.
+  const flushFailedPoll = async (intervalMs: number) => {
+    await flush(intervalMs + 1000);
+  };
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    getAllFolders.mockReset();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    focusManager.setFocused(undefined);
+  });
+
+  it('backs off to a 10s interval, while focused, once a pending-folder poll errors', async () => {
+    focusManager.setFocused(true);
+    getAllFolders
+      .mockResolvedValueOnce({
+        success: true,
+        data: { folders: [pendingFolder] },
+      })
+      .mockRejectedValue(new Error('backend down'));
+
+    const { result } = renderUseFolderOperations();
+    await flush(); // initial fetch succeeds; the pending folder starts 1s polling
+
+    const afterMount = getAllFolders.mock.calls.length;
+    await flushFailedPoll(1000); // first poll fails -> error state
+    expect(result.current.isError).toBe(true);
+    const afterFirstError = getAllFolders.mock.calls.length;
+    expect(afterFirstError).toBeGreaterThan(afterMount);
+
+    // Still focused and below no cap exists: the error-state poll keeps
+    // running on its slower 10s backoff.
+    await flushFailedPoll(10000);
+    expect(getAllFolders.mock.calls.length).toBeGreaterThan(afterFirstError);
+  });
+
+  it('stops the error-state poll while the window is unfocused (refetchIntervalInBackground equivalent)', async () => {
+    getAllFolders
+      .mockResolvedValueOnce({
+        success: true,
+        data: { folders: [pendingFolder] },
+      })
+      .mockRejectedValue(new Error('backend down'));
+
+    const { result } = renderUseFolderOperations();
+    await flush();
+    await flushFailedPoll(1000); // error state; interval would be 10s if focused
+    expect(result.current.isError).toBe(true);
+    const afterFirstError = getAllFolders.mock.calls.length;
+
+    // Move to the background: refetchIntervalInBackground only takes a
+    // static value, so the error branch checks focus itself instead.
+    focusManager.setFocused(false);
+    await flush(10000);
+    await flush(10000);
+    expect(getAllFolders.mock.calls.length).toBe(afterFirstError);
+
+    // Coming back to the foreground resumes the 10s error-state poll.
+    focusManager.setFocused(true);
+    await flushFailedPoll(10000);
+    expect(getAllFolders.mock.calls.length).toBeGreaterThan(afterFirstError);
+  });
+
+  it('restarts the 1s poll once the retry button succeeds', async () => {
+    focusManager.setFocused(true);
+    getAllFolders
+      .mockResolvedValueOnce({
+        success: true,
+        data: { folders: [pendingFolder] },
+      })
+      .mockRejectedValue(new Error('backend down'));
+
+    const { result } = renderUseFolderOperations();
+    await flush();
+    await flushFailedPoll(1000); // error state, now polling every 10s
+    expect(result.current.isError).toBe(true);
+
+    // The retry button calls refetch(); a successful fetch flips the query
+    // back to 'success', so the next interval check polls at 1s again.
+    getAllFolders.mockResolvedValue({
+      success: true,
+      data: { folders: [pendingFolder] },
+    });
+    await act(async () => {
+      await result.current.refetchFolders();
+    });
+    await flush();
+    expect(result.current.isError).toBe(false);
+    const afterRetry = getAllFolders.mock.calls.length;
+
+    await flush(1000);
+    expect(getAllFolders.mock.calls.length).toBeGreaterThan(afterRetry);
   });
 });
