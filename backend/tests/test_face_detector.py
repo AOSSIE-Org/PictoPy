@@ -19,7 +19,8 @@ def photo(tmp_path) -> str:
     """Random noise, so every crop is sharp enough for the blur check."""
     path = tmp_path / "photo.png"
     rng = np.random.default_rng(0)
-    cv2.imwrite(str(path), rng.integers(0, 256, (200, 200, 3), dtype=np.uint8))
+    # Wider than tall, so swapping the two sizes would show.
+    cv2.imwrite(str(path), rng.integers(0, 256, (200, 240, 3), dtype=np.uint8))
     return str(path)
 
 
@@ -46,6 +47,21 @@ def models() -> Iterator[SimpleNamespace]:
         detector.close()
 
 
+class TestModelChoice:
+    def test_loads_the_model_it_is_given(self) -> None:
+        with (
+            patch("app.models.FaceDetector.YOLO_util_get_model_path") as from_settings,
+            patch("app.models.FaceDetector.YOLO") as yolo_cls,
+            patch("app.models.FaceDetector.FaceNet"),
+        ):
+            from_settings.return_value = "settings.onnx"
+            FaceDetector("given.onnx").close()
+            assert yolo_cls.call_args.args == ("given.onnx",)
+
+            FaceDetector().close()
+            assert yolo_cls.call_args.args == ("settings.onnx",)
+
+
 class TestDetectFaces:
     def test_returns_aligned_faces_that_pass_the_gate(self, models, photo):
         result = models.detector.detect_faces(photo)
@@ -57,6 +73,13 @@ class TestDetectFaces:
         assert result["confidences"] == [0.9, 0.7]
         assert [e[0] for e in result["embeddings"]] == [1.0, 2.0]
         assert result["faces_skipped"] == 1
+
+    def test_reports_the_size_the_boxes_are_measured_in(
+        self, models: SimpleNamespace, photo: str
+    ) -> None:
+        result = models.detector.detect_faces(photo)
+
+        assert (result["image_width"], result["image_height"]) == (240, 200)
 
     def test_rejected_faces_are_never_embedded(self, models, photo):
         models.detector.detect_faces(photo)
