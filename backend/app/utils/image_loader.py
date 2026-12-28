@@ -20,8 +20,12 @@ def load_image_bgr(image_path: str) -> NDArray[np.uint8] | None:
         logger.error("Failed to read image file %s: %s", image_path, e)
         return None
 
-    # imdecode raises on an empty buffer instead of returning None
-    img = cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
+    # imdecode raises on an empty buffer or an oversized image
+    try:
+        img = cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
+    except cv2.error as e:
+        logger.warning("OpenCV could not decode %s: %s", image_path, e)
+        img = None
     if img is not None:
         return img
 
