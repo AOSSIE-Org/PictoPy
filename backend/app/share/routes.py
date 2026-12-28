@@ -9,7 +9,6 @@ import hashlib
 import mimetypes
 import os
 from email.utils import formatdate, parsedate_to_datetime
-from typing import Dict, Optional
 
 from fastapi import APIRouter, Form, HTTPException, Path, Request, Response, status
 from fastapi.responses import (
@@ -24,7 +23,7 @@ from app.logging.setup_logging import get_logger
 from app.share.media import (
     share_media_album_name,
     share_media_image_ids,
-    share_media_resolve_path,
+    share_media_resolve_media,
 )
 from app.share.registry import (
     ShareEntry,
@@ -77,7 +76,7 @@ def _to_album(token: str) -> RedirectResponse:
 def _unlock_page(
     request: Request,
     token: str,
-    error: Optional[str] = None,
+    error: str | None = None,
     status_code: int = status.HTTP_200_OK,
 ) -> HTMLResponse:
     """
@@ -158,7 +157,7 @@ _PHOTO_VARIANT = "photo-v1"
 _CACHE_CONTROL = "private, no-cache"
 
 
-def _validators(stat: os.stat_result, variant: str) -> Dict[str, str]:
+def _validators(stat: os.stat_result, variant: str) -> dict[str, str]:
     seed = f"{stat.st_mtime_ns}-{stat.st_size}-{variant}".encode()
     return {
         "ETag": f'"{hashlib.sha256(seed).hexdigest()[:32]}"',
@@ -167,7 +166,7 @@ def _validators(stat: os.stat_result, variant: str) -> Dict[str, str]:
     }
 
 
-def _is_not_modified(request: Request, validators: Dict[str, str]) -> bool:
+def _is_not_modified(request: Request, validators: dict[str, str]) -> bool:
     # RFC 9110: If-None-Match wins; If-Modified-Since only applies without it.
     if_none_match = request.headers.get("if-none-match")
     if if_none_match is not None:
@@ -186,7 +185,9 @@ def _is_not_modified(request: Request, validators: Dict[str, str]) -> bool:
     return since.tzinfo is not None and modified <= since
 
 
-def _media_response(request: Request, path: str, *, variant: str) -> Response:
+def _media_response(
+    request: Request, path: str, *, variant: str, strip_metadata: bool = False
+) -> Response:
     """Serve a shared file with revalidation; photos lose PictoPy's metadata."""
     try:
         validators = _validators(os.stat(path), variant)
@@ -197,7 +198,7 @@ def _media_response(request: Request, path: str, *, variant: str) -> Response:
     if _is_not_modified(request, validators):
         return Response(status_code=304, headers=validators)
 
-    if variant == _PHOTO_VARIANT:
+    if strip_metadata or variant == _PHOTO_VARIANT:
         # Exported PictoPy metadata carries face embeddings and names; guests
         # get the photo without it. Streamed, so memory does not grow with
         # file size.
@@ -224,10 +225,13 @@ def share_thumbnail(
     entry = _require_share(token)
     if not _is_unlocked(request, entry):
         raise _not_found()
-    path = share_media_resolve_path(entry.album_id, image_id, thumbnail=True)
-    if path is None:
+    resolved = share_media_resolve_media(entry.album_id, image_id, thumbnail=True)
+    if resolved is None:
         raise _not_found()
-    return _media_response(request, path, variant="thumb")
+    variant = _PHOTO_VARIANT if resolved.is_original else "thumb"
+    return _media_response(
+        request, resolved.path, variant=variant, strip_metadata=resolved.is_original
+    )
 
 
 @router.get("/s/{token}/photo/{image_id}")
@@ -237,7 +241,9 @@ def share_photo(
     entry = _require_share(token)
     if not _is_unlocked(request, entry):
         raise _not_found()
-    path = share_media_resolve_path(entry.album_id, image_id, thumbnail=False)
-    if path is None:
+    resolved = share_media_resolve_media(entry.album_id, image_id, thumbnail=False)
+    if resolved is None:
         raise _not_found()
-    return _media_response(request, path, variant=_PHOTO_VARIANT)
+    return _media_response(
+        request, resolved.path, variant=_PHOTO_VARIANT, strip_metadata=True
+    )
