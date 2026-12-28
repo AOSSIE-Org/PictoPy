@@ -171,7 +171,16 @@ export const AlbumDetail = () => {
         }),
       );
       navigate('/albums');
-    } else if (imagesSuccess && imagesData && allImagesData) {
+    } else if (
+      imagesSuccess &&
+      imagesData &&
+      allImagesData &&
+      // The images request is keyed on the route, the selection on the
+      // metadata request. Storing images while the selection still points at
+      // the previous album lets setSelectedAlbum clear them as a stale album's
+      // photos. Waiting for the two to agree keeps either response order safe.
+      album?.id === albumId
+    ) {
       // Backend returns {"success":true,"image_ids":[...]} structure
       const responseData = imagesData as any;
       const imageIds = (responseData?.image_ids || []) as string[];
@@ -192,6 +201,8 @@ export const AlbumDetail = () => {
     imagesError,
     dispatch,
     navigate,
+    album?.id,
+    albumId,
   ]);
 
   // Showing a locked album's header before the backend accepts the password
