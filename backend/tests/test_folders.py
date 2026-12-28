@@ -14,6 +14,7 @@ from concurrent.futures import Future, ProcessPoolExecutor
 
 from app.routes.folders import router as folders_router
 from app.routes.folders import _curate_memories
+from app.utils.folders import folder_util_add_folder_tree
 
 from app.database.folders import (
     db_create_folders_table,
@@ -205,12 +206,18 @@ class TestFoldersAPI:
         mock_folder_exists.assert_called_once_with(folder_path)
         mock_add_folder_tree.assert_called_once()
 
+    @patch("app.routes.folders.db_get_folder_ids_by_paths")
     @patch("app.routes.folders.db_folder_exists")
     def test_add_folder_already_exists(
-        self, mock_folder_exists, client, temp_folder_structure
+        self, mock_folder_exists, mock_get_folder_ids, client, temp_folder_structure
     ):
-        """Test adding folder that already exists in database."""
+        """Test adding folder that already exists in database with no missing subfolders."""
         mock_folder_exists.return_value = True
+        mock_get_folder_ids.return_value = {
+            os.path.abspath(temp_folder_structure["photos"]): "id-photos",
+            os.path.abspath(temp_folder_structure["photos_2023"]): "id-2023",
+            os.path.abspath(temp_folder_structure["photos_2024"]): "id-2024",
+        }
 
         folder_path = temp_folder_structure["photos"]
         request_data = {
@@ -225,6 +232,209 @@ class TestFoldersAPI:
         data = response.json()
         assert data["detail"]["success"] is False
         assert data["detail"]["error"] == "Folder Already Exists"
+
+    def test_add_existing_folder_adds_missing_subfolders(
+        self, client, temp_folder_structure
+    ):
+        """Re-adding an existing folder adds newly created or previously deleted subfolders."""
+        photos_path = os.path.abspath(temp_folder_structure["photos"])
+        photos_2023_path = os.path.abspath(temp_folder_structure["photos_2023"])
+        photos_2024_path = os.path.abspath(temp_folder_structure["photos_2024"])
+
+        # Initial add of Main folder tree
+        res1 = client.post(
+            "/folders/add-folder",
+            json={
+                "folder_path": photos_path,
+                "parent_folder_id": None,
+                "taggingCompleted": False,
+            },
+        )
+        assert res1.status_code == 200
+        original_root_id = res1.json()["data"]["folder_id"]
+
+        ids_before = db_get_folder_ids_by_paths(
+            [photos_path, photos_2023_path, photos_2024_path]
+        )
+        original_2023_id = ids_before[photos_2023_path]
+
+        # Simulate a deleted subfolder (2024) and newly created nested subfolders (2025/summer)
+        db_delete_folder(photos_2024_path)
+        photos_2025_path = os.path.abspath(os.path.join(photos_path, "2025"))
+        photos_2025_summer_path = os.path.abspath(
+            os.path.join(photos_2025_path, "summer")
+        )
+        os.makedirs(photos_2025_summer_path, exist_ok=True)
+
+        client.app.state.indexing_executor.submit.reset_mock()
+
+        # Re-add Main folder -> should add 2024, 2025, and 2025/summer
+        res2 = client.post(
+            "/folders/add-folder",
+            json={
+                "folder_path": photos_path,
+                "parent_folder_id": None,
+                "taggingCompleted": False,
+            },
+        )
+        assert res2.status_code == 200
+        data2 = res2.json()
+        assert data2["success"] is True
+        assert data2["data"]["folder_id"] == original_root_id
+        assert "3 missing subfolder(s)" in data2["message"]
+
+        # Verify DB state and parent_folder_id links
+        all_details = {row[1]: row for row in db_get_all_folder_details()}
+        assert all_details[photos_path][0] == original_root_id
+        assert all_details[photos_2023_path][0] == original_2023_id
+        assert all_details[photos_2024_path][2] == original_root_id
+        assert all_details[photos_2025_path][2] == original_root_id
+        assert (
+            all_details[photos_2025_summer_path][2] == all_details[photos_2025_path][0]
+        )
+
+        # Indexing should only be queued for the 3 newly added subfolders
+        submit_call = client.app.state.indexing_executor.submit.call_args
+        target_folders = submit_call.args[3]
+        assert {path for _, path in target_folders} == {
+            photos_2024_path,
+            photos_2025_path,
+            photos_2025_summer_path,
+        }
+
+        # Re-adding again with no missing subfolders returns 409
+        res3 = client.post(
+            "/folders/add-folder",
+            json={
+                "folder_path": photos_path,
+                "parent_folder_id": None,
+                "taggingCompleted": False,
+            },
+        )
+        assert res3.status_code == 409
+        assert res3.json()["detail"]["error"] == "Folder Already Exists"
+
+    def test_reused_root_with_parent_is_not_rewritten_to_a_cycle(
+        self, client, tmp_path
+    ):
+        """A reused root keeps its stored parent even if a concurrent delete nulls it."""
+        c_path = os.path.abspath(tmp_path / "c")
+        a_path = os.path.abspath(tmp_path / "c" / "a")
+        b_path = os.path.abspath(tmp_path / "c" / "a" / "b")
+        os.makedirs(b_path)
+        os.makedirs(os.path.join(a_path, "missing"))
+
+        db_insert_folders_batch(
+            [
+                ("c-id", c_path, None, 1, False, False),
+                ("a-id", a_path, "c-id", 1, False, False),
+                ("b-id", b_path, "a-id", 1, False, False),
+            ]
+        )
+
+        def add_then_delete_parent(root_path, **kwargs):
+            result = folder_util_add_folder_tree(root_path, **kwargs)
+            # Race: C is deleted after the route's snapshot but before its update
+            db_delete_folders_batch(["c-id"], keep_subfolders=True)
+            return result
+
+        with patch(
+            "app.routes.folders.folder_util_add_folder_tree",
+            side_effect=add_then_delete_parent,
+        ):
+            response = client.post(
+                "/folders/add-folder",
+                json={
+                    "folder_path": a_path,
+                    "parent_folder_id": "b-id",
+                    "taggingCompleted": False,
+                },
+            )
+
+        assert response.status_code == 200
+        parents = {row[0]: row[2] for row in db_get_all_folder_details()}
+        # Writing A -> B here would close A -> B -> A and hide both folders.
+        assert parents["a-id"] is None
+        assert parents["b-id"] == "a-id"
+
+    def test_reused_root_does_not_write_a_descendant_link_into_a_cycle(
+        self, client, tmp_path
+    ):
+        """A NULL-parent descendant the update would link back to the root is rejected."""
+        a_path = os.path.abspath(tmp_path / "photos")
+        c_path = os.path.abspath(tmp_path / "photos" / "child")
+        new_path = os.path.abspath(tmp_path / "photos" / "new")
+        os.makedirs(c_path)
+        os.makedirs(new_path)
+
+        # A already points to C, and C is still unparented but readable now.
+        db_insert_folders_batch(
+            [
+                ("c-id", c_path, None, 1, False, False),
+                ("a-id", a_path, "c-id", 1, False, False),
+            ]
+        )
+
+        response = client.post(
+            "/folders/add-folder",
+            json={
+                "folder_path": a_path,
+                "parent_folder_id": "c-id",
+                "taggingCompleted": False,
+            },
+        )
+
+        assert response.status_code == 400
+        parents = {row[0]: row[2] for row in db_get_all_folder_details()}
+        assert parents["a-id"] == "c-id"
+        assert parents["c-id"] is None
+        # Rejected before the insert, so the missing subfolder never lands.
+        assert db_get_folder_ids_by_paths([new_path]) == {}
+
+    def test_descendant_parent_nulled_after_snapshot_is_not_relinked(
+        self, client, tmp_path
+    ):
+        """A descendant parented at snapshot stays out of the update even if nulled."""
+        a_path = os.path.abspath(tmp_path / "photos")
+        c_path = os.path.abspath(tmp_path / "photos" / "child")
+        p_path = os.path.abspath(tmp_path / "parent")
+        new_path = os.path.abspath(tmp_path / "photos" / "new")
+        os.makedirs(c_path)
+        os.makedirs(new_path)
+
+        db_insert_folders_batch(
+            [
+                ("p-id", p_path, None, 1, False, False),
+                ("c-id", c_path, "p-id", 1, False, False),
+                ("a-id", a_path, "c-id", 1, False, False),
+            ]
+        )
+
+        def add_then_delete_parent(root_path, **kwargs):
+            result = folder_util_add_folder_tree(root_path, **kwargs)
+            # Race: P is deleted after the snapshot, nulling C's parent
+            db_delete_folders_batch(["p-id"], keep_subfolders=True)
+            return result
+
+        with patch(
+            "app.routes.folders.folder_util_add_folder_tree",
+            side_effect=add_then_delete_parent,
+        ):
+            response = client.post(
+                "/folders/add-folder",
+                json={
+                    "folder_path": a_path,
+                    "parent_folder_id": "c-id",
+                    "taggingCompleted": False,
+                },
+            )
+
+        assert response.status_code == 200
+        parents = {row[1]: row[2] for row in db_get_all_folder_details()}
+        # C was parented at snapshot, so the update must not relink it to A.
+        assert parents[c_path] is None
+        assert parents[a_path] == "c-id"
+        assert parents[new_path] == "a-id"
 
     def test_add_folder_invalid_path(self, client):
         """Test adding folder with invalid path."""
