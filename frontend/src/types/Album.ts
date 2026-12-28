@@ -73,6 +73,7 @@ export interface PasswordPromptDialogProps {
   onClose: () => void;
   onSubmit: (password: string) => void;
   albumName: string;
+  isPending?: boolean;
 }
 
 export interface AddImagesToAlbumDialogProps {
