@@ -1,3 +1,5 @@
+import struct
+import zlib
 from pathlib import Path
 from unittest.mock import patch
 
@@ -125,5 +127,24 @@ def test_returns_none_for_empty_file(tmp_path: Path) -> None:
 def test_returns_none_for_corrupt_file(tmp_path: Path) -> None:
     path = tmp_path / "corrupt.jpg"
     path.write_bytes(b"this is not an image")
+
+    assert load_image_bgr(str(path)) is None
+
+
+def test_returns_none_when_image_is_over_opencv_size_limit(tmp_path: Path) -> None:
+    """A PNG header can claim a huge size, and imdecode raises for it."""
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        crc = struct.pack(">I", zlib.crc32(kind + body))
+        return struct.pack(">I", len(body)) + kind + body + crc
+
+    header = struct.pack(">IIBBBBB", 60000, 60000, 8, 2, 0, 0, 0)
+    path = tmp_path / "huge.png"
+    path.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(b"0"))
+        + chunk(b"IEND", b"")
+    )
 
     assert load_image_bgr(str(path)) is None
