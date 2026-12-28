@@ -138,6 +138,8 @@ class TestPassword:
         entry = share_registry_create("album-1", password=PASSWORD)
         assert share_registry_is_unlocked(entry, None) is False
         assert share_registry_is_unlocked(entry, "forged") is False
+        assert share_registry_is_unlocked(entry, "café") is False
+        assert share_registry_is_unlocked(entry, "\ud800") is False
 
     def test_a_cookie_does_not_carry_to_another_share(self) -> None:
         """
