@@ -1,5 +1,14 @@
 import React from 'react';
-import { Info, Heart, Play, Pause, X, Folder, Trash2 } from 'lucide-react';
+import {
+  Info,
+  Heart,
+  Play,
+  Pause,
+  X,
+  Folder,
+  Trash2,
+  ScanText,
+} from 'lucide-react';
 
 interface MediaViewControlsProps {
   showInfo: boolean;
@@ -13,6 +22,10 @@ interface MediaViewControlsProps {
   onToggleSlideshow: () => void;
   onClose: () => void;
   type?: string;
+  onOpenOCR?: () => void;
+  isLensActive?: boolean;
+  isOCRDisabled?: boolean;
+  ocrUnavailableReason?: string;
 }
 
 /** Control buttons for the full-screen media viewer. */
@@ -27,6 +40,10 @@ export const MediaViewControls: React.FC<MediaViewControlsProps> = ({
   onToggleSlideshow,
   onClose,
   type = 'image',
+  onOpenOCR,
+  isLensActive = false,
+  isOCRDisabled = false,
+  ocrUnavailableReason,
 }) => {
   return (
     <div className="absolute top-4 right-4 z-50 flex items-center gap-3">
@@ -62,6 +79,30 @@ export const MediaViewControls: React.FC<MediaViewControlsProps> = ({
       >
         <Folder className="h-5 w-5" />
       </button>
+
+      {type === 'image' && onOpenOCR && (
+        <button
+          onClick={onOpenOCR}
+          disabled={isOCRDisabled}
+          className={`rounded-full p-2.5 transition-all duration-200 ${
+            isOCRDisabled
+              ? 'cursor-not-allowed bg-white/40 text-gray-400 opacity-60 dark:bg-black/30 dark:text-white/40'
+              : isLensActive
+                ? 'cursor-pointer bg-sky-500 text-white shadow-lg ring-2 ring-sky-400 hover:bg-sky-600'
+                : 'cursor-pointer bg-white/80 text-gray-700 shadow-md hover:bg-white hover:text-black dark:bg-black/50 dark:text-white/90 dark:shadow-none dark:hover:bg-black/20 dark:hover:text-white'
+          }`}
+          aria-label={isLensActive ? 'Close Lens' : 'Lens Text Selection'}
+          title={
+            isOCRDisabled
+              ? ocrUnavailableReason || 'OCR is unavailable'
+              : isLensActive
+                ? 'Close Lens'
+                : 'Lens Text Selection'
+          }
+        >
+          <ScanText className="h-5 w-5" />
+        </button>
+      )}
 
       <button
         onClick={onToggleFavourite}

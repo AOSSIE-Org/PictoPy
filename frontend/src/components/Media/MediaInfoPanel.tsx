@@ -12,6 +12,7 @@ import {
   SquareArrowOutUpRight,
   Plus,
   Minus,
+  ScanText,
 } from 'lucide-react';
 import { Image } from '@/types/Media';
 
@@ -21,6 +22,9 @@ interface MediaInfoPanelProps {
   currentImage: Image | null;
   currentIndex: number;
   totalImages: number;
+  onOpenOCR?: () => void;
+  isOCRDisabled?: boolean;
+  ocrUnavailableReason?: string;
 }
 
 export const MediaInfoPanel: React.FC<MediaInfoPanelProps> = ({
@@ -29,6 +33,9 @@ export const MediaInfoPanel: React.FC<MediaInfoPanelProps> = ({
   currentImage,
   currentIndex,
   totalImages,
+  onOpenOCR,
+  isOCRDisabled = false,
+  ocrUnavailableReason,
 }) => {
   const [showAllTags, setShowAllTags] = React.useState(false);
 
@@ -210,6 +217,40 @@ export const MediaInfoPanel: React.FC<MediaInfoPanelProps> = ({
                 </p>
               </div>
             </div>
+
+            {onOpenOCR && (
+              <div className="flex items-start gap-3">
+                <div className="rounded-lg bg-black/5 p-2 dark:bg-white/10">
+                  <ScanText className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs text-gray-500 dark:text-white/50">
+                    Recognized Text
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onOpenOCR}
+                    disabled={isOCRDisabled}
+                    title={
+                      isOCRDisabled
+                        ? ocrUnavailableReason || 'OCR is unavailable'
+                        : undefined
+                    }
+                    className={`mt-0.5 flex items-center gap-1 text-xs font-medium ${
+                      isOCRDisabled
+                        ? 'cursor-not-allowed text-gray-400 dark:text-white/40'
+                        : 'cursor-pointer text-indigo-600 hover:underline dark:text-indigo-400'
+                    }`}
+                  >
+                    <span>
+                      {isOCRDisabled
+                        ? ocrUnavailableReason || 'OCR unavailable'
+                        : 'Extract & copy text'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="mt-4 border-t border-black/10 pt-3 dark:border-white/10">
               <button

@@ -23,9 +23,12 @@ export const useKeyboardNavigation = (
           handlers.onClose();
           break;
         case 'ArrowRight':
+          // Preserve Shift/modifier+Arrow combinations for OCR text selection.
+          if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) break;
           handlers.onNext();
           break;
         case 'ArrowLeft':
+          if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) break;
           handlers.onPrevious();
           break;
         case '+':

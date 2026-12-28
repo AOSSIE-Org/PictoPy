@@ -23,6 +23,7 @@ The gallery experience is built from several frontend components:
 - **MediaThumbnails** – Thumbnail strip or grid used in the lightbox/viewer.
 - **MediaInfoPanel** – Shows metadata, tags, and location for the currently viewed item.
 - **MediaViewControls**, **ZoomControls**, **NavigationButtons** – Control zoom, next/previous, and other viewer actions.
+- **OCRLensOverlay** / **OCRLensToolbar** – Interactive OCR Lens mode in the media viewer for highlighting, selecting, and copying text directly from photos.
 
 ## Screenshots
 
