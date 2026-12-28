@@ -1047,7 +1047,11 @@ class TestVideoUtilEdgeCases:
         video_util_remove_thumbnail_files([thumb])
 
     def test_get_videos_from_folder_non_recursive_bad_dir(self):
-        assert video_util_get_videos_from_folder("/no/such/dir", recursive=False) == []
+        with pytest.raises(OSError):
+            video_util_get_videos_from_folder(
+                "/no/such/dir",
+                recursive=False,
+            )
 
     def test_extract_metadata_missing_file(self):
         metadata = video_util_extract_metadata("/no/such/file.mp4")
@@ -1077,8 +1081,9 @@ class TestVideoUtilEdgeCases:
 
         monkeypatch.setattr("app.utils.videos.db_get_video_index_by_folder_ids", boom)
         # The inner handler swallows the error and continues -> overall success
+        # A failed folder scan must be reported as unsuccessful.
         folder_data = [(temp_media_dir, test_folder_id, False)]
-        assert video_util_process_folder_videos(folder_data) is True
+        assert video_util_process_folder_videos(folder_data) is False
 
     def test_process_folder_outer_exception_returns_false(self, monkeypatch):
         def boom(path, exist_ok=False):

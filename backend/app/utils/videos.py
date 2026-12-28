@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import shutil
 import sqlite3
+import stat
 import uuid
 import datetime
 import json
@@ -92,27 +93,18 @@ IndexedVideos = Dict[str, Tuple[Optional[str], Mapping[str, Any]]]
 
 
 def video_util_process_folder_videos(folder_data: List[Tuple[str, str, bool]]) -> bool:
-    """Main function to process videos in multiple folders based on provided folder data.
-
-    Args:
-        folder_data: List of tuples containing (folder_path, folder_id, recursive)
-
-    Returns:
-        bool: True if all folders processed successfully, False otherwise
-    """
+    """Process video folders without cleaning up records after incomplete scans."""
     try:
-        # Ensure thumbnail directory exists
         os.makedirs(THUMBNAIL_IMAGES_PATH, exist_ok=True)
 
         all_video_records: List[VideoRecord] = []
-        all_folder_ids = []
+        successfully_scanned_folder_ids = []
         superseded_thumbnails: dict[str, str] = {}
         excluded_paths = db_get_excluded_video_paths()
+        scan_failed = False
 
         for folder_path, folder_id, recursive in folder_data:
             try:
-                all_folder_ids.append(folder_id)
-
                 video_files = [
                     path
                     for path in video_util_get_videos_from_folder(
@@ -121,57 +113,79 @@ def video_util_process_folder_videos(folder_data: List[Tuple[str, str, bool]]) -
                     if os.path.normcase(os.path.abspath(path)) not in excluded_paths
                 ]
 
-                if not video_files:
-                    continue
-
-                folder_path_to_id = {os.path.abspath(folder_path): folder_id}
-
-                # What this folder already has indexed, so unchanged files are
-                # left alone instead of being re-decoded into a fresh thumbnail.
                 already_indexed = {
-                    path: (thumbnail_path, image_util_parse_metadata(metadata))
+                    path: (
+                        thumbnail_path,
+                        image_util_parse_metadata(metadata),
+                    )
                     for path, thumbnail_path, metadata in (
                         db_get_video_index_by_folder_ids([folder_id])
                     )
                 }
 
+                folder_path_to_id = {os.path.abspath(folder_path): folder_id}
+
                 folder_video_records = video_util_prepare_video_records(
-                    video_files, folder_path_to_id, already_indexed
+                    video_files,
+                    folder_path_to_id,
+                    already_indexed,
                 )
-                superseded_thumbnails.update(
-                    video_util_collect_superseded_thumbnails(
-                        folder_video_records, already_indexed
-                    )
+
+                folder_superseded = video_util_collect_superseded_thumbnails(
+                    folder_video_records,
+                    already_indexed,
                 )
+
                 all_video_records.extend(folder_video_records)
+                superseded_thumbnails.update(folder_superseded)
+
+                # Only completely scanned folders are eligible for cleanup.
+                successfully_scanned_folder_ids.append(folder_id)
 
             except Exception as e:
+                scan_failed = True
                 logger.error(f"Error processing folder {folder_path}: {e}")
-                continue
 
-        if all_folder_ids:
-            video_util_remove_obsolete_videos(all_folder_ids)
+        if successfully_scanned_folder_ids:
+            video_util_remove_obsolete_videos(successfully_scanned_folder_ids)
 
         if all_video_records:
             written_records = db_bulk_upsert_videos(
-                all_video_records, verify_sources=True
+                all_video_records,
+                verify_sources=True,
             )
+
+            # If database writing fails, remove newly generated posters.
+            # Existing database thumbnails are not included in these records,
+            # so the previously indexed posters remain untouched.
+            if written_records is None:
+                video_util_remove_thumbnail_files(
+                    record.get("thumbnailPath") for record in all_video_records
+                )
+                return False
+
             written_posters = {
-                record.get("thumbnailPath") for record in written_records or []
+                record.get("thumbnailPath") for record in written_records
             }
+
+            # Remove old posters only after their replacements were saved.
             video_util_remove_thumbnail_files(
                 old_poster
                 for new_poster, old_poster in superseded_thumbnails.items()
                 if new_poster in written_posters
             )
+
+            # Remove newly generated posters that were not saved.
             video_util_remove_thumbnail_files(
                 record.get("thumbnailPath")
                 for record in all_video_records
                 if record.get("thumbnailPath") not in written_posters
             )
-            return written_records is not None
 
-        return True  # No videos to process is not an error
+            return not scan_failed
+
+        return not scan_failed
+
     except Exception as e:
         logger.error(f"Error processing folders: {e}")
         return False
@@ -318,45 +332,59 @@ def video_util_prepare_video_records(
 def video_util_get_videos_from_folder(
     folder_path: str, recursive: bool = True
 ) -> List[str]:
-    """Get all video files from a folder.
+    """Get video files from a folder.
 
-    Args:
-        folder_path: Path to the folder to scan
-        recursive: If True, scan subfolders recursively. If False, only scan direct children.
-
-    Returns:
-        List of video file paths
+    Filesystem errors are propagated so an incomplete scan cannot be
+    mistaken for a successful empty scan.
     """
     video_files = []
 
     if recursive:
-        for root, _, files in os.walk(folder_path):
+
+        def raise_walk_error(error):
+            raise error
+
+        for root, _, files in os.walk(
+            folder_path,
+            onerror=raise_walk_error,
+        ):
             for file in files:
                 file_path = os.path.join(root, file)
-                if video_util_is_valid_video(file_path):
+
+                file_stat = os.stat(file_path)
+
+                if stat.S_ISREG(file_stat.st_mode) and video_util_is_valid_video(
+                    file_path
+                ):
                     video_files.append(file_path)
+
     else:
-        try:
-            for file in os.listdir(folder_path):
-                file_path = os.path.join(folder_path, file)
-                if os.path.isfile(file_path) and video_util_is_valid_video(file_path):
-                    video_files.append(file_path)
-        except OSError as e:
-            logger.error(f"Error reading folder {folder_path}: {e}")
+        for file in os.listdir(folder_path):
+            file_path = os.path.join(folder_path, file)
+
+            file_stat = os.stat(file_path)
+
+            if stat.S_ISREG(file_stat.st_mode) and video_util_is_valid_video(file_path):
+                video_files.append(file_path)
 
     return video_files
 
 
 def video_util_is_valid_video(file_path: str) -> bool:
-    """Check extension and non-empty size. No decode check here — thumbnail
-    generation is the de facto decoder probe and its failure is non-fatal."""
+    """Check video extension and non-empty file size."""
     if Path(file_path).suffix.lower() not in VIDEO_EXTENSIONS:
         return False
 
     try:
         return os.path.getsize(file_path) > 0
-    except OSError:
+
+    except FileNotFoundError:
+        # A missing file is not a valid video.
         return False
+
+    except OSError:
+        # Permission and other filesystem errors must propagate.
+        raise
 
 
 def video_util_generate_thumbnail(

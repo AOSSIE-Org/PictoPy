@@ -384,21 +384,25 @@ def db_disable_ai_tagging_batch(folder_ids: List[FolderId]) -> int:
 
 
 def db_get_folder_ids_by_path_prefix(root_path: str) -> List[FolderIdPath]:
-    """Get all folder IDs and paths whose path starts with the given root path."""
+    """Get only the root folder and its actual descendants."""
+    root_path = os.path.normcase(os.path.abspath(root_path))
     conn = sqlite3.connect(DATABASE_PATH)
     cursor = conn.cursor()
 
     try:
-        # Use path LIKE with wildcard to match all subfolders
-        cursor.execute(
-            """
-            SELECT folder_id, folder_path FROM folders 
-            WHERE folder_path LIKE ? || '%'
-        """,
-            (root_path,),
-        )
+        cursor.execute("SELECT folder_id, folder_path FROM folders")
+        rows = cursor.fetchall()
 
-        return cursor.fetchall()
+        matching_rows = []
+        for folder_id, folder_path in rows:
+            candidate = os.path.normcase(os.path.abspath(folder_path))
+            try:
+                if os.path.commonpath([root_path, candidate]) == root_path:
+                    matching_rows.append((folder_id, folder_path))
+            except ValueError:
+                continue
+
+        return matching_rows
     finally:
         conn.close()
 

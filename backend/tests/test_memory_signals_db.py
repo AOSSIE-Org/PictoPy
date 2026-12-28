@@ -1007,6 +1007,7 @@ class TestCurationHook:
                     "image_util_process_folder_images",
                     "video_util_process_folder_videos",
                     "API_util_restart_sync_microservice_watcher",
+                    "db_update_folder_indexing_status",
                 ),
             ),
         ],
@@ -1066,6 +1067,7 @@ class TestCurationHook:
                 "image_util_process_folder_images",
                 "video_util_process_folder_videos",
                 "API_util_restart_sync_microservice_watcher",
+                "db_update_folder_indexing_status",
                 *AI_PIPELINE_STEPS[1:],
             ):
                 stack.enter_context(
@@ -1087,3 +1089,54 @@ class TestCurationHook:
         assert order.index("semantic_util_score_images") < order.index(
             "curate:sync_folder"
         )
+
+    def test_clustering_failure_does_not_interrupt_completed_folder_scan(self):
+        """A post-scan clustering failure must not undo successful indexing."""
+        status_updates = []
+
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(folders, "db_set_tagging_completed"))
+            stack.enter_context(
+                patch.object(
+                    folders,
+                    "image_util_process_folder_images",
+                    return_value=True,
+                )
+            )
+            stack.enter_context(
+                patch.object(
+                    folders,
+                    "video_util_process_folder_videos",
+                    return_value=True,
+                )
+            )
+            stack.enter_context(
+                patch.object(
+                    folders,
+                    "db_update_folder_indexing_status",
+                    side_effect=lambda folder_id, status: status_updates.append(
+                        (folder_id, status)
+                    ),
+                )
+            )
+            stack.enter_context(
+                patch.object(folders, "image_util_process_untagged_images")
+            )
+            stack.enter_context(
+                patch.object(
+                    folders,
+                    "cluster_util_face_clusters_sync",
+                    side_effect=RuntimeError("clustering failed"),
+                )
+            )
+            stack.enter_context(
+                patch.object(folders, "API_util_restart_sync_microservice_watcher")
+            )
+
+            result = folders.post_sync_folder_sequence("/photos", "f-1", [])
+
+        assert result is False
+        assert status_updates == [
+            ("f-1", folders.INDEXING_IN_PROGRESS),
+            ("f-1", folders.INDEXING_COMPLETED),
+        ]
