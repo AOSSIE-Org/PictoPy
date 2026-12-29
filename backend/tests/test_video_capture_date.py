@@ -250,3 +250,12 @@ class TestVideoDateResolution:
         write_video(video, meta([QUICKTIME_CREATION_KEY], 1, self.QUICKTIME))
         records = video_util_prepare_video_records([str(video)], {str(tmp_path): 1})
         assert records[0]["captured_at"] == "2025-08-07T13:02:02"
+
+
+def test_video_capture_date_reads_moov_udta_meta(video):
+    """QuickTime creationdate stored under moov/udta/meta (e.g. ffmpeg) is extracted."""
+    udta = box(b"udta", meta([QUICKTIME_CREATION_KEY], 1, b"2025-08-07T13:02:02+0530", iso_style=True))
+    path = write_video(video, udta)
+    recorded, file_created = video_capture_date_candidates(path)
+    assert recorded == "2025-08-07T13:02:02"
+    assert file_created is None

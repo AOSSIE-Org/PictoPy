@@ -200,6 +200,12 @@ def video_capture_date_candidates(
             file_created = _mvhd_creation_time(handle, moov)
             meta = _find(handle, b"meta", *moov)
             recorded = _quicktime_creation_date(handle, meta) if meta else None
+            if recorded is None:
+                udta = _find(handle, b"udta", *moov)
+                if udta:
+                    udta_meta = _find(handle, b"meta", *udta)
+                    if udta_meta:
+                        recorded = _quicktime_creation_date(handle, udta_meta)
             return recorded, file_created
     except (OSError, ValueError, struct.error):
         logger.debug("Container date lookup failed for %s", video_path, exc_info=True)
