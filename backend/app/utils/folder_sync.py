@@ -18,13 +18,15 @@ from app.utils.folders import (
 logger = get_logger(__name__)
 
 
-def folder_util_record_modified_time(folder_id: str, folder_path: str) -> None:
-    """Note that the folder's subfolders match the database as of now."""
+def folder_util_get_modified_time(folder_path: str) -> Optional[int]:
+    """
+    Read a folder's modified time. Read it before listing the folder, so that a
+    subfolder created after the listing still makes the stored time differ.
+    """
     try:
-        modified_time = int(os.path.getmtime(folder_path))
+        return int(os.path.getmtime(folder_path))
     except OSError:
-        return
-    db_update_folder_modified_time(folder_id, modified_time)
+        return None
 
 
 def folder_util_sync_tracked_folders() -> List[Tuple[str, str, bool]]:
@@ -64,8 +66,8 @@ def folder_util_sync_tracked_folders() -> List[Tuple[str, str, bool]]:
             continue
 
         try:
-            is_empty = not os.listdir(folder_path)
             modified = int(os.path.getmtime(folder_path))
+            is_empty = not os.listdir(folder_path)
         except OSError as e:
             logger.warning(f"Not syncing unavailable folder {folder_path}: {e}")
             continue
@@ -88,7 +90,9 @@ def folder_util_sync_tracked_folders() -> List[Tuple[str, str, bool]]:
             }
             _, added = folder_util_add_multiple_folder_trees(new_folders, folder_id)
             to_rescan.extend((path, added_id, False) for added_id, path in added)
-            folder_util_record_modified_time(folder_id, folder_path)
+            # Left as it was after a failure, so the next startup tries again.
+            if new_folders <= {path for _, path in added}:
+                db_update_folder_modified_time(folder_id, modified)
         to_rescan.append((folder_path, folder_id, False))
 
     return to_rescan

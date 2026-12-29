@@ -4,9 +4,11 @@ from typing import List, Tuple
 
 from fastapi import HTTPException, status
 from app.database.folders import (
+    FolderMap,
     db_insert_folders_batch,
     db_update_parent_ids_for_subtree,
     db_delete_folders_batch,
+    db_get_folder_ids_by_paths,
 )
 from app.schemas.folders import ErrorResponse
 from app.logging.setup_logging import get_logger
@@ -23,7 +25,7 @@ def folder_util_add_folder_tree(
     Returns the root folder's UUID and the folder map (containing folder_id and parent_id).
     """
     folders_data = []
-    folder_map = {}  # Maps path to (folder_id, parent_id)
+    folder_map: FolderMap = {}  # Maps path to (folder_id, parent_id)
 
     for dirpath, dirnames, _ in os.walk(root_path, topdown=True):
         dirpath = os.path.abspath(dirpath)
@@ -161,6 +163,18 @@ def folder_util_add_multiple_folder_trees(
                 AI_Tagging=False,  # Default to False for new folders
                 taggingCompleted=False,
             )
+
+            # Another sync can add the same folders first. Its rows are then the
+            # stored ones, so use their IDs instead of the ones made here.
+            stored_ids = db_get_folder_ids_by_paths(list(folder_map))
+            folder_map = {
+                path: (
+                    stored_ids[path],
+                    stored_ids.get(os.path.dirname(path), parent_folder_id),
+                )
+                for path in folder_map
+                if path in stored_ids
+            }
 
             # Update parent IDs for the new folder tree
             db_update_parent_ids_for_subtree(folder_path, folder_map)

@@ -1,5 +1,6 @@
 import os
 import shutil
+import sqlite3
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -11,19 +12,21 @@ from app.database.folders import (
     INDEXING_INTERRUPTED,
     db_create_folders_table,
     db_delete_folder,
+    db_get_all_folder_details,
     db_get_all_folder_ids,
     db_update_folder_indexing_status,
+    db_update_folder_modified_time,
     db_update_parent_ids_for_subtree,
 )
 from app.database.images import db_create_images_table, db_get_images_by_folder_ids
 from app.database.videos import db_create_videos_table, db_get_videos_by_folder_ids
 from app.database.yolo_mapping import db_create_YOLO_classes_table
 from app.routes.folders import post_folder_add_sequence, post_startup_sync_sequence
-from app.utils.folder_sync import (
-    folder_util_record_modified_time,
-    folder_util_sync_tracked_folders,
+from app.utils.folder_sync import folder_util_sync_tracked_folders
+from app.utils.folders import (
+    folder_util_add_folder_tree,
+    folder_util_add_multiple_folder_trees,
 )
-from app.utils.folders import folder_util_add_folder_tree
 from main import app
 
 
@@ -122,7 +125,7 @@ class TestStartupSync:
     def test_a_removed_subfolder_does_not_return(self, library):
         # The folder last changed while the app was open, and was synced then.
         os.utime(library.root, (0, 0))
-        folder_util_record_modified_time(library.root_id, str(library.root))
+        db_update_folder_modified_time(library.root_id, 0)
         db_delete_folder(str(library.root / "Old"))
 
         assert post_startup_sync_sequence()
@@ -167,3 +170,58 @@ class TestStartupSync:
 
         assert _photo_names() == {"photo.jpg", "old.jpg"}
         assert len(db_get_videos_by_folder_ids([library.root_id])) == 1
+
+    def test_two_syncs_adding_the_same_folder(self, library):
+        trip = library.root / "Trip"
+        (trip / "Day 1").mkdir(parents=True)
+        _save_photo(trip / "Day 1" / "trip.jpg")
+        os.utime(library.root, (0, 0))
+
+        def add_second(**kwargs):
+            # The other sync stored the same folders, but has not linked them yet.
+            folder_util_add_folder_tree(**kwargs)
+            return folder_util_add_folder_tree(**kwargs)
+
+        with patch(
+            "app.utils.folders.folder_util_add_folder_tree", side_effect=add_second
+        ):
+            assert post_startup_sync_sequence()
+
+        folders = {row[1]: row for row in db_get_all_folder_details()}
+        assert folders[str(trip)][2] == library.root_id
+        assert folders[str(trip / "Day 1")][2] == folders[str(trip)][0]
+        assert _photo_names() == {"photo.jpg", "old.jpg", "trip.jpg"}
+
+    def test_a_subfolder_created_during_the_sync(self, library):
+        (library.root / "Trip").mkdir()
+        os.utime(library.root, (0, 0))
+
+        def create_another(new_folders, parent_id):
+            (library.root / "Late").mkdir()
+            _save_photo(library.root / "Late" / "late.jpg")
+            os.utime(library.root, (10, 10))
+            return folder_util_add_multiple_folder_trees(new_folders, parent_id)
+
+        with patch(
+            "app.utils.folder_sync.folder_util_add_multiple_folder_trees",
+            side_effect=create_another,
+        ):
+            assert post_startup_sync_sequence()
+        assert post_startup_sync_sequence()
+
+        assert _photo_names() == {"photo.jpg", "old.jpg", "late.jpg"}
+
+    def test_a_subfolder_that_failed_to_import_is_tried_again(self, library):
+        (library.root / "Trip").mkdir()
+        _save_photo(library.root / "Trip" / "trip.jpg")
+        os.utime(library.root, (0, 0))
+
+        with patch(
+            "app.utils.folders.db_insert_folders_batch",
+            side_effect=sqlite3.OperationalError("database is locked"),
+        ):
+            assert post_startup_sync_sequence()
+        assert _photo_names() == {"photo.jpg", "old.jpg"}
+
+        assert post_startup_sync_sequence()
+        assert _photo_names() == {"photo.jpg", "old.jpg", "trip.jpg"}

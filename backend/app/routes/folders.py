@@ -21,6 +21,7 @@ from app.database.folders import (
     db_get_folder_ids_by_path_prefix,
     db_set_tagging_completed,
     db_update_folder_indexing_status,
+    db_update_folder_modified_time,
     db_update_parent_ids_for_subtree,
 )
 from app.logging.setup_logging import get_logger
@@ -49,7 +50,7 @@ from app.utils.face_clusters import (
     cluster_util_face_clusters_sync,
 )
 from app.utils.folder_sync import (
-    folder_util_record_modified_time,
+    folder_util_get_modified_time,
     folder_util_sync_tracked_folders,
 )
 from app.utils.folders import (
@@ -544,6 +545,7 @@ def sync_folder(request: SyncFolderRequest, app_state: State = Depends(get_state
     """Sync a folder by comparing filesystem folders with database entries and removing extra DB entries."""
     try:
         # Step 1: Get current state from both sources
+        modified_time = folder_util_get_modified_time(request.folder_path)
         db_child_folders = db_get_direct_child_folders(request.folder_id)
         filesystem_folders = folder_util_get_filesystem_direct_child_folders(
             request.folder_path
@@ -568,7 +570,9 @@ def sync_folder(request: SyncFolderRequest, app_state: State = Depends(get_state
         added_folders = [
             folder_path for folder_id, folder_path in added_folders_with_ids
         ]
-        folder_util_record_modified_time(request.folder_id, request.folder_path)
+        # Left as it was after a failure, so the next startup tries again.
+        if modified_time is not None and folders_to_add <= set(added_folders):
+            db_update_folder_modified_time(request.folder_id, modified_time)
 
         executor: ProcessPoolExecutor = app_state.executor
         executor.submit(
