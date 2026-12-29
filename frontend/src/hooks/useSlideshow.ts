@@ -13,7 +13,10 @@ export const useSlideshow = (
     onLoopToStart,
     currentIndex,
   });
-  slideshowStateRef.current = { onNextImage, onLoopToStart, currentIndex };
+
+  useEffect(() => {
+    slideshowStateRef.current = { onNextImage, onLoopToStart, currentIndex };
+  }, [onNextImage, onLoopToStart, currentIndex]);
 
   useEffect(() => {
     let slideshowInterval: NodeJS.Timeout | null = null;
@@ -41,7 +44,7 @@ export const useSlideshow = (
         clearInterval(slideshowInterval);
       }
     };
-  }, [isSlideshowActive, isPaused, totalImages]);
+  }, [isSlideshowActive, isPaused, totalImages, currentIndex]);
 
   const toggleSlideshow = useCallback(() => {
     setIsSlideshowActive((prev) => !prev);

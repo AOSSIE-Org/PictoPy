@@ -59,7 +59,7 @@ describe('useSlideshow', () => {
     });
 
     act(() => {
-      jest.advanceTimersByTime(1999);
+      jest.advanceTimersByTime(2999);
     });
 
     expect(latestLoopToStart).not.toHaveBeenCalled();
