@@ -489,6 +489,18 @@ def db_get_all_folder_details() -> (
         conn.close()
 
 
+def db_update_folder_modified_time(folder_id: FolderId, modified_time: int) -> None:
+    conn = sqlite3.connect(DATABASE_PATH)
+    try:
+        conn.execute(
+            "UPDATE folders SET last_modified_time = ? WHERE folder_id = ?",
+            (modified_time, folder_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def db_get_direct_child_folders(parent_folder_id: str) -> List[Tuple[str, str]]:
     """
     Get all direct child folders (not subfolders) for a given parent folder.

@@ -6,11 +6,25 @@ from app.database.folders import (
     INDEXING_INTERRUPTED,
     INDEXING_NOT_STARTED,
     db_get_all_folder_details,
+    db_update_folder_modified_time,
 )
 from app.logging.setup_logging import get_logger
-from app.utils.folders import folder_util_delete_obsolete_folders
+from app.utils.folders import (
+    folder_util_add_multiple_folder_trees,
+    folder_util_delete_obsolete_folders,
+    folder_util_get_filesystem_direct_child_folders,
+)
 
 logger = get_logger(__name__)
+
+
+def folder_util_record_modified_time(folder_id: str, folder_path: str) -> None:
+    """Note that the folder's subfolders match the database as of now."""
+    try:
+        modified_time = int(os.path.getmtime(folder_path))
+    except OSError:
+        return
+    db_update_folder_modified_time(folder_id, modified_time)
 
 
 def folder_util_sync_tracked_folders() -> List[Tuple[str, str, bool]]:
@@ -24,6 +38,7 @@ def folder_util_sync_tracked_folders() -> List[Tuple[str, str, bool]]:
         left out so that a rescan cannot mistake their photos for deleted.
     """
     folders = {row[0]: row for row in db_get_all_folder_details()}
+    known_paths = {os.path.normcase(row[1]) for row in folders.values()}
     children: Dict[Optional[str], List[Tuple[str, str]]] = {}
     for folder_id, folder_path, parent_id, *_ in folders.values():
         children.setdefault(parent_id, []).append((folder_id, folder_path))
@@ -39,12 +54,13 @@ def folder_util_sync_tracked_folders() -> List[Tuple[str, str, bool]]:
 
     to_rescan: List[Tuple[str, str, bool]] = []
     for folder_id, row in folders.items():
-        _, folder_path, parent_id, *_ = row
+        _, folder_path, parent_id, last_modified, *_ = row
         if os.path.join(os.path.normcase(folder_path), "").startswith(unfinished):
             continue
 
         try:
             is_empty = not os.listdir(folder_path)
+            modified = int(os.path.getmtime(folder_path))
         except OSError as e:
             logger.warning(f"Not syncing unavailable folder {folder_path}: {e}")
             continue
@@ -57,6 +73,17 @@ def folder_util_sync_tracked_folders() -> List[Tuple[str, str, bool]]:
         folder_util_delete_obsolete_folders(
             subfolders, {path for _, path in subfolders if not os.path.lexists(path)}
         )
+        # Only a changed folder can hold a new subfolder. Without this check, a
+        # subfolder the user removed from the library would return every time.
+        if modified != last_modified:
+            new_folders = {
+                path
+                for path in folder_util_get_filesystem_direct_child_folders(folder_path)
+                if os.path.normcase(path) not in known_paths
+            }
+            _, added = folder_util_add_multiple_folder_trees(new_folders, folder_id)
+            to_rescan.extend((path, added_id, False) for added_id, path in added)
+            folder_util_record_modified_time(folder_id, folder_path)
         to_rescan.append((folder_path, folder_id, False))
 
     return to_rescan

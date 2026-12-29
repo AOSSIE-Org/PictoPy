@@ -45,7 +45,10 @@ from app.utils.face_clusters import (
     cluster_util_attach_keyframe_faces,
     cluster_util_face_clusters_sync,
 )
-from app.utils.folder_sync import folder_util_sync_tracked_folders
+from app.utils.folder_sync import (
+    folder_util_record_modified_time,
+    folder_util_sync_tracked_folders,
+)
 from app.utils.folders import (
     folder_util_add_folder_tree,
     folder_util_add_multiple_folder_trees,
@@ -551,6 +554,7 @@ def sync_folder(request: SyncFolderRequest, app_state: State = Depends(get_state
         added_folders = [
             folder_path for folder_id, folder_path in added_folders_with_ids
         ]
+        folder_util_record_modified_time(request.folder_id, request.folder_path)
 
         executor: ProcessPoolExecutor = app_state.executor
         executor.submit(

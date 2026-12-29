@@ -9,6 +9,7 @@ from PIL import Image
 from app.database.folders import (
     INDEXING_INTERRUPTED,
     db_create_folders_table,
+    db_delete_folder,
     db_get_all_folder_ids,
     db_update_folder_indexing_status,
     db_update_parent_ids_for_subtree,
@@ -17,6 +18,7 @@ from app.database.images import db_create_images_table, db_get_images_by_folder_
 from app.database.videos import db_create_videos_table
 from app.database.yolo_mapping import db_create_YOLO_classes_table
 from app.routes.folders import post_folder_add_sequence, post_startup_sync_sequence
+from app.utils.folder_sync import folder_util_record_modified_time
 from app.utils.folders import folder_util_add_folder_tree
 
 
@@ -102,3 +104,22 @@ class TestStartupSync:
 
         assert _photo_names() == {"photo.jpg"}
         assert db_get_all_folder_ids() == [library.root_id]
+
+    def test_an_added_subfolder(self, library):
+        (library.root / "Trip" / "Day 1").mkdir(parents=True)
+        _save_photo(library.root / "Trip" / "Day 1" / "trip.jpg")
+        os.utime(library.root, (0, 0))  # stored times are whole seconds
+
+        assert post_startup_sync_sequence()
+
+        assert _photo_names() == {"photo.jpg", "old.jpg", "trip.jpg"}
+
+    def test_a_removed_subfolder_does_not_return(self, library):
+        # The folder last changed while the app was open, and was synced then.
+        os.utime(library.root, (0, 0))
+        folder_util_record_modified_time(library.root_id, str(library.root))
+        db_delete_folder(str(library.root / "Old"))
+
+        assert post_startup_sync_sequence()
+
+        assert _photo_names() == {"photo.jpg"}
