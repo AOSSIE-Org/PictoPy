@@ -3417,6 +3417,7 @@
             "anyOf": [
               {
                 "type": "integer",
+                "maximum": 525600.0,
                 "exclusiveMinimum": 0.0
               },
               {
