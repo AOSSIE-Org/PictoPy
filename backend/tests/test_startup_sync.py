@@ -17,6 +17,7 @@ from app.database.folders import (
     db_delete_folder,
     db_get_all_folder_details,
     db_get_all_folder_ids,
+    db_get_folder_ids_by_paths,
     db_update_folder_indexing_status,
     db_update_folder_modified_time,
     db_update_parent_ids_for_subtree,
@@ -212,6 +213,25 @@ class TestStartupSync:
         folders = {row[1]: row for row in db_get_all_folder_details()}
         assert folders[str(trip)][2] == library.root_id
         assert folders[str(trip / "Day 1")][2] == folders[str(trip)][0]
+        assert _photo_names() == {"photo.jpg", "old.jpg", "trip.jpg"}
+
+    def test_a_large_new_folder_is_looked_up_in_chunks(
+        self, library: SimpleNamespace
+    ) -> None:
+        (library.root / "Trip" / "Day 1").mkdir(parents=True)
+        _save_photo(library.root / "Trip" / "Day 1" / "trip.jpg")
+        os.utime(library.root, (0, 0))
+
+        with (
+            patch("app.utils.folders.SQLITE_ID_CHUNK", 1),
+            patch(
+                "app.utils.folders.db_get_folder_ids_by_paths",
+                wraps=db_get_folder_ids_by_paths,
+            ) as lookup,
+        ):
+            assert post_startup_sync_sequence()
+
+        assert [len(call.args[0]) for call in lookup.call_args_list] == [1, 1]
         assert _photo_names() == {"photo.jpg", "old.jpg", "trip.jpg"}
 
     def test_a_subfolder_created_during_the_sync(
