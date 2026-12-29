@@ -6,8 +6,10 @@ import pytest
 from PIL import Image
 
 from app.database.folders import (
+    INDEXING_INTERRUPTED,
     db_create_folders_table,
     db_get_all_folder_ids,
+    db_update_folder_indexing_status,
     db_update_parent_ids_for_subtree,
 )
 from app.database.images import db_create_images_table, db_get_images_by_folder_ids
@@ -79,5 +81,15 @@ class TestStartupSync:
     def test_a_folder_that_cannot_be_read_keeps_its_photos(self, library):
         with patch("app.utils.folder_sync.os.listdir", side_effect=PermissionError):
             assert post_startup_sync_sequence()
+
+        assert _photo_names() == {"photo.jpg", "old.jpg"}
+
+    def test_an_interrupted_import_is_left_alone(self, library):
+        db_update_folder_indexing_status(library.root_id, INDEXING_INTERRUPTED)
+        _save_photo(library.root / "new.jpg")
+        # Restarting that import covers its subfolders too, finished or not.
+        _save_photo(library.root / "Old" / "new-in-subfolder.jpg")
+
+        assert post_startup_sync_sequence()
 
         assert _photo_names() == {"photo.jpg", "old.jpg"}
