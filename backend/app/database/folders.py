@@ -29,6 +29,12 @@ INDEXING_STATUSES = (
 )
 
 
+def _connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(DATABASE_PATH)
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
 def db_create_folders_table() -> None:
     conn = None
     try:
@@ -490,7 +496,7 @@ def db_get_all_folder_details() -> (
 
 
 def db_update_folder_modified_time(folder_id: FolderId, modified_time: int) -> None:
-    conn = sqlite3.connect(DATABASE_PATH)
+    conn = _connect()
     try:
         conn.execute(
             "UPDATE folders SET last_modified_time = ? WHERE folder_id = ?",

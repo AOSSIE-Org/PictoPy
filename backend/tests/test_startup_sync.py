@@ -1,7 +1,9 @@
 import os
 import shutil
 import sqlite3
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, Iterator, List, Tuple
 from unittest.mock import patch
 
 import pytest
@@ -10,6 +12,7 @@ from PIL import Image
 
 from app.database.folders import (
     INDEXING_INTERRUPTED,
+    FolderMap,
     db_create_folders_table,
     db_delete_folder,
     db_get_all_folder_details,
@@ -31,7 +34,9 @@ from main import app
 
 
 @pytest.fixture
-def library(tmp_path, monkeypatch):
+def library(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[SimpleNamespace]:
     """A library with one imported folder: photo.jpg and Old/old.jpg."""
     db_path = str(tmp_path / "test.db")
     for module in ("folders", "images", "videos", "yolo_mapping"):
@@ -63,11 +68,11 @@ def library(tmp_path, monkeypatch):
         )
 
 
-def _save_photo(path) -> None:
+def _save_photo(path: Path) -> None:
     Image.new("RGB", (8, 8)).save(path)
 
 
-def _photo_names() -> set:
+def _photo_names() -> set[str]:
     images = db_get_images_by_folder_ids(db_get_all_folder_ids())
     return {os.path.basename(path) for _, path, _ in images}
 
@@ -75,7 +80,7 @@ def _photo_names() -> set:
 class TestStartupSync:
     """What changed on disk while the app was closed is picked up at startup."""
 
-    def test_added_and_deleted_photos(self, library):
+    def test_added_and_deleted_photos(self, library: SimpleNamespace) -> None:
         _save_photo(library.root / "new.jpg")
         (library.root / "photo.jpg").unlink()
 
@@ -84,7 +89,9 @@ class TestStartupSync:
         assert _photo_names() == {"new.jpg", "old.jpg"}
         library.tagging.assert_called_once()
 
-    def test_an_unplugged_drive_keeps_its_photos(self, library, tmp_path):
+    def test_an_unplugged_drive_keeps_its_photos(
+        self, library: SimpleNamespace, tmp_path: Path
+    ) -> None:
         library.root.rename(tmp_path / "unplugged")
         assert post_startup_sync_sequence()
         assert _photo_names() == {"photo.jpg", "old.jpg"}
@@ -94,13 +101,17 @@ class TestStartupSync:
         assert post_startup_sync_sequence()
         assert _photo_names() == {"photo.jpg", "old.jpg"}
 
-    def test_a_folder_that_cannot_be_read_keeps_its_photos(self, library):
+    def test_a_folder_that_cannot_be_read_keeps_its_photos(
+        self, library: SimpleNamespace
+    ) -> None:
         with patch("app.utils.folder_sync.os.listdir", side_effect=PermissionError):
             assert post_startup_sync_sequence()
 
         assert _photo_names() == {"photo.jpg", "old.jpg"}
 
-    def test_an_interrupted_import_is_left_alone(self, library):
+    def test_an_interrupted_import_is_left_alone(
+        self, library: SimpleNamespace
+    ) -> None:
         db_update_folder_indexing_status(library.root_id, INDEXING_INTERRUPTED)
         _save_photo(library.root / "new.jpg")
         # Restarting that import covers its subfolders too, finished or not.
@@ -110,7 +121,7 @@ class TestStartupSync:
 
         assert _photo_names() == {"photo.jpg", "old.jpg"}
 
-    def test_a_deleted_subfolder(self, library):
+    def test_a_deleted_subfolder(self, library: SimpleNamespace) -> None:
         shutil.rmtree(library.root / "Old")
 
         assert post_startup_sync_sequence()
@@ -118,7 +129,7 @@ class TestStartupSync:
         assert _photo_names() == {"photo.jpg"}
         assert db_get_all_folder_ids() == [library.root_id]
 
-    def test_an_added_subfolder(self, library):
+    def test_an_added_subfolder(self, library: SimpleNamespace) -> None:
         (library.root / "Trip" / "Day 1").mkdir(parents=True)
         _save_photo(library.root / "Trip" / "Day 1" / "trip.jpg")
         os.utime(library.root, (0, 0))  # stored times are whole seconds
@@ -127,7 +138,9 @@ class TestStartupSync:
 
         assert _photo_names() == {"photo.jpg", "old.jpg", "trip.jpg"}
 
-    def test_a_removed_subfolder_does_not_return(self, library):
+    def test_a_removed_subfolder_does_not_return(
+        self, library: SimpleNamespace
+    ) -> None:
         # The folder last changed while the app was open, and was synced then.
         os.utime(library.root, (0, 0))
         db_update_folder_modified_time(library.root_id, 0)
@@ -137,18 +150,20 @@ class TestStartupSync:
 
         assert _photo_names() == {"photo.jpg"}
 
-    def test_nothing_changed_starts_no_ai_pass(self, library):
+    def test_nothing_changed_starts_no_ai_pass(self, library: SimpleNamespace) -> None:
         assert post_startup_sync_sequence()
 
         library.tagging.assert_not_called()
 
-    def test_runs_when_the_app_starts(self):
+    def test_runs_when_the_app_starts(self) -> None:
         with patch("main.ProcessPoolExecutor") as pool, TestClient(app):
             submitted = [call.args[0] for call in pool.return_value.submit.mock_calls]
 
         assert post_startup_sync_sequence in submitted
 
-    def test_a_folder_that_cannot_be_entered_keeps_its_photos(self, library):
+    def test_a_folder_that_cannot_be_entered_keeps_its_photos(
+        self, library: SimpleNamespace
+    ) -> None:
         # Read without traversal access: the names are listed, but none exists.
         with (
             patch("app.utils.folder_sync.os.access", return_value=False),
@@ -158,11 +173,13 @@ class TestStartupSync:
 
         assert _photo_names() == {"photo.jpg", "old.jpg"}
 
-    def test_a_drive_unplugged_during_the_scan_keeps_its_media(self, library, tmp_path):
+    def test_a_drive_unplugged_during_the_scan_keeps_its_media(
+        self, library: SimpleNamespace, tmp_path: Path
+    ) -> None:
         (library.root / "clip.mp4").write_bytes(b"not decoded here")
         assert post_startup_sync_sequence()
 
-        def unplug_after_the_check():
+        def unplug_after_the_check() -> List[Tuple[str, str, bool]]:
             folder_data = folder_util_sync_tracked_folders()
             library.root.rename(tmp_path / "unplugged")
             return folder_data
@@ -176,13 +193,13 @@ class TestStartupSync:
         assert _photo_names() == {"photo.jpg", "old.jpg"}
         assert len(db_get_videos_by_folder_ids([library.root_id])) == 1
 
-    def test_two_syncs_adding_the_same_folder(self, library):
+    def test_two_syncs_adding_the_same_folder(self, library: SimpleNamespace) -> None:
         trip = library.root / "Trip"
         (trip / "Day 1").mkdir(parents=True)
         _save_photo(trip / "Day 1" / "trip.jpg")
         os.utime(library.root, (0, 0))
 
-        def add_second(**kwargs):
+        def add_second(**kwargs: Any) -> Tuple[str, FolderMap]:
             # The other sync stored the same folders, but has not linked them yet.
             folder_util_add_folder_tree(**kwargs)
             return folder_util_add_folder_tree(**kwargs)
@@ -197,11 +214,15 @@ class TestStartupSync:
         assert folders[str(trip / "Day 1")][2] == folders[str(trip)][0]
         assert _photo_names() == {"photo.jpg", "old.jpg", "trip.jpg"}
 
-    def test_a_subfolder_created_during_the_sync(self, library):
+    def test_a_subfolder_created_during_the_sync(
+        self, library: SimpleNamespace
+    ) -> None:
         (library.root / "Trip").mkdir()
         os.utime(library.root, (0, 0))
 
-        def create_another(new_folders, parent_id):
+        def create_another(
+            new_folders: set[str], parent_id: str
+        ) -> Tuple[int, List[Tuple[str, str]]]:
             (library.root / "Late").mkdir()
             _save_photo(library.root / "Late" / "late.jpg")
             os.utime(library.root, (10, 10))
@@ -216,7 +237,9 @@ class TestStartupSync:
 
         assert _photo_names() == {"photo.jpg", "old.jpg", "late.jpg"}
 
-    def test_a_subfolder_that_failed_to_import_is_tried_again(self, library):
+    def test_a_subfolder_that_failed_to_import_is_tried_again(
+        self, library: SimpleNamespace
+    ) -> None:
         (library.root / "Trip").mkdir()
         _save_photo(library.root / "Trip" / "trip.jpg")
         os.utime(library.root, (0, 0))
@@ -231,7 +254,9 @@ class TestStartupSync:
         assert post_startup_sync_sequence()
         assert _photo_names() == {"photo.jpg", "old.jpg", "trip.jpg"}
 
-    def test_an_empty_new_subfolder_only_restarts_the_watcher(self, library):
+    def test_an_empty_new_subfolder_only_restarts_the_watcher(
+        self, library: SimpleNamespace
+    ) -> None:
         (library.root / "Trip").mkdir()
         os.utime(library.root, (0, 0))
 
@@ -241,7 +266,9 @@ class TestStartupSync:
         library.tagging.assert_not_called()
 
     @pytest.mark.parametrize("kind", ["image", "video"])
-    def test_a_failed_scan_is_reported(self, library, kind):
+    def test_a_failed_scan_is_reported(
+        self, library: SimpleNamespace, kind: str
+    ) -> None:
         with patch(
             f"app.routes.folders.{kind}_util_process_folder_{kind}s",
             return_value=False,
