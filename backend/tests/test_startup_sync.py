@@ -1,4 +1,5 @@
 import os
+import shutil
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -93,3 +94,11 @@ class TestStartupSync:
         assert post_startup_sync_sequence()
 
         assert _photo_names() == {"photo.jpg", "old.jpg"}
+
+    def test_a_deleted_subfolder(self, library):
+        shutil.rmtree(library.root / "Old")
+
+        assert post_startup_sync_sequence()
+
+        assert _photo_names() == {"photo.jpg"}
+        assert db_get_all_folder_ids() == [library.root_id]
