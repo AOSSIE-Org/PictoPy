@@ -711,27 +711,47 @@ def video_util_extract_video_frames(
 
 
 def video_util_aggregate_frame_classes(
-    frame_class_ids: List[List[int]], min_support: int
+    frame_class_ids: List[List[int]],
+    min_support: int,
+    frame_scores: Optional[List[Optional[Dict[int, float]]]] = None,
+    single_frame_min_confidence: float = 0.6,
 ) -> List[Tuple[int, int]]:
     """Roll per-frame detections up to video-level (class_id, frame_count).
 
     A class is only kept if it was seen in enough frames -- one detection in
     one unlucky keyframe describes the frame, not the video. Videos too short
-    to have that many frames fall back to a support of 1.
+    to have that many frames fall back to a support of 1, requiring a stricter
+    confidence when per-frame scores are available.
     """
     if not frame_class_ids:
         return []
 
     counts: Dict[int, int] = {}
-    for class_ids in frame_class_ids:
+    max_scores: Dict[int, float] = {}
+    for idx, class_ids in enumerate(frame_class_ids):
+        scores = frame_scores[idx] if frame_scores and idx < len(frame_scores) else None
         for class_id in set(class_ids or []):
             counts[class_id] = counts.get(class_id, 0) + 1
+            if scores and class_id in scores:
+                score = scores[class_id]
+                if score > max_scores.get(class_id, -1.0):
+                    max_scores[class_id] = score
 
     required = min_support if len(frame_class_ids) >= min_support + 1 else 1
-    return sorted(
-        ((class_id, count) for class_id, count in counts.items() if count >= required),
-        key=lambda pair: (-pair[1], pair[0]),
-    )
+    results: List[Tuple[int, int]] = []
+    for class_id, count in counts.items():
+        if count < required:
+            continue
+        if (
+            count == 1
+            and required == 1
+            and frame_scores is not None
+            and class_id in max_scores
+            and max_scores[class_id] < single_frame_min_confidence
+        ):
+            continue
+        results.append((class_id, count))
+    return sorted(results, key=lambda pair: (-pair[1], pair[0]))
 
 
 class VideoFace(TypedDict):
@@ -1027,6 +1047,7 @@ def video_util_process_untagged_videos() -> bool:
         VIDEO_FACE_DEDUPE_THRESHOLD,
         VIDEO_MAX_FACES_PER_VIDEO,
         VIDEO_TAG_MIN_FRAME_SUPPORT,
+        VIDEO_TAG_SINGLE_FRAME_CONFIDENCE,
     )
     from app.database.faces import db_insert_face_embeddings
     from app.database.video_frames import (
@@ -1077,10 +1098,27 @@ def video_util_process_untagged_videos() -> bool:
                         continue
                     total_frames += len(frames)
 
-                    frame_class_ids = [
-                        object_classifier.get_classes(frame["frame_path"]) or []
-                        for frame in frames
-                    ]
+                    frame_class_ids: List[List[int]] = []
+                    frame_scores: List[Optional[Dict[int, float]]] = []
+                    use_scores = hasattr(
+                        type(object_classifier), "get_classes_with_scores"
+                    )
+                    for frame in frames:
+                        if use_scores:
+                            result = object_classifier.get_classes_with_scores(
+                                frame["frame_path"]
+                            )
+                            if result is None:
+                                frame_class_ids.append([])
+                                frame_scores.append(None)
+                            else:
+                                frame_class_ids.append(result[0])
+                                frame_scores.append(result[1])
+                        else:
+                            frame_class_ids.append(
+                                object_classifier.get_classes(frame["frame_path"]) or []
+                            )
+                            frame_scores.append(None)
 
                     # Re-tags start clean: deleting the old frames above cascaded
                     # their faces away, so these never pile up on an existing set.
@@ -1112,7 +1150,12 @@ def video_util_process_untagged_videos() -> bool:
                     db_write_video_classes(
                         video_id,
                         video_util_aggregate_frame_classes(
-                            frame_class_ids, VIDEO_TAG_MIN_FRAME_SUPPORT
+                            frame_class_ids,
+                            VIDEO_TAG_MIN_FRAME_SUPPORT,
+                            frame_scores=frame_scores
+                            if any(s is not None for s in frame_scores)
+                            else None,
+                            single_frame_min_confidence=VIDEO_TAG_SINGLE_FRAME_CONFIDENCE,
                         ),
                     )
                     db_mark_videos_tagged([video_id])
