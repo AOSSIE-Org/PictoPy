@@ -1,0 +1,67 @@
+import os
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+from PIL import Image
+
+from app.database.folders import (
+    db_create_folders_table,
+    db_get_all_folder_ids,
+    db_update_parent_ids_for_subtree,
+)
+from app.database.images import db_create_images_table, db_get_images_by_folder_ids
+from app.database.videos import db_create_videos_table
+from app.database.yolo_mapping import db_create_YOLO_classes_table
+from app.routes.folders import post_folder_add_sequence, post_startup_sync_sequence
+from app.utils.folders import folder_util_add_folder_tree
+
+
+@pytest.fixture
+def library(tmp_path, monkeypatch):
+    """A library with one imported folder: photo.jpg and Old/old.jpg."""
+    db_path = str(tmp_path / "test.db")
+    for module in ("folders", "images", "videos", "yolo_mapping"):
+        monkeypatch.setattr(f"app.database.{module}.DATABASE_PATH", db_path)
+    db_create_YOLO_classes_table()
+    db_create_folders_table()
+    db_create_images_table()
+    db_create_videos_table()
+    monkeypatch.setattr("app.utils.images.THUMBNAIL_IMAGES_PATH", str(tmp_path / "t"))
+    monkeypatch.setattr("app.utils.videos.THUMBNAIL_IMAGES_PATH", str(tmp_path / "t"))
+    root = tmp_path / "Photos"
+    (root / "Old").mkdir(parents=True)
+    _save_photo(root / "photo.jpg")
+    _save_photo(root / "Old" / "old.jpg")
+
+    root_id, folder_map = folder_util_add_folder_tree(str(root))
+    db_update_parent_ids_for_subtree(str(root), folder_map)
+    with (
+        patch("app.routes.folders.API_util_restart_sync_microservice_watcher"),
+        patch("app.routes.folders._curate_memories"),
+        patch("app.routes.folders.post_AI_tagging_enabled_sequence") as tagging,
+    ):
+        assert post_folder_add_sequence(str(root), root_id)
+        yield SimpleNamespace(root=root, root_id=root_id, tagging=tagging)
+
+
+def _save_photo(path) -> None:
+    Image.new("RGB", (8, 8)).save(path)
+
+
+def _photo_names() -> set:
+    images = db_get_images_by_folder_ids(db_get_all_folder_ids())
+    return {os.path.basename(path) for _, path, _ in images}
+
+
+class TestStartupSync:
+    """What changed on disk while the app was closed is picked up at startup."""
+
+    def test_added_and_deleted_photos(self, library):
+        _save_photo(library.root / "new.jpg")
+        (library.root / "photo.jpg").unlink()
+
+        assert post_startup_sync_sequence()
+
+        assert _photo_names() == {"new.jpg", "old.jpg"}
+        library.tagging.assert_called_once()

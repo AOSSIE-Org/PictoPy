@@ -45,6 +45,7 @@ from app.utils.face_clusters import (
     cluster_util_attach_keyframe_faces,
     cluster_util_face_clusters_sync,
 )
+from app.utils.folder_sync import folder_util_sync_tracked_folders
 from app.utils.folders import (
     folder_util_add_folder_tree,
     folder_util_add_multiple_folder_trees,
@@ -249,6 +250,25 @@ def post_sync_folder_sequence(
         return False
     finally:
         db_set_tagging_completed(True)
+    return True
+
+
+def post_startup_sync_sequence() -> bool:
+    """
+    Pick up what changed in the tracked folders while the app was closed. The
+    folder watcher only reports changes that happen while it runs.
+    """
+    try:
+        folder_data = folder_util_sync_tracked_folders()
+        image_util_process_folder_images(folder_data)
+        video_util_process_folder_videos(folder_data)
+
+        API_util_restart_sync_microservice_watcher()
+        _curate_memories("startup_sync")
+        post_AI_tagging_enabled_sequence()
+    except Exception as e:
+        logger.error(f"Error while syncing folders at startup: {e}")
+        return False
     return True
 
 
