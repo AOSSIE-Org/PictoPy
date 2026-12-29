@@ -29,6 +29,9 @@ describe('useSlideshow', () => {
 
     act(() => {
       result.current.toggleSlideshow();
+    });
+
+    act(() => {
       jest.advanceTimersByTime(1500);
     });
 
@@ -45,6 +48,10 @@ describe('useSlideshow', () => {
     expect(firstNext).not.toHaveBeenCalled();
     expect(latestNext).toHaveBeenCalledTimes(1);
 
+    act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+
     rerender({
       onNextImage: latestNext,
       onLoopToStart: latestLoopToStart,
@@ -52,7 +59,14 @@ describe('useSlideshow', () => {
     });
 
     act(() => {
-      jest.advanceTimersByTime(3000);
+      jest.advanceTimersByTime(1999);
+    });
+
+    expect(latestLoopToStart).not.toHaveBeenCalled();
+    expect(latestNext).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      jest.advanceTimersByTime(1);
     });
 
     expect(latestLoopToStart).toHaveBeenCalledTimes(1);
