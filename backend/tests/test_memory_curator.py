@@ -1299,3 +1299,14 @@ class TestPeriodLabels:
         )
         titles = [u["memory"]["title"] for u in upserts]
         assert len(set(titles)) == len(titles), titles
+
+
+def test_merge_overlapping_occurrences_merges_same_single_timestamp():
+    """Two occurrences sharing a single instant (start == end) should merge."""
+    from app.utils.memory_curator import merge_overlapping_occurrences
+    ts = datetime(2026, 6, 15, 14, 30, 0)
+    occ_a = {"class_id": 1, "start": ts, "end": ts, "image_ids": [1, 2, 3, 4, 5, 6], "total_score": 4.2}
+    occ_b = {"class_id": 2, "start": ts, "end": ts, "image_ids": [1, 2, 3, 4, 5, 6], "total_score": 3.8}
+    merged = merge_overlapping_occurrences([occ_a, occ_b])
+    assert len(merged) == 1
+    assert set(merged[0]["class_ids"]) == {1, 2}

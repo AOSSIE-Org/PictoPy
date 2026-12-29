@@ -791,7 +791,7 @@ def merge_overlapping_occurrences(
                 min(candidate["end"], occurrence["end"])
                 - max(candidate["start"], occurrence["start"])
             ).total_seconds()
-            if overlap <= 0:
+            if overlap < 0:
                 continue
             shorter = min(
                 (candidate["end"] - candidate["start"]).total_seconds(),
