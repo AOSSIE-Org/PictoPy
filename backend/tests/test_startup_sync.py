@@ -65,3 +65,19 @@ class TestStartupSync:
 
         assert _photo_names() == {"new.jpg", "old.jpg"}
         library.tagging.assert_called_once()
+
+    def test_an_unplugged_drive_keeps_its_photos(self, library, tmp_path):
+        library.root.rename(tmp_path / "unplugged")
+        assert post_startup_sync_sequence()
+        assert _photo_names() == {"photo.jpg", "old.jpg"}
+
+        # On some systems the mount point stays behind as an empty folder.
+        library.root.mkdir()
+        assert post_startup_sync_sequence()
+        assert _photo_names() == {"photo.jpg", "old.jpg"}
+
+    def test_a_folder_that_cannot_be_read_keeps_its_photos(self, library):
+        with patch("app.utils.folder_sync.os.listdir", side_effect=PermissionError):
+            assert post_startup_sync_sequence()
+
+        assert _photo_names() == {"photo.jpg", "old.jpg"}
