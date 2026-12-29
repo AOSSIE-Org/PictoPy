@@ -4,6 +4,8 @@ from concurrent.futures import Future, ProcessPoolExecutor
 from fastapi import APIRouter, Depends, HTTPException, status
 from starlette.datastructures import State
 
+from app.database.images import db_get_images_by_folder_ids
+from app.database.videos import db_get_videos_by_folder_ids
 from app.database.folders import (
     INDEXING_COMPLETED,
     INDEXING_IN_PROGRESS,
@@ -14,6 +16,7 @@ from app.database.folders import (
     db_find_parent_folder_id,
     db_folder_exists,
     db_get_all_folder_details,
+    db_get_all_folder_ids,
     db_get_direct_child_folders,
     db_get_folder_ids_by_path_prefix,
     db_set_tagging_completed,
@@ -256,19 +259,30 @@ def post_sync_folder_sequence(
     return True
 
 
+def _stored_media_ids() -> set[str]:
+    folder_ids = db_get_all_folder_ids()
+    rows = [
+        *db_get_images_by_folder_ids(folder_ids),
+        *db_get_videos_by_folder_ids(folder_ids),
+    ]
+    return {row[0] for row in rows}
+
+
 def post_startup_sync_sequence() -> bool:
     """
     Pick up what changed in the tracked folders while the app was closed. The
     folder watcher only reports changes that happen while it runs.
     """
     try:
+        before = _stored_media_ids()
         folder_data = folder_util_sync_tracked_folders()
         image_util_process_folder_images(folder_data)
         video_util_process_folder_videos(folder_data)
 
-        API_util_restart_sync_microservice_watcher()
-        _curate_memories("startup_sync")
-        post_AI_tagging_enabled_sequence()
+        if _stored_media_ids() != before:
+            API_util_restart_sync_microservice_watcher()
+            _curate_memories("startup_sync")
+            post_AI_tagging_enabled_sequence()
     except Exception as e:
         logger.error(f"Error while syncing folders at startup: {e}")
         return False

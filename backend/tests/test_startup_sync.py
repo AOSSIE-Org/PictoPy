@@ -123,3 +123,8 @@ class TestStartupSync:
         assert post_startup_sync_sequence()
 
         assert _photo_names() == {"photo.jpg"}
+
+    def test_nothing_changed_starts_no_ai_pass(self, library):
+        assert post_startup_sync_sequence()
+
+        library.tagging.assert_not_called()
