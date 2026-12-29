@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 
 export const useSlideshow = (
   totalImages: number,
@@ -8,12 +8,21 @@ export const useSlideshow = (
   isPaused = false,
 ) => {
   const [isSlideshowActive, setIsSlideshowActive] = useState(false);
+  const slideshowStateRef = useRef({
+    onNextImage,
+    onLoopToStart,
+    currentIndex,
+  });
+  slideshowStateRef.current = { onNextImage, onLoopToStart, currentIndex };
 
   useEffect(() => {
     let slideshowInterval: NodeJS.Timeout | null = null;
 
     if (isSlideshowActive && !isPaused && totalImages > 1) {
       slideshowInterval = setInterval(() => {
+        const { currentIndex, onLoopToStart, onNextImage } =
+          slideshowStateRef.current;
+
         // Loop back to first image when at the end
         if (
           currentIndex !== undefined &&
@@ -32,14 +41,7 @@ export const useSlideshow = (
         clearInterval(slideshowInterval);
       }
     };
-  }, [
-    isSlideshowActive,
-    isPaused,
-    totalImages,
-    onNextImage,
-    onLoopToStart,
-    currentIndex,
-  ]);
+  }, [isSlideshowActive, isPaused, totalImages]);
 
   const toggleSlideshow = useCallback(() => {
     setIsSlideshowActive((prev) => !prev);
