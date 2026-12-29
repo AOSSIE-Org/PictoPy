@@ -58,6 +58,11 @@ def folder_util_sync_tracked_folders() -> List[Tuple[str, str, bool]]:
         if os.path.join(os.path.normcase(folder_path), "").startswith(unfinished):
             continue
 
+        # Without traversal access every child looks deleted.
+        if not os.access(folder_path, os.R_OK | os.X_OK):
+            logger.warning(f"Not syncing inaccessible folder {folder_path}")
+            continue
+
         try:
             is_empty = not os.listdir(folder_path)
             modified = int(os.path.getmtime(folder_path))

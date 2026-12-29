@@ -16,10 +16,13 @@ from app.database.folders import (
     db_update_parent_ids_for_subtree,
 )
 from app.database.images import db_create_images_table, db_get_images_by_folder_ids
-from app.database.videos import db_create_videos_table
+from app.database.videos import db_create_videos_table, db_get_videos_by_folder_ids
 from app.database.yolo_mapping import db_create_YOLO_classes_table
 from app.routes.folders import post_folder_add_sequence, post_startup_sync_sequence
-from app.utils.folder_sync import folder_util_record_modified_time
+from app.utils.folder_sync import (
+    folder_util_record_modified_time,
+    folder_util_sync_tracked_folders,
+)
 from app.utils.folders import folder_util_add_folder_tree
 from main import app
 
@@ -136,3 +139,31 @@ class TestStartupSync:
             submitted = [call.args[0] for call in pool.return_value.submit.mock_calls]
 
         assert post_startup_sync_sequence in submitted
+
+    def test_a_folder_that_cannot_be_entered_keeps_its_photos(self, library):
+        # Read without traversal access: the names are listed, but none exists.
+        with (
+            patch("app.utils.folder_sync.os.access", return_value=False),
+            patch("app.utils.folder_sync.os.path.lexists", return_value=False),
+        ):
+            assert post_startup_sync_sequence()
+
+        assert _photo_names() == {"photo.jpg", "old.jpg"}
+
+    def test_a_drive_unplugged_during_the_scan_keeps_its_media(self, library, tmp_path):
+        (library.root / "clip.mp4").write_bytes(b"not decoded here")
+        assert post_startup_sync_sequence()
+
+        def unplug_after_the_check():
+            folder_data = folder_util_sync_tracked_folders()
+            library.root.rename(tmp_path / "unplugged")
+            return folder_data
+
+        with patch(
+            "app.routes.folders.folder_util_sync_tracked_folders",
+            side_effect=unplug_after_the_check,
+        ):
+            post_startup_sync_sequence()
+
+        assert _photo_names() == {"photo.jpg", "old.jpg"}
+        assert len(db_get_videos_by_folder_ids([library.root_id])) == 1
