@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from fastapi.testclient import TestClient
 from PIL import Image
 
 from app.database.folders import (
@@ -20,6 +21,7 @@ from app.database.yolo_mapping import db_create_YOLO_classes_table
 from app.routes.folders import post_folder_add_sequence, post_startup_sync_sequence
 from app.utils.folder_sync import folder_util_record_modified_time
 from app.utils.folders import folder_util_add_folder_tree
+from main import app
 
 
 @pytest.fixture
@@ -128,3 +130,9 @@ class TestStartupSync:
         assert post_startup_sync_sequence()
 
         library.tagging.assert_not_called()
+
+    def test_runs_when_the_app_starts(self):
+        with patch("main.ProcessPoolExecutor") as pool, TestClient(app):
+            submitted = [call.args[0] for call in pool.return_value.submit.mock_calls]
+
+        assert post_startup_sync_sequence in submitted
