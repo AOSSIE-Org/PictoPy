@@ -1044,10 +1044,10 @@ def video_util_process_untagged_videos() -> bool:
     """Sample, object-tag and face-detect every untagged video in AI-tagging
     folders."""
     from app.config.settings import (
-        CONFIDENCE_PERCENT,
         VIDEO_FACE_DEDUPE_THRESHOLD,
         VIDEO_MAX_FACES_PER_VIDEO,
         VIDEO_TAG_MIN_FRAME_SUPPORT,
+        VIDEO_TAG_SINGLE_FRAME_CONFIDENCE,
     )
     from app.database.faces import db_insert_face_embeddings
     from app.database.video_frames import (
@@ -1100,14 +1100,25 @@ def video_util_process_untagged_videos() -> bool:
 
                     frame_class_ids: List[List[int]] = []
                     frame_scores: List[Optional[Dict[int, float]]] = []
+                    use_scores = hasattr(
+                        type(object_classifier), "get_classes_with_scores"
+                    )
                     for frame in frames:
-                        frame_class_ids.append(
-                            object_classifier.get_classes(frame["frame_path"]) or []
-                        )
-                        scores = getattr(object_classifier, "last_scores", None)
-                        frame_scores.append(
-                            dict(scores) if isinstance(scores, dict) else None
-                        )
+                        if use_scores:
+                            result = object_classifier.get_classes_with_scores(
+                                frame["frame_path"]
+                            )
+                            if result is None:
+                                frame_class_ids.append([])
+                                frame_scores.append(None)
+                            else:
+                                frame_class_ids.append(result[0])
+                                frame_scores.append(result[1])
+                        else:
+                            frame_class_ids.append(
+                                object_classifier.get_classes(frame["frame_path"]) or []
+                            )
+                            frame_scores.append(None)
 
                     # Re-tags start clean: deleting the old frames above cascaded
                     # their faces away, so these never pile up on an existing set.
@@ -1144,7 +1155,7 @@ def video_util_process_untagged_videos() -> bool:
                             frame_scores=frame_scores
                             if any(s is not None for s in frame_scores)
                             else None,
-                            single_frame_min_confidence=CONFIDENCE_PERCENT,
+                            single_frame_min_confidence=VIDEO_TAG_SINGLE_FRAME_CONFIDENCE,
                         ),
                     )
                     db_mark_videos_tagged([video_id])

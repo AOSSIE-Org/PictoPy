@@ -220,6 +220,9 @@ VIDEO_FRAME_MAX_DIMENSION = _get_env_int(
 VIDEO_TAG_MIN_FRAME_SUPPORT = _get_env_int(
     "VIDEO_TAG_MIN_FRAME_SUPPORT", 2, min_value=1
 )
+VIDEO_TAG_SINGLE_FRAME_CONFIDENCE = _get_env_float(
+    "VIDEO_TAG_SINGLE_FRAME_CONFIDENCE", 0.6, min_value=0.0, max_value=1.0
+)
 VIDEO_TAG_TOP_K = _get_env_int("VIDEO_TAG_TOP_K", 15, min_value=1)
 # Off by default: keyframe faces are sound, but a full DBSCAN recluster chains
 # through them -- on a real library it fused 7 people's photo clusters into one.

@@ -13,13 +13,13 @@ class ObjectClassifier:
         self.yolo_classifier = YOLO(
             YOLO_util_get_model_path("object"), conf_threshold=0.4, iou_threshold=0.5
         )
-        self.last_scores: dict[int, float] = {}
 
-    def get_classes(self, img_path) -> list[int] | None:
+    def get_classes_with_scores(
+        self, img_path
+    ) -> tuple[list[int], dict[int, float]] | None:
         img = cv2.imread(img_path)
         if img is None:
             logger.error(f"Failed to load image: {img_path}")
-            self.last_scores = {}
             return None
 
         _, scores, class_ids = self.yolo_classifier(img)
@@ -32,8 +32,13 @@ class ObjectClassifier:
             parsed_ids.append(cid)
             if conf > scores_by_class.get(cid, -1.0):
                 scores_by_class[cid] = conf
-        self.last_scores = scores_by_class
-        return parsed_ids
+        return parsed_ids, scores_by_class
+
+    def get_classes(self, img_path) -> list[int] | None:
+        result = self.get_classes_with_scores(img_path)
+        if result is None:
+            return None
+        return result[0]
 
     def close(self):
         """

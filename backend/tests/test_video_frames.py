@@ -239,7 +239,7 @@ class TestAggregateFrameClasses:
     def test_no_frames_means_no_tags(self):
         assert video_util_aggregate_frame_classes([], 2) == []
 
-    def test_short_video_drops_weak_single_frame_detection(self):
+    def test_short_video_drops_weak_single_frame_detection(self) -> None:
         assert (
             video_util_aggregate_frame_classes(
                 [[68]], 2, frame_scores=[{68: 0.45}], single_frame_min_confidence=0.6
@@ -247,12 +247,12 @@ class TestAggregateFrameClasses:
             == []
         )
 
-    def test_short_video_keeps_strong_single_frame_detection(self):
+    def test_short_video_keeps_strong_single_frame_detection(self) -> None:
         assert video_util_aggregate_frame_classes(
             [[68]], 2, frame_scores=[{68: 0.75}], single_frame_min_confidence=0.6
         ) == [(68, 1)]
 
-    def test_short_video_keeps_two_frame_weak_detections(self):
+    def test_short_video_keeps_two_frame_weak_detections(self) -> None:
         assert video_util_aggregate_frame_classes(
             [[68], [68]],
             2,
@@ -260,13 +260,41 @@ class TestAggregateFrameClasses:
             single_frame_min_confidence=0.6,
         ) == [(68, 2)]
 
-    def test_longer_video_keeps_multi_frame_detections_under_normal_threshold(self):
+    def test_longer_video_keeps_multi_frame_detections_under_normal_threshold(
+        self,
+    ) -> None:
         assert video_util_aggregate_frame_classes(
             [[68], [68], [15]],
             2,
             frame_scores=[{68: 0.45}, {68: 0.45}, {15: 0.5}],
             single_frame_min_confidence=0.6,
         ) == [(68, 2)]
+
+    def test_partial_or_none_frame_scores_keeps_unscored_detections(self) -> None:
+        assert video_util_aggregate_frame_classes(
+            [[68], [15]],
+            2,
+            frame_scores=[None, {15: 0.45}],
+            single_frame_min_confidence=0.6,
+        ) == [(68, 1)]
+
+    def test_object_classifier_get_classes_with_scores(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from app.models.ObjectClassifier import ObjectClassifier
+
+        classifier = ObjectClassifier.__new__(ObjectClassifier)
+        classifier.yolo_classifier = MagicMock(
+            return_value=(None, [0.42, 0.81, 0.55], [68, 68, 15])
+        )
+        monkeypatch.setattr("app.models.ObjectClassifier.cv2.imread", lambda _: object())
+
+        result = classifier.get_classes_with_scores("frame.jpg")
+        assert result == ([68, 68, 15], {68: 0.81, 15: 0.55})
+        assert classifier.get_classes("frame.jpg") == [68, 68, 15]
+
+        monkeypatch.setattr("app.models.ObjectClassifier.cv2.imread", lambda _: None)
+        assert classifier.get_classes_with_scores("missing.jpg") is None
 
 
 # ##############################
