@@ -275,19 +275,22 @@ def post_startup_sync_sequence() -> bool:
     folder watcher only reports changes that happen while it runs.
     """
     try:
-        before = _stored_media_ids()
+        folders_before = set(db_get_all_folder_ids())
+        media_before = _stored_media_ids()
         folder_data = folder_util_sync_tracked_folders()
-        image_util_process_folder_images(folder_data)
-        video_util_process_folder_videos(folder_data)
+        images_saved = image_util_process_folder_images(folder_data)
+        videos_saved = video_util_process_folder_videos(folder_data)
 
-        if _stored_media_ids() != before:
+        # The watcher keeps its own folder list, so it needs even an empty one.
+        if set(db_get_all_folder_ids()) != folders_before:
             API_util_restart_sync_microservice_watcher()
+        if _stored_media_ids() != media_before:
             _curate_memories("startup_sync")
             post_AI_tagging_enabled_sequence()
     except Exception as e:
         logger.error(f"Error while syncing folders at startup: {e}")
         return False
-    return True
+    return images_saved and videos_saved
 
 
 @router.post(

@@ -50,12 +50,17 @@ def library(tmp_path, monkeypatch):
     root_id, folder_map = folder_util_add_folder_tree(str(root))
     db_update_parent_ids_for_subtree(str(root), folder_map)
     with (
-        patch("app.routes.folders.API_util_restart_sync_microservice_watcher"),
+        patch(
+            "app.routes.folders.API_util_restart_sync_microservice_watcher"
+        ) as watcher,
         patch("app.routes.folders._curate_memories"),
         patch("app.routes.folders.post_AI_tagging_enabled_sequence") as tagging,
     ):
         assert post_folder_add_sequence(str(root), root_id)
-        yield SimpleNamespace(root=root, root_id=root_id, tagging=tagging)
+        watcher.reset_mock()
+        yield SimpleNamespace(
+            root=root, root_id=root_id, tagging=tagging, watcher=watcher
+        )
 
 
 def _save_photo(path) -> None:
@@ -225,3 +230,20 @@ class TestStartupSync:
 
         assert post_startup_sync_sequence()
         assert _photo_names() == {"photo.jpg", "old.jpg", "trip.jpg"}
+
+    def test_an_empty_new_subfolder_only_restarts_the_watcher(self, library):
+        (library.root / "Trip").mkdir()
+        os.utime(library.root, (0, 0))
+
+        assert post_startup_sync_sequence()
+
+        library.watcher.assert_called_once()
+        library.tagging.assert_not_called()
+
+    @pytest.mark.parametrize("kind", ["image", "video"])
+    def test_a_failed_scan_is_reported(self, library, kind):
+        with patch(
+            f"app.routes.folders.{kind}_util_process_folder_{kind}s",
+            return_value=False,
+        ):
+            assert not post_startup_sync_sequence()
