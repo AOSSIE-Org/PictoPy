@@ -26,5 +26,9 @@ if os.getenv("GITHUB_ACTIONS") == "true":
     DATABASE_PATH = os.path.join(os.getcwd(), "test_db.sqlite3")
 else:
     DATABASE_PATH = os.path.join(user_data_dir("PictoPy"), "database", "PictoPy.db")
+# Remembers which volume each folder is on, to tell a missing drive from a deleted folder
+FOLDER_VOLUMES_PATH = os.path.join(
+    os.path.dirname(DATABASE_PATH), "folder_volumes.json"
+)
 THUMBNAIL_IMAGES_PATH = "./images/thumbnails"
 IMAGES_PATH = "./images"
