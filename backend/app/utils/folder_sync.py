@@ -1,5 +1,5 @@
 import os
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 from app.database.folders import (
     INDEXING_IN_PROGRESS,
@@ -11,7 +11,6 @@ from app.database.folders import (
 from app.logging.setup_logging import get_logger
 from app.utils.folders import (
     folder_util_add_multiple_folder_trees,
-    folder_util_delete_obsolete_folders,
     folder_util_get_filesystem_direct_child_folders,
 )
 
@@ -41,9 +40,6 @@ def folder_util_sync_tracked_folders() -> List[Tuple[str, str, bool]]:
     """
     folders = {row[0]: row for row in db_get_all_folder_details()}
     known_paths = {os.path.normcase(row[1]) for row in folders.values()}
-    children: Dict[Optional[str], List[Tuple[str, str]]] = {}
-    for folder_id, folder_path, parent_id, *_ in folders.values():
-        children.setdefault(parent_id, []).append((folder_id, folder_path))
 
     # An import that never finished covers its whole tree, and is not this
     # function's to complete. Subfolders found by a sync stay 'not_started'.
@@ -76,10 +72,6 @@ def folder_util_sync_tracked_folders() -> List[Tuple[str, str, bool]]:
             logger.warning(f"Not syncing empty folder {folder_path}")
             continue
 
-        subfolders = children.get(folder_id, [])
-        folder_util_delete_obsolete_folders(
-            subfolders, {path for _, path in subfolders if not os.path.lexists(path)}
-        )
         # Only a changed folder can hold a new subfolder. Without this check, a
         # subfolder the user removed from the library would return every time.
         if modified != last_modified:

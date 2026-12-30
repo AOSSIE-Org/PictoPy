@@ -69,6 +69,18 @@ def library(
         )
 
 
+@pytest.fixture
+def external(library: SimpleNamespace) -> Path:
+    """A drive mounted inside the library: disk.jpg and Trip/trip.jpg."""
+    drive: Path = library.root / "external"
+    (drive / "Trip").mkdir(parents=True)
+    _save_photo(drive / "disk.jpg")
+    _save_photo(drive / "Trip" / "trip.jpg")
+    os.utime(library.root, (0, 0))  # stored times are whole seconds
+    assert post_startup_sync_sequence()
+    return drive
+
+
 def _save_photo(path: Path) -> None:
     Image.new("RGB", (8, 8)).save(path)
 
@@ -123,12 +135,25 @@ class TestStartupSync:
         assert _photo_names() == {"photo.jpg", "old.jpg"}
 
     def test_a_deleted_subfolder(self, library: SimpleNamespace) -> None:
+        folder_ids = set(db_get_all_folder_ids())
         shutil.rmtree(library.root / "Old")
 
         assert post_startup_sync_sequence()
 
-        assert _photo_names() == {"photo.jpg"}
-        assert db_get_all_folder_ids() == [library.root_id]
+        # The sync service removes it, after checking that its drive is connected.
+        assert _photo_names() == {"photo.jpg", "old.jpg"}
+        assert set(db_get_all_folder_ids()) == folder_ids
+
+    def test_an_unmounted_drive_in_a_subfolder_keeps_its_photos(
+        self, library: SimpleNamespace, external: Path, tmp_path: Path
+    ) -> None:
+        folder_ids = set(db_get_all_folder_ids())
+        external.rename(tmp_path / "unmounted")
+
+        assert post_startup_sync_sequence()
+
+        assert _photo_names() == {"photo.jpg", "old.jpg", "disk.jpg", "trip.jpg"}
+        assert set(db_get_all_folder_ids()) == folder_ids
 
     def test_an_added_subfolder(self, library: SimpleNamespace) -> None:
         (library.root / "Trip" / "Day 1").mkdir(parents=True)
