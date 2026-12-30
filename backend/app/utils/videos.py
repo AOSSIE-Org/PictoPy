@@ -105,14 +105,11 @@ def video_util_process_folder_videos(folder_data: List[Tuple[str, str, bool]]) -
         os.makedirs(THUMBNAIL_IMAGES_PATH, exist_ok=True)
 
         all_video_records: List[VideoRecord] = []
-        all_folder_ids = []
         superseded_thumbnails: dict[str, str] = {}
         excluded_paths = db_get_excluded_video_paths()
 
         for folder_path, folder_id, recursive in folder_data:
             try:
-                all_folder_ids.append(folder_id)
-
                 video_files = [
                     path
                     for path in video_util_get_videos_from_folder(
@@ -149,8 +146,14 @@ def video_util_process_folder_videos(folder_data: List[Tuple[str, str, bool]]) -
                 logger.error(f"Error processing folder {folder_path}: {e}")
                 continue
 
-        if all_folder_ids:
-            video_util_remove_obsolete_videos(all_folder_ids)
+        # Checked now, not before the scan: a drive can be unplugged in between.
+        readable_folder_ids = [
+            folder_id
+            for folder_path, folder_id, _ in folder_data
+            if os.access(folder_path, os.R_OK | os.X_OK)
+        ]
+        if readable_folder_ids:
+            video_util_remove_obsolete_videos(readable_folder_ids)
 
         if all_video_records:
             written_records = db_bulk_upsert_videos(

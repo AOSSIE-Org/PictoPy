@@ -66,7 +66,6 @@ def image_util_process_folder_images(
         os.makedirs(THUMBNAIL_IMAGES_PATH, exist_ok=True)
 
         all_image_records = []
-        all_folder_ids = []
 
         # One query up front. The watcher calls sync-folder on any file change,
         # so this walk reruns constantly over folders that are almost entirely
@@ -82,9 +81,6 @@ def image_util_process_folder_images(
         # Process each folder in the provided data
         for folder_path, folder_id, recursive in folder_data:
             try:
-                # Add folder ID to list for obsolete image cleanup
-                all_folder_ids.append(folder_id)
-
                 # Step 1: Get all image files from current folder
                 image_files = image_util_get_images_from_folder(folder_path, recursive)
                 image_files = [
@@ -110,8 +106,14 @@ def image_util_process_folder_images(
                 continue  # Continue with other folders even if one fails
 
         # Step 4: Remove obsolete images that no longer exist in filesystem
-        if all_folder_ids:
-            image_util_remove_obsolete_images(all_folder_ids)
+        # Checked now, not before the scan: a drive can be unplugged in between.
+        readable_folder_ids = [
+            folder_id
+            for folder_path, folder_id, _ in folder_data
+            if os.access(folder_path, os.R_OK | os.X_OK)
+        ]
+        if readable_folder_ids:
+            image_util_remove_obsolete_images(readable_folder_ids)
 
         # Step 5: Bulk insert all new records if any exist
         if all_image_records:

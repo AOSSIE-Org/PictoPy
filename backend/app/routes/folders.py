@@ -4,6 +4,8 @@ from concurrent.futures import Future, ProcessPoolExecutor
 from fastapi import APIRouter, Depends, HTTPException, status
 from starlette.datastructures import State
 
+from app.database.images import db_get_images_by_folder_ids
+from app.database.videos import db_get_videos_by_folder_ids
 from app.database.folders import (
     INDEXING_COMPLETED,
     INDEXING_IN_PROGRESS,
@@ -14,10 +16,12 @@ from app.database.folders import (
     db_find_parent_folder_id,
     db_folder_exists,
     db_get_all_folder_details,
+    db_get_all_folder_ids,
     db_get_direct_child_folders,
     db_get_folder_ids_by_path_prefix,
     db_set_tagging_completed,
     db_update_folder_indexing_status,
+    db_update_folder_modified_time,
     db_update_parent_ids_for_subtree,
 )
 from app.logging.setup_logging import get_logger
@@ -44,6 +48,10 @@ from app.utils.API import API_util_restart_sync_microservice_watcher
 from app.utils.face_clusters import (
     cluster_util_attach_keyframe_faces,
     cluster_util_face_clusters_sync,
+)
+from app.utils.folder_sync import (
+    folder_util_get_modified_time,
+    folder_util_sync_tracked_folders,
 )
 from app.utils.folders import (
     folder_util_add_folder_tree,
@@ -250,6 +258,39 @@ def post_sync_folder_sequence(
     finally:
         db_set_tagging_completed(True)
     return True
+
+
+def _stored_media_ids() -> set[str]:
+    folder_ids = db_get_all_folder_ids()
+    rows = [
+        *db_get_images_by_folder_ids(folder_ids),
+        *db_get_videos_by_folder_ids(folder_ids),
+    ]
+    return {row[0] for row in rows}
+
+
+def post_startup_sync_sequence() -> bool:
+    """
+    Pick up what changed in the tracked folders while the app was closed. The
+    folder watcher only reports changes that happen while it runs.
+    """
+    try:
+        folders_before = set(db_get_all_folder_ids())
+        media_before = _stored_media_ids()
+        folder_data = folder_util_sync_tracked_folders()
+        images_saved = image_util_process_folder_images(folder_data)
+        videos_saved = video_util_process_folder_videos(folder_data)
+
+        # The watcher keeps its own folder list, so it needs even an empty one.
+        if set(db_get_all_folder_ids()) != folders_before:
+            API_util_restart_sync_microservice_watcher()
+        if _stored_media_ids() != media_before:
+            _curate_memories("startup_sync")
+            post_AI_tagging_enabled_sequence()
+    except Exception as e:
+        logger.error(f"Error while syncing folders at startup: {e}")
+        return False
+    return images_saved and videos_saved
 
 
 @router.post(
@@ -507,6 +548,7 @@ def sync_folder(request: SyncFolderRequest, app_state: State = Depends(get_state
     """Sync a folder by comparing filesystem folders with database entries and removing extra DB entries."""
     try:
         # Step 1: Get current state from both sources
+        modified_time = folder_util_get_modified_time(request.folder_path)
         db_child_folders = db_get_direct_child_folders(request.folder_id)
         filesystem_folders = folder_util_get_filesystem_direct_child_folders(
             request.folder_path
@@ -531,6 +573,9 @@ def sync_folder(request: SyncFolderRequest, app_state: State = Depends(get_state
         added_folders = [
             folder_path for folder_id, folder_path in added_folders_with_ids
         ]
+        # Left as it was after a failure, so the next startup tries again.
+        if modified_time is not None and folders_to_add <= set(added_folders):
+            db_update_folder_modified_time(request.folder_id, modified_time)
 
         executor: ProcessPoolExecutor = app_state.executor
         executor.submit(

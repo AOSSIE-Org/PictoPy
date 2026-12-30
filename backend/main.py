@@ -56,6 +56,7 @@ from app.routes.share import router as share_router
 from app.routes.models import router as models_router, _cleanup_stale_tasks
 from app.routes.config import router as config_router
 from app.routes.metadata_export import router as metadata_export_router
+from app.routes.folders import post_startup_sync_sequence
 from app.utils.xmp.debounce import ExportDebouncer
 from app.utils.xmp.exporter import xmp_export_if_enabled
 from app.share.server import share_server_stop
@@ -115,6 +116,8 @@ async def lifespan(app: FastAPI):
     app.state.executor.submit(semantic_util_build_label_embeddings)
     app.state.executor.submit(semantic_util_score_images)
     app.state.executor.submit(semantic_util_score_videos)
+    # On the executor that also handles watcher syncs, so the two never overlap.
+    app.state.executor.submit(post_startup_sync_sequence)
     # Anything left pending last session (failed writes, edits just before
     # quitting) is written now; a no-op while the Settings toggle is off.
     app.state.executor.submit(xmp_export_if_enabled)
