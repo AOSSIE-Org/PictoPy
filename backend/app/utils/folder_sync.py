@@ -52,7 +52,7 @@ def folder_util_sync_tracked_folders() -> List[Tuple[str, str, bool]]:
 
     to_rescan: List[Tuple[str, str, bool]] = []
     for folder_id, row in folders.items():
-        _, folder_path, parent_id, last_modified, *_ = row
+        _, folder_path, _, last_modified, *_ = row
         if os.path.join(os.path.normcase(folder_path), "").startswith(unfinished):
             continue
 
@@ -68,7 +68,7 @@ def folder_util_sync_tracked_folders() -> List[Tuple[str, str, bool]]:
             logger.warning(f"Not syncing unavailable folder {folder_path}: {e}")
             continue
         # The mount point of an unplugged drive can stay behind, empty.
-        if is_empty and parent_id not in folders:
+        if is_empty:
             logger.warning(f"Not syncing empty folder {folder_path}")
             continue
 

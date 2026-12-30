@@ -155,6 +155,18 @@ class TestStartupSync:
         assert _photo_names() == {"photo.jpg", "old.jpg", "disk.jpg", "trip.jpg"}
         assert set(db_get_all_folder_ids()) == folder_ids
 
+    def test_an_empty_mount_point_in_a_subfolder_keeps_its_photos(
+        self, library: SimpleNamespace, external: Path, tmp_path: Path
+    ) -> None:
+        folder_ids = set(db_get_all_folder_ids())
+        external.rename(tmp_path / "unmounted")
+        external.mkdir()
+
+        assert post_startup_sync_sequence()
+
+        assert _photo_names() == {"photo.jpg", "old.jpg", "disk.jpg", "trip.jpg"}
+        assert set(db_get_all_folder_ids()) == folder_ids
+
     def test_an_added_subfolder(self, library: SimpleNamespace) -> None:
         (library.root / "Trip" / "Day 1").mkdir(parents=True)
         _save_photo(library.root / "Trip" / "Day 1" / "trip.jpg")
