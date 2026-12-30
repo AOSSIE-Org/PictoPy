@@ -10,6 +10,7 @@ from app.config.settings import PRIMARY_BACKEND_URL
 from app.logging.setup_logging import get_sync_logger
 from app.utils.folder_presence import (
     folder_util_find_deleted,
+    folder_util_is_same_or_inside,
     folder_util_record_volumes,
 )
 
@@ -89,10 +90,7 @@ def watcher_util_get_root_folder_paths(folders: List[FolderIdPath]) -> List[str]
     """
     roots: List[str] = []
     for path in sorted({os.path.abspath(p) for _, p in folders}, key=len):
-        if not any(
-            path == root or path.startswith(root.rstrip(os.sep) + os.sep)
-            for root in roots
-        ):
+        if not any(folder_util_is_same_or_inside(path, root) for root in roots):
             roots.append(path)
     return roots
 
@@ -121,10 +119,17 @@ def watcher_util_handle_file_changes(changes: set) -> bool:
             folder_id, folder_path = closest_folder
             affected_folders[folder_path] = folder_id
 
+    synced = False
     for folder_path, folder_id in affected_folders.items():
         # Syncing a folder that is no longer on disk can only fail.
         if os.path.isdir(folder_path):
             watcher_util_call_sync_folder_api(folder_id, folder_path)
+            synced = True
+
+    if synced:
+        # A sync adds new subfolders without restarting the watcher, and one that
+        # was never recorded would later keep its deleted parent in the library.
+        folder_util_record_volumes([p for _, p in db_get_all_folders_with_ids()])
 
     # Windows never reports a watched folder's own deletion, only that of its
     # contents, so look for vanished folders whenever anything is deleted.

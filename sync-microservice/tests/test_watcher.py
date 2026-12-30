@@ -63,6 +63,7 @@ def isolated_watcher(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterato
         folder_presence, "FOLDER_VOLUMES_PATH", str(tmp_path / "volumes.json")
     )
     monkeypatch.setattr(watcher, "CLEANUP_RETRY_INTERVAL", 0.1)
+    monkeypatch.setattr(watcher, "WATCH_TIMEOUT_MS", 200)
     yield
     watcher.watcher_util_stop_folder_watcher()
     for thread in threading.enumerate():
@@ -72,7 +73,6 @@ def isolated_watcher(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterato
 
 @pytest.fixture
 def fast_checks(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(watcher, "WATCH_TIMEOUT_MS", 200)
     monkeypatch.setattr(watcher, "FOLDER_EXISTENCE_CHECK_INTERVAL", 0.2)
 
 
@@ -85,6 +85,22 @@ def _install(monkeypatch: pytest.MonkeyPatch, backend: FakeBackend) -> None:
         watcher, "watcher_util_call_sync_folder_api", backend.sync_folder
     )
     monkeypatch.setattr(watcher, "watcher_util_is_backend_ready", lambda: True)
+
+
+def _start_and_wait_until_watching(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start the watcher and wait until changes on disk are certain to be seen."""
+    watching = threading.Event()
+    real_watch = watcher.watch
+
+    def signalling_watch(*args: Any, **kwargs: Any) -> Iterator[Any]:
+        # The first timeout is only yielded once the native watch is in place.
+        for changes in real_watch(*args, **kwargs):
+            watching.set()
+            yield changes
+
+    monkeypatch.setattr(watcher, "watch", signalling_watch)
+    assert watcher.watcher_util_start_folder_watcher() is True
+    assert watching.wait(10)
 
 
 def _make_folder(path: Path, files: int = 2) -> str:
@@ -159,6 +175,30 @@ def test_ordinary_change_syncs_without_restart(
     assert backend.synced == [("photos", folder)]
 
 
+def test_subfolder_added_by_a_sync_does_not_keep_its_deleted_parent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Off the Windows system drive, a folder never recorded counts as uncertain.
+    monkeypatch.setattr(folder_presence, "_is_on_windows_system_drive", lambda _: False)
+    root = _make_folder(tmp_path / "root")
+    folder_presence.folder_util_record_volumes([root])
+    backend = FakeBackend([("root", root)])
+    _install(monkeypatch, backend)
+    monkeypatch.setattr(watcher, "watched_folders", [("root", root)])
+    sub = _make_folder(tmp_path / "root" / "sub")
+    monkeypatch.setattr(
+        watcher,
+        "watcher_util_call_sync_folder_api",
+        lambda *_: backend.folders.append(("sub", sub)),
+    )
+
+    watcher.watcher_util_handle_file_changes({(Change.added, sub)})
+    shutil.rmtree(root)
+
+    assert watcher.watcher_util_remove_deleted_folders() is True
+    assert backend.folders == []
+
+
 def test_start_removes_folders_deleted_while_not_running(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -210,8 +250,7 @@ def test_deleting_watched_folder_while_running(
     backend = FakeBackend([("gone", gone), ("sub", gone_sub), ("kept", kept)])
     _install(monkeypatch, backend)
 
-    assert watcher.watcher_util_start_folder_watcher() is True
-    time.sleep(0.5)  # let the OS watch settle before deleting
+    _start_and_wait_until_watching(monkeypatch)
     shutil.rmtree(gone)
 
     assert _wait_for(lambda: backend.deleted == [["gone"]])
@@ -233,8 +272,7 @@ def test_moving_watched_folder_away_while_running(
     backend = FakeBackend([("gone", gone), ("sub", gone_sub)])
     _install(monkeypatch, backend)
 
-    assert watcher.watcher_util_start_folder_watcher() is True
-    time.sleep(0.5)
+    _start_and_wait_until_watching(monkeypatch)
     # Fails on Windows if the watcher holds a handle open on the subfolder.
     os.rename(gone, tmp_path / "recycled")
 
@@ -251,8 +289,7 @@ def test_failed_removal_is_retried_while_running(
     backend.failures_left = 3
     _install(monkeypatch, backend)
 
-    assert watcher.watcher_util_start_folder_watcher() is True
-    time.sleep(0.5)
+    _start_and_wait_until_watching(monkeypatch)
     shutil.rmtree(gone)
 
     assert _wait_for(lambda: backend.folders == [("kept", kept)])
@@ -295,13 +332,14 @@ def test_stop_cancels_a_queued_restart(
 
     monkeypatch.setattr(watcher, "watcher_util_call_delete_folders_api", slow_delete)
 
-    assert watcher.watcher_util_start_folder_watcher() is True
-    time.sleep(0.5)
+    _start_and_wait_until_watching(monkeypatch)
     shutil.rmtree(gone)
     assert deleting.wait(10)
+    worker_stop_event = watcher.stop_event
     stopping = threading.Thread(target=watcher.watcher_util_stop_folder_watcher)
     stopping.start()
-    time.sleep(0.2)  # let stop take the lock before the worker queues a restart
+    # Stop must hold the lock before the worker gets to queue its restart.
+    assert worker_stop_event.wait(5)
     finish_delete.set()
     stopping.join()
 
@@ -312,7 +350,6 @@ def test_worker_outliving_a_stop_is_not_revived_by_the_next_start(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(watcher, "STOP_TIMEOUT", 0.1)
-    monkeypatch.setattr(watcher, "WATCH_TIMEOUT_MS", 200)
     folder = _make_folder(tmp_path / "photos")
     backend = FakeBackend([("photos", folder)])
     _install(monkeypatch, backend)
@@ -324,10 +361,9 @@ def test_worker_outliving_a_stop_is_not_revived_by_the_next_start(
 
     monkeypatch.setattr(watcher, "watcher_util_call_sync_folder_api", slow_sync)
 
-    assert watcher.watcher_util_start_folder_watcher() is True
+    _start_and_wait_until_watching(monkeypatch)
     old_worker = watcher.watcher_thread
     assert old_worker is not None
-    time.sleep(0.5)
     Path(folder, "new.jpg").write_bytes(b"x")
     assert syncing.wait(10)
 
