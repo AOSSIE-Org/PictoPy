@@ -49,6 +49,11 @@ jobs:
             python -m "tests.$(basename "$test" .py)"
           done
 
+      - name: Comment length check tests
+        run: |
+          cd .github/scripts/comment_length
+          python -m tests.test_comment_length
+
       - name: Install frontend dependencies
         run: |
           cd frontend

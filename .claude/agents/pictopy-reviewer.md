@@ -23,8 +23,8 @@ Then read the root `AGENTS.md` and the `AGENTS.md` nearest each changed file.
 ### Every diff
 
 - No `TODO` or `FIXME` comments anywhere. ESLint treats them as errors and CI fails.
-- Comments are one or two lines explaining *why*. Flag long prose blocks — they do not
-  match the codebase.
+- Comments are one or two lines explaining *why*. Three or four are fine for a section
+  separator or a rare reason that needs them. Flag anything longer as something to trim.
 - No edits to generated or vendored paths: `dist/`, `target/`, `gen/`, `node_modules/`,
   `__pycache__/`, `frontend/src/components/ui/`.
 - No commented-out code.

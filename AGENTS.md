@@ -92,11 +92,17 @@ more than one job.
 
 ### Comments explain why
 
-One or two lines, explaining *why* rather than *what*. The codebase does not use long prose
-comment blocks or multi-paragraph docstrings — match what is already there. A comment that
-restates the code is noise; a comment that records a non-obvious reason is valuable.
+Most comments are one line, two at most, explaining *why* rather than *what*. Three or four
+lines are fine for a section separator (a rule, a title, a rule) or the rare reason that
+needs the room. Anything longer should be trimmed to the reason. The codebase does not use
+long prose comment blocks or multi-paragraph docstrings — match what is already there. A
+comment that restates the code is noise; a comment that records a non-obvious reason is
+valuable.
 
 Do not leave commented-out code. Delete it; git remembers.
+
+A bot comments on every pull request that adds or edits a comment block of four or more
+lines, with a link to each one. Separator rules are not counted, and it never blocks a merge.
 
 ## Rules that are not obvious from the code
 
