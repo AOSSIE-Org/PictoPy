@@ -27,6 +27,7 @@ describe('FaceSearchDialog', () => {
             },
           ],
           currentViewIndex: 0,
+          viewRevision: 0,
         },
       },
     });
