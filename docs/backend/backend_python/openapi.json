@@ -2789,6 +2789,295 @@
         }
       }
     },
+    "/receive/sessions": {
+      "post": {
+        "tags": [
+          "Receive"
+        ],
+        "summary": "Create Session",
+        "description": "Start a session with a new link and code.\n\nRefused while a phone is connected, so opening the dialog twice cannot cut\noff a transfer.",
+        "operationId": "create_session_receive_sessions_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveSessionResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveErrorResponseEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveErrorResponseEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/receive/sessions/current": {
+      "get": {
+        "tags": [
+          "Receive"
+        ],
+        "summary": "Get Current Session",
+        "operationId": "get_current_session_receive_sessions_current_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveSessionResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveErrorResponseEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveErrorResponseEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/receive/sessions/{session_id}/accept": {
+      "post": {
+        "tags": [
+          "Receive"
+        ],
+        "summary": "Accept Session",
+        "operationId": "accept_session_receive_sessions__session_id__accept_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveSessionResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveErrorResponseEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveErrorResponseEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveErrorResponseEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/receive/sessions/{session_id}/decline": {
+      "post": {
+        "tags": [
+          "Receive"
+        ],
+        "summary": "Decline Session",
+        "operationId": "decline_session_receive_sessions__session_id__decline_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveSessionResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveErrorResponseEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveErrorResponseEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveErrorResponseEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/receive/sessions/{session_id}": {
+      "delete": {
+        "tags": [
+          "Receive"
+        ],
+        "summary": "Stop Session",
+        "operationId": "stop_session_receive_sessions__session_id__delete",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveSessionResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveErrorResponseEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveErrorResponseEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/models/status": {
       "get": {
         "tags": [
@@ -3417,6 +3706,7 @@
             "anyOf": [
               {
                 "type": "integer",
+                "maximum": 525600.0,
                 "exclusiveMinimum": 0.0
               },
               {
@@ -3853,6 +4143,32 @@
         },
         "type": "object",
         "title": "FaceSearchRequest"
+      },
+      "FailReason": {
+        "type": "string",
+        "enum": [
+          "unsupported",
+          "empty",
+          "too_large",
+          "not_accepted",
+          "no_space",
+          "not_media",
+          "damaged",
+          "cannot_save",
+          "interrupted"
+        ],
+        "title": "FailReason"
+      },
+      "FileState": {
+        "type": "string",
+        "enum": [
+          "uploading",
+          "saving",
+          "saved",
+          "duplicate",
+          "failed"
+        ],
+        "title": "FileState"
       },
       "FolderDetails": {
         "properties": {
@@ -6223,6 +6539,211 @@
         ],
         "title": "PurgeFrameCacheResponse"
       },
+      "ReceiveErrorResponseEnvelope": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/app__schemas__receive__ErrorResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "ReceiveErrorResponseEnvelope",
+        "description": "How an ErrorResponse reaches the client: HTTPException nests it."
+      },
+      "ReceiveFileData": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "received": {
+            "type": "integer",
+            "title": "Received"
+          },
+          "state": {
+            "$ref": "#/components/schemas/FileState"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "size",
+          "received",
+          "state"
+        ],
+        "title": "ReceiveFileData"
+      },
+      "ReceiveSessionData": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReceiveState"
+          },
+          "expires_at": {
+            "type": "string",
+            "title": "Expires At"
+          },
+          "is_paused": {
+            "type": "boolean",
+            "title": "Is Paused"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "urls": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiveUrl"
+            },
+            "type": "array",
+            "title": "Urls"
+          },
+          "device_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Name"
+          },
+          "file_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Count"
+          },
+          "total_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Bytes"
+          },
+          "bits_per_second": {
+            "type": "integer",
+            "title": "Bits Per Second"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiveFileData"
+            },
+            "type": "array",
+            "title": "Files"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "state",
+          "expires_at",
+          "is_paused",
+          "urls",
+          "bits_per_second",
+          "files"
+        ],
+        "title": "ReceiveSessionData"
+      },
+      "ReceiveSessionResponse": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ReceiveSessionData"
+          }
+        },
+        "type": "object",
+        "required": [
+          "success",
+          "message",
+          "data"
+        ],
+        "title": "ReceiveSessionResponse"
+      },
+      "ReceiveState": {
+        "type": "string",
+        "enum": [
+          "waiting_for_phone",
+          "phone_connected",
+          "awaiting_accept",
+          "receiving",
+          "completed",
+          "declined",
+          "stopped",
+          "cancelled",
+          "disk_full",
+          "expired",
+          "wrong_code"
+        ],
+        "title": "ReceiveState"
+      },
+      "ReceiveUrl": {
+        "properties": {
+          "interface": {
+            "type": "string",
+            "title": "Interface"
+          },
+          "ip": {
+            "type": "string",
+            "title": "Ip"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "interface",
+          "ip",
+          "url"
+        ],
+        "title": "ReceiveUrl",
+        "description": "One address for the QR code. The link's secret is in its fragment."
+      },
       "RenameClusterData": {
         "properties": {
           "cluster_id": {
@@ -7555,6 +8076,29 @@
         "description": "Error response model"
       },
       "app__schemas__metadata_export__ErrorResponse": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success",
+            "default": false
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "error": {
+            "type": "string",
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message",
+          "error"
+        ],
+        "title": "ErrorResponse"
+      },
+      "app__schemas__receive__ErrorResponse": {
         "properties": {
           "success": {
             "type": "boolean",
