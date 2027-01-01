@@ -194,15 +194,26 @@ class TestWhere:
             (["Users", "me", "OneDrive", "Pictures"], False),
             (["Users", "me", "OneDrive - Contoso", "Pictures"], False),
             (["Library", "CloudStorage", "onedrive-Personal", "Pictures"], False),
+            (["Library", "Mobile Documents", "com~apple~CloudDocs"], False),
+            (["Users", "me", "iCloudDrive", "Pictures"], False),
+            (["Users", "me", "Dropbox (Personal)", "Pictures"], False),
+            (["G:", "My Drive", "Pictures"], False),
+            (["home", "me", "Nextcloud", "Bilder"], False),
         ],
     )
     @pytest.mark.parametrize("separator", ["/", "\\"])
-    def test_a_folder_that_onedrive_uploads_is_avoided(
+    def test_a_folder_that_a_cloud_uploads_is_avoided(
         self, folders: List[str], stays: bool, separator: str
     ) -> None:
         pictures = separator.join(["", *folders])
         expected = pictures if stays else os.path.expanduser("~")
         assert _receive_parent(pictures) == expected
+
+    @pytest.mark.skipif(os.name == "nt", reason="Windows tells the real place")
+    def test_a_link_to_such_a_folder_is_avoided(self, tmp_path: Path) -> None:
+        (tmp_path / "Dropbox" / "Pictures").mkdir(parents=True)
+        (tmp_path / "Pictures").symlink_to(tmp_path / "Dropbox" / "Pictures")
+        assert _receive_parent(str(tmp_path / "Pictures")) == os.path.expanduser("~")
 
 
 class TestLibrary:
