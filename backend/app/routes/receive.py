@@ -1,7 +1,8 @@
 from functools import partial
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
+from pydantic import BaseModel
 from starlette.datastructures import State
 
 from app.config.settings import RECEIVE_FOLDER_PATH
@@ -14,18 +15,56 @@ from app.receive.registry import (
     receive_registry_current,
     receive_registry_end,
 )
+from app.receive.uploads import FailReason, FileState
 from app.routes.dependencies import get_state
 from app.routes.folders import add_folder, sync_folder
 from app.schemas.folders import AddFolderRequest, SyncFolderRequest
-from app.schemas.receive import (
-    ErrorResponse,
-    ReceiveErrorResponseEnvelope,
-    ReceiveSessionData,
-    ReceiveSessionResponse,
-)
+from app.schemas.receive import ErrorResponse, ReceiveErrorResponseEnvelope
 from app.utils.receive import receive_util_create, receive_util_describe
 
 logger = get_logger(__name__)
+
+
+class ReceiveUrl(BaseModel):
+    """One address for the QR code. The link's secret is in its fragment."""
+
+    interface: str
+    ip: str
+    url: str
+
+
+class ReceiveFileData(BaseModel):
+    name: str
+    size: int
+    received: int
+    state: FileState
+    # Only for a file that failed.
+    reason: Optional[FailReason] = None
+
+
+class ReceiveSessionData(BaseModel):
+    id: str
+    state: ReceiveState
+    # The phone went quiet during a transfer. It can still come back.
+    is_paused: bool
+    # Only while waiting for a phone; afterwards neither lets anyone in.
+    code: Optional[str] = None
+    # One entry per candidate interface: which of them a phone can actually
+    # reach depends on the network, so the caller picks.
+    urls: List[ReceiveUrl]
+    device_name: Optional[str] = None
+    file_count: Optional[int] = None
+    total_bytes: Optional[int] = None
+    # The average of the last few seconds, 0 when nothing arrives.
+    bits_per_second: int
+    files: List[ReceiveFileData]
+
+
+class ReceiveSessionResponse(BaseModel):
+    success: bool
+    message: str
+    data: ReceiveSessionData
+
 
 # Where PictoPy's window comes from: on macOS and Linux, on Windows, and during
 # development. The last one is this API's own documentation.
