@@ -85,6 +85,7 @@ nav:
       - Python Backend Image Processing: backend/backend_python/image-processing.md
       - Python Backend Semantic Search: backend/backend_python/semantic-search.md
       - Python Backend Album Sharing: backend/backend_python/album-sharing.md
+      - Python Backend Receiving Photos: backend/backend_python/receiving-photos.md
       - Python Backend Metadata Export: backend/backend_python/metadata-export.md
       - Rust Backend API: backend/backend_rust/api.md
 

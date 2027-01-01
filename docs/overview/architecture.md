@@ -47,6 +47,24 @@ The system generates a reusable embedding for each photo in the background and e
 
 See [Semantic Search](../backend/backend_python/semantic-search.md) for the full architecture.
 
+### Receiving Photos from a Phone
+
+A phone can send photos and videos over the local network, with nothing but its browser. The backend opens a listener
+of its own for this, only as long as a session lasts, because the main one can't be reached from other devices. The
+phone encrypts everything with a key from the QR code and uploads every file in pieces. A file is checked when it is complete, and only then moved into the
+`PictoShare` folder, which is indexed like any other folder of the library.
+
+```mermaid
+flowchart LR
+    P["Phone<br/>browser"] -- "encrypted, port 52130" --> R["Receive server<br/>only during a session"]
+    D["Desktop app"] -- "localhost" --> M["Main backend"]
+    M -- "starts and stops" --> R
+    R -- "complete files" --> F[("PictoShare")]
+    F -- "indexed" --> G[("SQLite Database")]
+```
+
+See [Receiving Photos](../backend/backend_python/receiving-photos.md) for the full architecture.
+
 ## Backend API Architecture
 
 PictoPy's Python backend exposes its HTTP API through FastAPI.
