@@ -316,29 +316,44 @@
 
   // ---- hashing and sealing -------------------------------------------------
 
-  // What to call when a job is done.
+  // What to call when a job is done, or never will be.
   const jobs = new Map();
   let lastJob = 0;
+  let failure = null;
 
   const workers = Array.from({ length: FILES_AT_ONCE }, () => new Worker("static/worker.js"));
   for (const worker of workers) {
     worker.onmessage = ({ data: { id, result } }) => {
-      jobs.get(id)(result);
+      jobs.get(id)?.resolve(result);
       jobs.delete(id);
     };
   }
 
   /** Rejects once a worker cannot do its job, for example because it did not load. */
   const failed = new Promise((resolve, reject) => {
-    for (const worker of workers) worker.onerror = () => reject(new Error("A worker failed"));
+    for (const worker of workers) {
+      worker.onerror = () => {
+        failure = new Error("A worker failed");
+        for (const job of jobs.values()) job.reject(failure);
+        jobs.clear();
+        reject(failure);
+      };
+    }
   });
 
-  /** Have one of the JOBS in worker.js done. What is handed over is gone here. */
+  /**
+   * Have one of the JOBS in worker.js done. What is handed over is gone here.
+   *
+   * Not a race against `failed`: Safari would keep the result of every race in
+   * memory, which adds up to the whole video.
+   */
   function work(job, details, handOver = []) {
-    const id = (lastJob += 1);
-    const done = new Promise((resolve) => jobs.set(id, resolve));
-    workers[id % workers.length].postMessage({ id, job, details }, handOver);
-    return Promise.race([done, failed]);
+    return new Promise((resolve, reject) => {
+      if (failure) throw failure;
+      const id = (lastJob += 1);
+      jobs.set(id, { resolve, reject });
+      workers[id % workers.length].postMessage({ id, job, details }, handOver);
+    });
   }
 
   function key() {
