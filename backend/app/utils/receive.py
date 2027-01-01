@@ -22,6 +22,7 @@ from app.receive.registry import (
 )
 from app.receive.server import (
     receive_server_port,
+    receive_server_revive,
     receive_server_start,
     receive_server_stop,
 )
@@ -105,6 +106,7 @@ async def _supervise(session_id: str, refresh_library: Callable[[], None]) -> No
         and session.id == session_id
         and session.is_live
     ):
+        await receive_server_revive()
         if receive_server_port() is None:
             receive_registry_end(session_id, ReceiveState.STOPPED)
         elif receive_uploads_are_busy(session_id):

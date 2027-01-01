@@ -7,7 +7,7 @@ What the phone can reach is covered separately in test_receive_routes.py.
 import asyncio
 from datetime import timedelta
 from pathlib import Path
-from typing import Iterator, List, Optional
+from typing import Iterator, List, NoReturn, Optional
 
 import httpx
 import pytest
@@ -30,6 +30,7 @@ from app.utils import receive as receive_utils
 from app.utils.network import InterfaceCandidate
 from app.utils.receive import receive_util_create
 from tests.test_receive_seal import KEY, Sealed
+from tests.test_receive_server import lose_port
 
 
 @pytest.fixture(autouse=True)
@@ -375,6 +376,37 @@ class TestListener:
             await receive_server_stop()
 
         asyncio.run(scenario())
+
+    @pytest.mark.parametrize("is_free", [True, False])
+    def test_a_session_goes_on_if_its_port_can_be_opened_again(
+        self, monkeypatch: pytest.MonkeyPatch, is_free: bool
+    ) -> None:
+        def taken() -> NoReturn:
+            raise OSError("Address already in use")
+
+        async def scenario() -> ReceiveState:
+            session = await receive_util_create(lambda: None)
+            assert session is not None
+            receive_registry_pair(session.token, session.code, KEY, "iPhone")
+            port = receive_server_port()
+            if not is_free:
+                monkeypatch.setattr(receive_server, "_bind_first_free", taken)
+            lose_port()
+            await asyncio.sleep(0.5)
+            if is_free:
+                async with httpx.AsyncClient(
+                    trust_env=False, auth=Sealed(session.token)
+                ) as phone:
+                    answer = await phone.get(f"http://127.0.0.1:{port}/r/status")
+                    assert answer.json()["state"] == "phone_connected"
+            current = receive_registry_current()
+            assert current is not None
+            await receive_server_stop()
+            return current.state
+
+        assert asyncio.run(scenario()) is (
+            ReceiveState.PHONE_CONNECTED if is_free else ReceiveState.STOPPED
+        )
 
     def test_a_session_ends_if_its_listener_dies(self) -> None:
         async def scenario() -> ReceiveState:

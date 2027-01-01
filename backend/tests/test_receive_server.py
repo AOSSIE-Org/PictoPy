@@ -1,11 +1,13 @@
 import asyncio
+import contextlib
 import logging
 import signal
 import socket
 import ssl
 import sys
+import time
 from pathlib import Path
-from typing import Iterator, List, Optional, Tuple
+from typing import Any, Iterator, List, Optional, Tuple
 
 import httpx
 import pytest
@@ -15,6 +17,7 @@ from app.receive import registry, storage
 from app.receive import server as receive_server
 from app.receive.server import (
     receive_server_port,
+    receive_server_revive,
     receive_server_start,
     receive_server_stop,
 )
@@ -69,6 +72,164 @@ class TestSurface:
             return response.status_code
 
         assert asyncio.run(scenario()) == 404
+
+
+def lose_port() -> None:
+    """What asyncio does on Windows when a connection breaks too early."""
+    listener = receive_server._listener
+    assert listener is not None
+    loop: Any = asyncio.get_running_loop()
+    for server in listener.server.servers:
+        for sock in server._sockets:
+            loop._stop_serving(sock)
+
+
+async def _connect(
+    port: int, sent: bytes = b""
+) -> Tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(sent)
+    return reader, writer
+
+
+async def _closes(reader: asyncio.StreamReader, within: float = 5) -> bytes:
+    """What still arrives until the other side hangs up. Fails if it does not."""
+    received = b""
+    with contextlib.suppress(ConnectionError):
+        while part := await asyncio.wait_for(reader.read(1000), within):
+            received += part
+    return received
+
+
+class TestConnections:
+    """Anyone on the Wi-Fi can connect, also without the QR code."""
+
+    @pytest.mark.parametrize(
+        "sent",
+        [
+            b"",
+            b"GET /r/ HTTP/1.1\r\nHost: x\r\n",
+            # Answered with 404 before all of it is here.
+            b"POST /r/hello HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\nabc",
+        ],
+        ids=["nothing", "half a question", "half a body"],
+    )
+    def test_a_silent_one_is_closed(
+        self, monkeypatch: pytest.MonkeyPatch, sent: bytes
+    ) -> None:
+        monkeypatch.setattr(receive_server, "_SILENCE_SECONDS", 0.1)
+
+        async def scenario() -> None:
+            reader, writer = await _connect(await receive_server_start(), sent)
+            await _closes(reader)
+            writer.close()
+            await receive_server_stop()
+
+        asyncio.run(scenario())
+
+    def test_a_question_that_never_ends_is_not_waited_for(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(receive_server, "_SILENCE_SECONDS", 0.2)
+
+        async def scenario() -> None:
+            reader, writer = await _connect(await receive_server_start())
+
+            async def trickle() -> None:
+                writer.write(b"GET /r/ HTTP/1.1\r\n")
+                while True:
+                    writer.write(b"X-A: a\r\n")
+                    await asyncio.sleep(0.02)
+
+            trickling = asyncio.create_task(trickle())
+            await _closes(reader)
+            trickling.cancel()
+            writer.close()
+            await receive_server_stop()
+
+        asyncio.run(scenario())
+
+    def test_endless_headers_do_not_fill_the_memory(self) -> None:
+        async def scenario() -> Tuple[bytes, int]:
+            reader, writer = await _connect(
+                await receive_server_start(), b"GET /r/ HTTP/1.1\r\nHost: x\r\n"
+            )
+            sent = 0
+            with contextlib.suppress(ConnectionError):
+                while sent < 50_000_000 and not reader.at_eof():
+                    writer.write(b"X-A: " + b"a" * 60_000 + b"\r\n")
+                    sent += 60_000
+                    await writer.drain()
+                    await asyncio.sleep(0)
+            answer = await _closes(reader)
+            writer.close()
+            await receive_server_stop()
+            return answer, sent
+
+        answer, sent = asyncio.run(scenario())
+        assert answer == b"" or answer.startswith(b"HTTP/1.1 400 ")
+        assert sent < 50_000_000
+
+    @pytest.mark.parametrize("limit", ["_MAX_PER_DEVICE", "_MAX_CONNECTIONS"])
+    def test_too_many_are_refused_until_some_are_gone(
+        self, monkeypatch: pytest.MonkeyPatch, limit: str
+    ) -> None:
+        monkeypatch.setattr(receive_server, limit, 3)
+
+        async def scenario() -> None:
+            port = await receive_server_start()
+            silent = [await _connect(port) for _ in range(3)]
+            with pytest.raises(httpx.TransportError):
+                await _get(port, "/r/")
+            silent[0][1].close()
+            await asyncio.sleep(0.1)
+            assert (await _get(port, "/r/")).status_code == 200
+            for _, writer in silent[1:]:
+                writer.close()
+            await receive_server_stop()
+
+        asyncio.run(scenario())
+
+    def test_slow_work_is_waited_for(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Checking a long video takes minutes, and sends nothing meanwhile."""
+        monkeypatch.setattr(receive_server, "_SILENCE_SECONDS", 0.2)
+
+        async def slow(scope: Any, receive: Any, send: Any) -> None:
+            await asyncio.sleep(0.5)
+            await send({"type": "http.response.start", "status": 204, "headers": []})
+            await send({"type": "http.response.body"})
+
+        monkeypatch.setattr(receive_server, "create_receive_app", lambda: slow)
+
+        async def scenario() -> float:
+            reader, writer = await _connect(
+                await receive_server_start(), b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"
+            )
+            assert (await reader.readline()).startswith(b"HTTP/1.1 204 ")
+            answered = time.monotonic()
+            await _closes(reader)
+            silence = time.monotonic() - answered
+            writer.close()
+            await receive_server_stop()
+            return silence
+
+        # The silence only begins with the answer.
+        assert asyncio.run(scenario()) > 0.15
+
+    def test_websockets_are_not_spoken(self) -> None:
+        async def scenario() -> bytes:
+            reader, writer = await _connect(
+                await receive_server_start(),
+                b"GET /r/ HTTP/1.1\r\nHost: x\r\nConnection: Upgrade, close\r\n"
+                b"Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"
+                b"Sec-WebSocket-Key: MTIzNDU2Nzg5MDEyMzQ1Ng==\r\n\r\n",
+            )
+            answer = await _closes(reader)
+            writer.close()
+            await receive_server_stop()
+            return answer
+
+        assert asyncio.run(scenario()).startswith(b"HTTP/1.1 200 ")
 
 
 class TestLifecycle:
@@ -131,6 +292,68 @@ class TestLifecycle:
             return receive_server_port()
 
         assert asyncio.run(scenario()) is None
+
+    def test_it_is_gone_as_soon_as_stopping_is_over(self) -> None:
+        async def scenario() -> Optional[int]:
+            await receive_server_start()
+            listener = receive_server._listener
+            assert listener is not None
+            # As if it had yet to hear that the server ended.
+            listener.task.remove_done_callback(receive_server._on_serve_done)
+            await receive_server_stop()
+            return receive_server_port()
+
+        assert asyncio.run(scenario()) is None
+
+    @pytest.mark.parametrize(
+        "sent",
+        [
+            b"GET /r/ HT",
+            b"GET /r/ HTTP/1.1\r\nHost: x\r\n\r\n",
+            b"GET /r/ HTTP/1.1\r\nHost: x\r\n\r\n" * 3,
+            b"GET /r/ HTTP/1.1\r\nHost: x\r\n\r\nGET /r/ HT",
+            b"PUT /r/files/a?offset=0 HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\nabc",
+            b"nonsense\r\n\r\n",
+        ],
+    )
+    def test_a_connection_in_any_state_lets_it_stop(
+        self, caplog: pytest.LogCaptureFixture, sent: bytes
+    ) -> None:
+        async def scenario() -> Optional[int]:
+            reader, writer = await _connect(await receive_server_start(), sent)
+            await asyncio.sleep(0.1)
+            await asyncio.wait_for(receive_server_stop(), timeout=3)
+            await _closes(reader)
+            writer.close()
+            return receive_server_port()
+
+        assert asyncio.run(scenario()) is None
+        assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
+
+    def test_a_port_that_was_lost_is_opened_again(self) -> None:
+        async def scenario() -> Tuple[int, Optional[int]]:
+            await receive_server_revive()
+            port = await receive_server_start()
+            await receive_server_revive()
+            healthy = receive_server._listener
+            assert healthy is not None
+            lose_port()
+            with pytest.raises(httpx.TransportError):
+                async with httpx.AsyncClient(trust_env=False, timeout=0.3) as client:
+                    await client.get(f"http://127.0.0.1:{port}/r/")
+
+            await receive_server_revive()
+            assert receive_server._listener is not healthy
+            assert (await _get(port, "/r/")).status_code == 200
+            revived = receive_server._listener
+            await receive_server_revive()
+            assert receive_server._listener is revived
+            port_now = receive_server_port()
+            await receive_server_stop()
+            return port, port_now
+
+        before, after = asyncio.run(scenario())
+        assert before == after
 
     def test_a_busy_port_falls_back_to_the_next(self) -> None:
         async def scenario() -> Tuple[int, int]:

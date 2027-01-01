@@ -12,9 +12,10 @@ import contextlib
 import socket
 import sys
 from dataclasses import dataclass
-from typing import Iterator, List, Optional
+from typing import Any, Iterator, List, Optional
 
 from uvicorn import Config, Server
+from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from app.config.settings import RECEIVE_SERVER_PORT
 from app.logging.setup_logging import get_logger
@@ -29,6 +30,54 @@ _PORT_ATTEMPTS = 5
 # quitting PictoPy from hanging on a phone that stopped responding.
 _GRACEFUL_SECONDS = 3
 _STOP_TIMEOUT = 5.0
+
+# Every connection is an open file, and macOS allows PictoPy only 256 of those.
+# The browser of a phone opens six.
+_MAX_CONNECTIONS = 50
+_MAX_PER_DEVICE = 20
+
+# How long a connection may stay open without asking for anything.
+_SILENCE_SECONDS = 15.0
+
+
+class _Connection(H11Protocol):
+    """
+    A connection that nobody can use to bring PictoPy to a halt.
+
+    Anyone on the Wi-Fi can open one, also without the QR code, and uvicorn
+    limits neither their number nor how long they stay. Its faster httptools
+    would also keep a header without end in memory.
+    """
+
+    _watch: Optional[asyncio.TimerHandle] = None
+
+    def connection_made(self, transport: asyncio.Transport) -> None:
+        super().connection_made(transport)
+        devices = [other.client and other.client[0] for other in self.connections]
+        own = self.client and self.client[0]
+        if len(devices) > _MAX_CONNECTIONS or devices.count(own) > _MAX_PER_DEVICE:
+            transport.abort()
+        else:
+            self._watch_silence()
+
+    def connection_lost(self, exc: Optional[Exception]) -> None:
+        if self._watch is not None:
+            self._watch.cancel()
+        super().connection_lost(exc)
+
+    def _watch_silence(self) -> None:
+        request = self.cycle
+        is_answered = request is None or request.response_started
+        self._watch = self.loop.call_later(
+            _SILENCE_SECONDS, self._close_if_silent, request, is_answered
+        )
+
+    def _close_if_silent(self, last_request: Any, was_answered: bool) -> None:
+        """Unless something was asked or answered since the last look."""
+        if was_answered and self.cycle is last_request:
+            self.transport.abort()
+        else:
+            self._watch_silence()
 
 
 class _EmbeddedServer(Server):
@@ -111,6 +160,10 @@ async def receive_server_start() -> int:
             Config(
                 app=create_receive_app(),
                 lifespan="off",
+                http=_Connection,
+                ws="none",
+                # How many it takes in at once, before any of them is counted.
+                backlog=_MAX_CONNECTIONS,
                 # uvicorn's loggers are shared by the whole process, so setting a
                 # level here would change the main backend's logging too.
                 log_config=None,
@@ -151,7 +204,35 @@ async def receive_server_stop() -> None:
             logger.warning("Receive server did not stop in time; cancelling it")
             listener.task.cancel()
             await asyncio.wait([listener.task])
+        # Its callback may only come after this, and the next start would then be
+        # handed this one.
+        _on_serve_done(listener.task)
         logger.info("Receive server stopped")
+
+
+async def receive_server_revive() -> None:
+    """
+    Start a listener again that runs but can no longer be reached.
+
+    On Windows, asyncio closes the port for good when a connection breaks while
+    it is being accepted, see https://github.com/python/cpython/issues/93821.
+    """
+    listener = _listener
+    if (
+        listener is None
+        or not listener.server.started
+        or all(
+            sock.fileno() != -1
+            for server in listener.server.servers
+            for sock in server.sockets
+        )
+    ):
+        return
+    logger.warning("The receive server lost its port; starting it again")
+    await receive_server_stop()
+    # If it cannot, there is no port, and that ends the session.
+    with contextlib.suppress(OSError):
+        await receive_server_start()
 
 
 def receive_server_port() -> Optional[int]:
