@@ -68,6 +68,7 @@ nav:
       - Features: overview/features.md
       - Architecture: overview/architecture.md
       - Sharing Albums: overview/sharing-albums.md
+      - Receiving Photos: overview/receiving-photos.md
       - Metadata Export: overview/metadata-export.md
 
   - Setup:
@@ -94,6 +95,7 @@ nav:
       - UI Components: frontend/ui-components.md
       - State Management: frontend/state-management.md
       - Memories: frontend/memories.md
+      - Receiving Photos: frontend/receiving-photos.md
       - Screenshots: frontend/screenshots.md
 
 extra:

@@ -79,6 +79,9 @@ These implement specific features and often use the primitives above:
 - **Dialog/** – `InfoDialog`, `FaceSearchDialog`, `MultiPersonSearchDialog`. Every face search, including the
   webcam, dispatches the matching videos with `setVideos` as well as the photos; the Home and AI Tagging pages show them only while a
   search is active, so the Videos page's own list never leaks into the gallery
+- **Receive/** – `ReceiveDialog` receives photos from a phone, opened by **Receive from phone** on the Home page.
+  It follows the session through `useReceiveSession` and shows one step at a time; `ConnectPhone` is the step with the
+  QR code. Closing it doesn't stop a transfer. See [Receive Dialog](receiving-photos.md)
 - **Loader/** – `GlobalLoader`
 - **EmptyStates/** – `EmptyGalleryState`, `EmptyAITaggingState`
 
