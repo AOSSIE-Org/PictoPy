@@ -261,6 +261,7 @@
     not_accepted: "More than your computer agreed to. Send it separately",
     no_space: "Not enough space on your computer",
     not_media: "This file can't be opened",
+    too_many_pixels: "Too many megapixels. PictoPy can't open photos this large yet",
     damaged: "Damaged on the way. Please send it again",
     cannot_save: "Your computer couldn't save it",
     interrupted: "Not sent",
@@ -316,29 +317,44 @@
 
   // ---- hashing and sealing -------------------------------------------------
 
-  // What to call when a job is done.
+  // What to call when a job is done, or never will be.
   const jobs = new Map();
   let lastJob = 0;
+  let failure = null;
 
   const workers = Array.from({ length: FILES_AT_ONCE }, () => new Worker("static/worker.js"));
   for (const worker of workers) {
     worker.onmessage = ({ data: { id, result } }) => {
-      jobs.get(id)(result);
+      jobs.get(id)?.resolve(result);
       jobs.delete(id);
     };
   }
 
   /** Rejects once a worker cannot do its job, for example because it did not load. */
   const failed = new Promise((resolve, reject) => {
-    for (const worker of workers) worker.onerror = () => reject(new Error("A worker failed"));
+    for (const worker of workers) {
+      worker.onerror = () => {
+        failure = new Error("A worker failed");
+        for (const job of jobs.values()) job.reject(failure);
+        jobs.clear();
+        reject(failure);
+      };
+    }
   });
 
-  /** Have one of the JOBS in worker.js done. What is handed over is gone here. */
+  /**
+   * Have one of the JOBS in worker.js done. What is handed over is gone here.
+   *
+   * Not a race against `failed`: Safari would keep the result of every race in
+   * memory, which adds up to the whole video.
+   */
   function work(job, details, handOver = []) {
-    const id = (lastJob += 1);
-    const done = new Promise((resolve) => jobs.set(id, resolve));
-    workers[id % workers.length].postMessage({ id, job, details }, handOver);
-    return Promise.race([done, failed]);
+    return new Promise((resolve, reject) => {
+      if (failure) throw failure;
+      const id = (lastJob += 1);
+      jobs.set(id, { resolve, reject });
+      workers[id % workers.length].postMessage({ id, job, details }, handOver);
+    });
   }
 
   function key() {
@@ -346,22 +362,26 @@
     return Uint8Array.from(bytes, (byte) => byte.charCodeAt(0));
   }
 
-  /**
-   * Tells this phone apart from others that have the link, also after a reload.
-   * Not a cookie, which everyone on the Wi-Fi could read and browsers may refuse.
-   */
-  function deviceKey() {
-    const fresh = hex(crypto.getRandomValues(new Uint8Array(32)));
+  /** Random bytes that are still the same after a reload. */
+  function remember(storage, name, count) {
+    const fresh = hex(crypto.getRandomValues(new Uint8Array(count)));
     try {
-      if (!/^[0-9a-f]{64}$/.test(localStorage.deviceKey)) localStorage.deviceKey = fresh;
-      return localStorage.deviceKey;
+      const known = window[storage];
+      if (!/^[0-9a-f]+$/.test(known[name]) || known[name].length !== fresh.length) known[name] = fresh;
+      return known[name];
     } catch {
       // Storage is turned off, so only a reload would have to start over.
       return fresh;
     }
   }
 
-  const DEVICE_KEY = deviceKey();
+  // Tells this phone apart from others that have the link. Not a cookie, which
+  // everyone on the Wi-Fi could read and browsers may refuse.
+  const DEVICE_KEY = remember("localStorage", "deviceKey", 32);
+
+  // Tells this tab apart from others on this phone that have the link open. The
+  // one that finishes first must not end it for the rest.
+  const PAGE = remember("sessionStorage", "page", 8);
 
   // ---- talking to the computer ---------------------------------------------
 
@@ -375,7 +395,7 @@
    * quiet is fine as long as the computer still answers something else.
    */
   async function ask(method, path, { body = "", patience = 0, onSent = () => {} } = {}) {
-    const { ticket, sealed } = await work("seal", { key: key(), phone: DEVICE_KEY, request: `${method} /r/${path}`, body });
+    const { ticket, sealed } = await work("seal", { key: key(), phone: DEVICE_KEY + PAGE, request: `${method} /r/${path}`, body });
     const isPiece = method === "PUT";
     if (isPiece && ending) throw ending;
     return new Promise((resolve, reject) => {
@@ -720,6 +740,8 @@
       let [status] = (await askUntilAnswered("POST", "prepare", { body, patience: PATIENCE, attempts: ATTEMPTS })).files;
       while (status.state === "uploading" || status.state === "saving") status = await advance(item, status);
       item.finish(status);
+      // Stopped while the computer was saving this one, so the summary is out of date.
+      if (ending) await updateSummary();
     } catch (error) {
       if (error instanceof Over) throw error;
       const reason = error instanceof Unreadable ? "unreadable" : error instanceof Unreachable ? "interrupted" : "cannot_save";
@@ -732,14 +754,19 @@
    * would take the phone for lost, and the phone would not hear of a stop.
    */
   async function stayInTouch() {
-    while (!ending) {
+    for (;;) {
       await sleep(CONTACT_SECONDS);
+      // Afterwards it would look as if this page still had something to send.
+      if (ending || !isSending) return;
       const { state } = await askUntilAnswered("GET", "status");
       if (state !== "receiving") throw new Over(state);
     }
   }
 
+  let isSending = false;
+
   async function sendAll() {
+    isSending = true;
     $("headline").textContent = "Sending";
     $("details").textContent = "";
     $("sending").hidden = false;
@@ -750,7 +777,10 @@
     };
     const meter = setInterval(measureSpeed, 1000);
     const sending = Promise.all(Array.from({ length: FILES_AT_ONCE }, sendRest));
-    await Promise.race([sending, stayInTouch()]).finally(() => clearInterval(meter));
+    await Promise.race([sending, stayInTouch()]).finally(() => {
+      isSending = false;
+      clearInterval(meter);
+    });
   }
 
   // ---- from start to end ---------------------------------------------------
@@ -787,8 +817,11 @@
 
     if (status.state === "receiving") {
       await sendAll();
-      // The computer may still be busy with the last file.
-      while ((status = await askUntilAnswered("POST", "done")).state === "receiving") await sleep(1);
+      while ((status = await askUntilAnswered("POST", "done")).state === "receiving") {
+        $("headline").textContent = "Almost done";
+        $("details").textContent = "Your computer is still receiving files from this phone.";
+        await sleep(1);
+      }
     }
     throw new Over(status.state);
   }
@@ -808,6 +841,10 @@
     $("details").textContent = [parts.join(" · "), details].filter(Boolean).join(". ");
   }
 
+  function updateSummary() {
+    return ask("GET", "status").then(summarize, () => {});
+  }
+
   async function finish(error) {
     ending = error instanceof Over && error.message in ENDINGS ? error : new Over("broken");
     keepOpen([]);
@@ -820,7 +857,7 @@
     for (const item of items) if (item.state === "waiting") item.finish({ state: "failed", reason: "interrupted" });
     $("list").className = "over";
     summarize({ saved: 0, duplicates: 0, failed: 0 });
-    await ask("GET", "status").then(summarize, () => {});
+    await updateSummary();
   }
 
   /** Tell the computer, which would otherwise wait for this phone for a while. */

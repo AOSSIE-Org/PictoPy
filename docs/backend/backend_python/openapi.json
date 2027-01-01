@@ -2808,6 +2808,16 @@
               }
             }
           },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveErrorResponseEnvelope"
+                }
+              }
+            }
+          },
           "409": {
             "description": "Conflict",
             "content": {
@@ -2845,6 +2855,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ReceiveSessionResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveErrorResponseEnvelope"
                 }
               }
             }
@@ -2900,6 +2920,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveErrorResponseEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {
@@ -2973,6 +3003,16 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveErrorResponseEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -3044,6 +3084,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiveErrorResponseEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {
@@ -4153,6 +4203,7 @@
           "not_accepted",
           "no_space",
           "not_media",
+          "too_many_pixels",
           "damaged",
           "cannot_save",
           "interrupted"
@@ -6598,10 +6649,6 @@
           "state": {
             "$ref": "#/components/schemas/ReceiveState"
           },
-          "expires_at": {
-            "type": "string",
-            "title": "Expires At"
-          },
           "is_paused": {
             "type": "boolean",
             "title": "Is Paused"
@@ -6673,7 +6720,6 @@
         "required": [
           "id",
           "state",
-          "expires_at",
           "is_paused",
           "urls",
           "bits_per_second",

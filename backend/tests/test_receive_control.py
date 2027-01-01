@@ -7,7 +7,7 @@ What the phone can reach is covered separately in test_receive_routes.py.
 import asyncio
 from datetime import timedelta
 from pathlib import Path
-from typing import Iterator, List, Optional
+from typing import Iterator, List, NoReturn, Optional
 
 import httpx
 import pytest
@@ -30,6 +30,7 @@ from app.utils import receive as receive_utils
 from app.utils.network import InterfaceCandidate
 from app.utils.receive import receive_util_create
 from tests.test_receive_seal import KEY, Sealed
+from tests.test_receive_server import lose_port
 
 
 @pytest.fixture(autouse=True)
@@ -80,7 +81,7 @@ def desktop(monkeypatch: pytest.MonkeyPatch) -> TestClient:
             )
         ],
     )
-    return TestClient(_app())
+    return TestClient(_app(), base_url="http://localhost:52123")
 
 
 def _phone_asks() -> str:
@@ -101,7 +102,6 @@ class TestControl:
         assert answer.json()["data"] == {
             "id": session.id,
             "state": "waiting_for_phone",
-            "expires_at": session.expires_at.isoformat(),
             "is_paused": False,
             "code": session.code,
             "urls": [
@@ -221,6 +221,56 @@ class TestControl:
         assert session is not None and session.state is ReceiveState.STOPPED
 
 
+class TestOnlyPictoPy:
+    """Any website can send requests to localhost from a browser on it."""
+
+    def _answers(self, desktop: TestClient, **headers: str) -> List[int]:
+        session = receive_registry_current()
+        assert session is not None
+        address = f"/receive/sessions/{session.id}"
+        return [
+            desktop.request(method, path, headers=headers).status_code
+            for method, path in (
+                ("GET", "/receive/sessions/current"),
+                ("POST", f"{address}/accept"),
+                ("POST", f"{address}/decline"),
+                ("DELETE", address),
+                ("POST", "/receive/sessions"),
+            )
+        ]
+
+    @pytest.mark.parametrize(
+        "origin",
+        ["https://example.com", "null", "http://localhost:3000", "http://localhost"],
+    )
+    def test_a_website_gets_nothing_and_changes_nothing(
+        self, desktop: TestClient, origin: str
+    ) -> None:
+        desktop.post("/receive/sessions")
+        _phone_asks()
+        before = receive_registry_current()
+        assert self._answers(desktop, Origin=origin) == [403] * 5
+        assert receive_registry_current() == before
+
+    def test_a_website_that_points_its_name_here_is_refused_too(
+        self, desktop: TestClient
+    ) -> None:
+        desktop.post("/receive/sessions")
+        assert self._answers(desktop, Host="example.com:52123") == [403] * 5
+
+    @pytest.mark.parametrize(
+        "origin",
+        ["tauri://localhost", "http://tauri.localhost", "http://localhost:1420"],
+    )
+    def test_the_window_works_on_every_system(
+        self, desktop: TestClient, origin: str
+    ) -> None:
+        headers = {"Origin": origin}
+        assert desktop.post("/receive/sessions", headers=headers).status_code == 200
+        current = desktop.get("/receive/sessions/current", headers=headers)
+        assert current.status_code == 200
+
+
 async def _until_closed(timeout: float = 5.0) -> Optional[int]:
     """The listener's port once it has had time to close, None if it did."""
     deadline = asyncio.get_running_loop().time() + timeout
@@ -234,7 +284,7 @@ class TestListener:
         async def scenario() -> List[str]:
             seen: List[str] = []
             desktop = httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=_app()), base_url="http://desktop"
+                transport=httpx.ASGITransport(app=_app()), base_url="http://localhost"
             )
             created = (await desktop.post("/receive/sessions")).json()["data"]
             port = receive_server_port()
@@ -297,6 +347,22 @@ class TestListener:
 
         assert asyncio.run(scenario()) is None
 
+    def test_a_new_session_that_cannot_start_closes_the_one_before(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def denied(session_id: str) -> None:
+            raise PermissionError("The folder is read-only")
+
+        async def scenario() -> Optional[int]:
+            await receive_util_create(lambda: None)
+            assert receive_server_port() is not None
+            monkeypatch.setattr(receive_utils, "receive_storage_check_folder", denied)
+            with pytest.raises(PermissionError):
+                await receive_util_create(lambda: None)
+            return receive_server_port()
+
+        assert asyncio.run(scenario()) is None
+
     def test_a_new_session_gets_its_own_listener_and_stays_open(self) -> None:
         async def scenario() -> None:
             await receive_util_create(lambda: None)
@@ -309,6 +375,37 @@ class TestListener:
             await receive_server_stop()
 
         asyncio.run(scenario())
+
+    @pytest.mark.parametrize("is_free", [True, False])
+    def test_a_session_goes_on_if_its_port_can_be_opened_again(
+        self, monkeypatch: pytest.MonkeyPatch, is_free: bool
+    ) -> None:
+        def taken() -> NoReturn:
+            raise OSError("Address already in use")
+
+        async def scenario() -> ReceiveState:
+            session = await receive_util_create(lambda: None)
+            assert session is not None
+            receive_registry_pair(session.token, session.code, KEY, "iPhone")
+            port = receive_server_port()
+            if not is_free:
+                monkeypatch.setattr(receive_server, "_bind_first_free", taken)
+            lose_port()
+            await asyncio.sleep(0.5)
+            if is_free:
+                async with httpx.AsyncClient(
+                    trust_env=False, auth=Sealed(session.token)
+                ) as phone:
+                    answer = await phone.get(f"http://127.0.0.1:{port}/r/status")
+                    assert answer.json()["state"] == "phone_connected"
+            current = receive_registry_current()
+            assert current is not None
+            await receive_server_stop()
+            return current.state
+
+        assert asyncio.run(scenario()) is (
+            ReceiveState.PHONE_CONNECTED if is_free else ReceiveState.STOPPED
+        )
 
     def test_a_session_ends_if_its_listener_dies(self) -> None:
         async def scenario() -> ReceiveState:

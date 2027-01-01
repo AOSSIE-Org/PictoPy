@@ -1,6 +1,7 @@
 """The routes a phone can reach, over the network."""
 
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional
 
@@ -75,14 +76,20 @@ class TestPage:
         page = phone.get("/r/").text
         for line in (
             "const BLOCK_BYTES = 8388608;",
-            "const MAX_FILE_BYTES = 4294967296;",
+            "const MAX_FILE_BYTES = 4294967295;",
             "const MAX_FILES = 10000;",
         ):
             assert line in page
 
     def test_anyone_may_open_it_because_it_says_nothing(
-        self, phone: TestClient, session: ReceiveSession
+        self,
+        phone: TestClient,
+        session: ReceiveSession,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        # Some numbers, like 1000, are in the page anyway.
+        session = replace(session, code="7391")
+        monkeypatch.setattr(registry, "_session", session)
         page = phone.get("/r/")
         assert page.status_code == 200
         assert session.token not in page.text

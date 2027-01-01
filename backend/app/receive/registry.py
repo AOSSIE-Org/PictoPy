@@ -10,16 +10,22 @@ from __future__ import annotations
 import hmac
 import re
 import secrets
+import sys
 import threading
+import time
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from enum import Enum
-from typing import FrozenSet, Optional
+from typing import Dict, FrozenSet, Optional, Set
 
-from app.receive.seal import receive_seal_open
+from app.receive.seal import RECEIVE_NONCE_BYTES, receive_seal_open
 
 # Every step has to follow the one before it within this time.
 _STEP_TIMEOUT = timedelta(minutes=10)
+
+# Except for choosing. Going through years of photos takes its time, and an
+# iPhone first has to get long videos ready.
+_CHOOSING_TIMEOUT = timedelta(hours=1)
 
 # Longer than a phone at work is ever silent, so a short pause does not show.
 _PAUSED_AFTER = timedelta(seconds=10)
@@ -29,8 +35,9 @@ _MAX_WRONG_CODES = 5
 
 _TOKEN_BYTES = 32
 
-# 32 random bytes in hex.
-_DEVICE_KEY = re.compile(rb"[0-9a-f]{64}")
+# What a phone puts into a ticket, in hex: 32 random bytes of its own, and 8 of
+# the tab that the page is open in.
+_TICKET = re.compile(rb"([0-9a-f]{64})([0-9a-f]{16})")
 
 
 class ReceiveState(str, Enum):
@@ -58,11 +65,21 @@ _LIVE = frozenset(
 )
 
 
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
+def _now() -> timedelta:
+    """
+    How long the computer has been on, including while it was asleep.
+
+    Not the date and time, because correcting the clock of the computer must
+    neither end a session nor keep it open.
+    """
+    if sys.platform == "linux":
+        return timedelta(seconds=time.clock_gettime(time.CLOCK_BOOTTIME))
+    if sys.platform == "darwin":
+        return timedelta(seconds=time.clock_gettime(time.CLOCK_MONOTONIC_RAW))
+    return timedelta(seconds=time.monotonic())
 
 
-def _next_deadline() -> datetime:
+def _next_deadline() -> timedelta:
     return _now() + _STEP_TIMEOUT
 
 
@@ -74,6 +91,11 @@ class ReceiveCaller:
     token: str
     # Tells the phone apart from others that have the same link.
     device_key: str
+    # Tells apart the pages that are open on that phone.
+    page: str
+    # Somebody on the Wi-Fi may have recorded it and sent it again, so it says
+    # nothing about where the phone is now.
+    is_repeat: bool
 
 
 @dataclass(frozen=True)
@@ -91,7 +113,7 @@ class ReceiveSession:
     # The secret in the QR code. It never travels over the network.
     token: str = field(default_factory=lambda: secrets.token_urlsafe(_TOKEN_BYTES))
     code: str = field(default_factory=lambda: f"{secrets.randbelow(10_000):04d}")
-    expires_at: datetime = field(default_factory=_next_deadline)
+    deadline: timedelta = field(default_factory=_next_deadline)
     state: ReceiveState = ReceiveState.WAITING_FOR_PHONE
     # Not just their number, because a browser may send the same one twice on its
     # own, and that must not cost another try.
@@ -109,7 +131,7 @@ class ReceiveSession:
     @property
     def is_paused(self) -> bool:
         """Whether the phone went quiet in the middle of a transfer."""
-        quiet = _STEP_TIMEOUT - (self.expires_at - _now())
+        quiet = _STEP_TIMEOUT - (self.deadline - _now())
         return self.state is ReceiveState.RECEIVING and quiet > _PAUSED_AFTER
 
     @property
@@ -117,7 +139,18 @@ class ReceiveSession:
         return _MAX_WRONG_CODES - len(self.wrong_codes)
 
 
+@dataclass
+class _Heard:
+    """What the paired phone has sent. Only needed while it can still ask."""
+
+    # The random part of every ticket it has used.
+    tickets: Set[bytes] = field(default_factory=set)
+    # When each page that is open on it last gave a sign of life.
+    pages: Dict[str, timedelta] = field(default_factory=dict)
+
+
 _session: Optional[ReceiveSession] = None
+_heard = _Heard()
 # Uvicorn runs sync route handlers in a threadpool, so the session is reachable
 # from more than one thread.
 _lock = threading.Lock()
@@ -126,7 +159,7 @@ _lock = threading.Lock()
 def _refresh() -> Optional[ReceiveSession]:
     """The session with its deadline applied. The caller holds the lock."""
     global _session
-    if _session is not None and _session.is_live and _now() >= _session.expires_at:
+    if _session is not None and _session.is_live and _now() >= _session.deadline:
         _session = replace(_session, state=ReceiveState.EXPIRED)
     return _session
 
@@ -142,7 +175,7 @@ def receive_registry_create() -> Optional[ReceiveSession]:
     A session still waiting for its phone is replaced, and its QR code stops
     working at once.
     """
-    global _session
+    global _session, _heard
     with _lock:
         current = _refresh()
         if (
@@ -152,6 +185,7 @@ def receive_registry_create() -> Optional[ReceiveSession]:
         ):
             return None
         _session = ReceiveSession()
+        _heard = _Heard()
         return _session
 
 
@@ -172,12 +206,21 @@ def receive_registry_identify(ticket: str, request: str) -> Optional[ReceiveCall
     if session is None:
         return None
     try:
-        device_key = receive_seal_open(session.token, bytes.fromhex(ticket), request)
+        sealed = bytes.fromhex(ticket)
+        content = receive_seal_open(session.token, sealed, request)
     except ValueError:
         return None
-    if device_key is None or not _DEVICE_KEY.fullmatch(device_key):
+    match = _TICKET.fullmatch(content or b"")
+    if match is None:
         return None
-    return ReceiveCaller(token=session.token, device_key=device_key.decode())
+    device_key, page = (part.decode() for part in match.groups())
+    nonce = sealed[:RECEIVE_NONCE_BYTES]
+    with _lock:
+        is_repeat = nonce in _heard.tickets
+        # Not for others with the link, who could fill the memory with them.
+        if _phone_session(session.token, device_key) is not None:
+            _heard.tickets.add(nonce)
+    return ReceiveCaller(session.token, device_key, page, is_repeat)
 
 
 def _phone_session(token: str, device_key: str) -> Optional[ReceiveSession]:
@@ -226,7 +269,7 @@ def receive_registry_pair(
                 state=ReceiveState.PHONE_CONNECTED,
                 device_key=device_key,
                 device_name=device_name,
-                expires_at=_next_deadline(),
+                deadline=_now() + _CHOOSING_TIMEOUT,
             )
             return _session
 
@@ -236,7 +279,7 @@ def receive_registry_pair(
         return _session
 
 
-def receive_registry_for_phone(token: str, device_key: str) -> Optional[ReceiveSession]:
+def receive_registry_for_phone(caller: ReceiveCaller) -> Optional[ReceiveSession]:
     """
     The paired phone's session, also after it ended, so the phone hears why.
 
@@ -244,10 +287,27 @@ def receive_registry_for_phone(token: str, device_key: str) -> Optional[ReceiveS
     """
     global _session
     with _lock:
-        session = _phone_session(token, device_key)
-        if session is not None and session.state is ReceiveState.RECEIVING:
-            session = _session = replace(session, expires_at=_next_deadline())
+        session = _phone_session(caller.token, caller.device_key)
+        if (
+            session is not None
+            and session.state is ReceiveState.RECEIVING
+            and not caller.is_repeat
+        ):
+            _heard.pages[caller.page] = _now()
+            session = _session = replace(session, deadline=_next_deadline())
         return session
+
+
+def receive_registry_leave(page: str) -> bool:
+    """
+    Note that a page has sent everything. Returns whether it was the last one.
+
+    The same link can be open twice on a phone, and the page that finishes first
+    must not end the session for the other. One that fell silent does not count.
+    """
+    with _lock:
+        _heard.pages.pop(page, None)
+        return all(_now() - at > _PAUSED_AFTER for at in _heard.pages.values())
 
 
 def receive_registry_request(
@@ -269,7 +329,7 @@ def receive_registry_request(
             state=ReceiveState.AWAITING_ACCEPT,
             file_count=file_count,
             total_bytes=total_bytes,
-            expires_at=_next_deadline(),
+            deadline=_next_deadline(),
         )
         return _session
 
@@ -291,28 +351,32 @@ def receive_registry_answer(session_id: str, accept: bool) -> Optional[ReceiveSe
         _session = replace(
             session,
             state=ReceiveState.RECEIVING if accept else ReceiveState.DECLINED,
-            expires_at=_next_deadline(),
+            deadline=_next_deadline(),
         )
         return _session
 
 
-def receive_registry_touch(session_id: str) -> bool:
-    """
-    Restart the ten minutes, because files are still moving.
+def receive_registry_is_receiving(session_id: str) -> bool:
+    """False means that nothing more may be written for this session."""
+    session = receive_registry_current()
+    return (
+        session is not None
+        and session.id == session_id
+        and session.state is ReceiveState.RECEIVING
+    )
 
-    False means the session is not receiving, so nothing more may be written.
-    """
+
+def receive_registry_touch(session_id: str) -> None:
+    """Restart the ten minutes, because a file is still being saved."""
     global _session
     with _lock:
         session = _refresh()
         if (
-            session is None
-            or session.id != session_id
-            or session.state is not ReceiveState.RECEIVING
+            session is not None
+            and session.id == session_id
+            and session.state is ReceiveState.RECEIVING
         ):
-            return False
-        _session = replace(session, expires_at=_next_deadline())
-        return True
+            _session = replace(session, deadline=_next_deadline())
 
 
 def receive_registry_end(
@@ -327,3 +391,10 @@ def receive_registry_end(
         if session.is_live:
             _session = replace(session, state=state)
         return _session
+
+
+def receive_registry_forget() -> None:
+    """Free what is only needed for as long as the phone can ask."""
+    global _heard
+    with _lock:
+        _heard = _Heard()

@@ -50,10 +50,31 @@ THUMBNAIL_IMAGES_PATH = os.path.join(user_data_dir("PictoPy"), "thumbnails")
 VIDEO_FRAMES_PATH = os.path.join(user_data_dir("PictoPy"), "video_frames")
 
 
+# Whatever is in these folders gets uploaded. Some have a longer name, such as
+# "OneDrive - Company", and macOS keeps most of them in CloudStorage.
+_CLOUD_FOLDERS = (
+    "cloudstorage",
+    "dropbox",
+    "google drive",
+    "icloud",
+    "mobile documents",
+    "my drive",
+    "nextcloud",
+    "onedrive",
+    "owncloud",
+    "pcloud",
+)
+
+
 def _receive_parent(pictures: str) -> str:
-    """The pictures folder, or the home folder if OneDrive would upload it."""
-    folders = pictures.replace("\\", "/").split("/")
-    if any(folder.lower().startswith("onedrive") for folder in folders):
+    """The pictures folder, or the home folder if a cloud would get a copy."""
+    places = [pictures]
+    if os.name != "nt":
+        # It may be a link to such a folder. Windows knows where it really is,
+        # and would wait for a network drive here.
+        places.append(os.path.realpath(pictures))
+    folders = "/".join(places).replace("\\", "/").lower().split("/")
+    if any(folder.startswith(_CLOUD_FOLDERS) for folder in folders):
         return os.path.expanduser("~")
     return pictures
 
@@ -63,7 +84,8 @@ def _receive_parent(pictures: str) -> str:
 RECEIVE_INCOMING_PATH = os.path.join(user_data_dir("PictoPy"), "receiving")
 # Where they go once they are complete.
 RECEIVE_FOLDER_PATH = os.path.join(_receive_parent(user_pictures_dir()), "PictoShare")
-RECEIVE_MAX_FILE_BYTES = 4 * 1024**3
+# The most that fits on a USB stick formatted with FAT32.
+RECEIVE_MAX_FILE_BYTES = 4 * 1024**3 - 1
 # How much of a file a phone reads, hashes and sends at a time.
 RECEIVE_BLOCK_BYTES = 8 * 1024**2
 IMAGES_PATH = "./images"

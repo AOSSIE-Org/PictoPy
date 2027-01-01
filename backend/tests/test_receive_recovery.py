@@ -135,6 +135,7 @@ def run_until_stopped() -> None:
     """Runs in a process of its own. Prints every file the phone gets a tick for."""
     base, stop_at, other_drive, at_once = sys.argv[1:]
     _use_folders(base)
+    _use_library(Path(base).parent, pytest.MonkeyPatch())
     if other_drive:
         _pretend_other_drive()
     steps = 0

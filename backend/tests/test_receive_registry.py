@@ -1,4 +1,7 @@
+import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import timedelta
 from typing import Iterator, List, Optional
 
@@ -6,6 +9,7 @@ import pytest
 
 from app.receive import registry
 from app.receive.registry import (
+    ReceiveCaller,
     ReceiveSession,
     ReceiveState,
     receive_registry_answer,
@@ -13,6 +17,8 @@ from app.receive.registry import (
     receive_registry_current,
     receive_registry_end,
     receive_registry_for_phone,
+    receive_registry_is_receiving,
+    receive_registry_leave,
     receive_registry_pair,
     receive_registry_request,
     receive_registry_touch,
@@ -20,6 +26,8 @@ from app.receive.registry import (
 
 KEY = "a" * 64
 OTHER_KEY = "b" * 64
+PAGE = "1" * 16
+OTHER_PAGE = "2" * 16
 
 
 @pytest.fixture(autouse=True)
@@ -42,6 +50,15 @@ def _pair(session: ReceiveSession, key: str = KEY) -> Optional[ReceiveSession]:
     return receive_registry_pair(session.token, session.code, key, "iPhone")
 
 
+def _ask(
+    session: ReceiveSession, key: str = KEY, page: str = PAGE, is_repeat: bool = False
+) -> Optional[ReceiveSession]:
+    """Any request of a phone."""
+    return receive_registry_for_phone(
+        ReceiveCaller(session.token, key, page, is_repeat)
+    )
+
+
 def _state() -> ReceiveState:
     session = receive_registry_current()
     assert session is not None
@@ -52,6 +69,12 @@ def _awaiting_accept() -> ReceiveSession:
     session = _create()
     _pair(session)
     receive_registry_request(session.token, KEY, 24, 180_000_000)
+    return session
+
+
+def _receiving() -> ReceiveSession:
+    session = _awaiting_accept()
+    receive_registry_answer(session.id, accept=True)
     return session
 
 
@@ -69,24 +92,22 @@ class TestPause:
     def test_a_silent_phone_pauses_the_transfer_until_it_is_back(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        session = _awaiting_accept()
-        receive_registry_answer(session.id, accept=True)
+        session = _receiving()
         _pass_time(monkeypatch, 9 / 60)
         assert not self._is_paused()
         _pass_time(monkeypatch, 2 / 60)
         assert self._is_paused()
         assert _state() is ReceiveState.RECEIVING
 
-        receive_registry_for_phone(session.token, KEY)
+        _ask(session)
         assert not self._is_paused()
 
     def test_it_ends_ten_minutes_after_the_last_sign_of_life(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        session = _awaiting_accept()
-        receive_registry_answer(session.id, accept=True)
+        session = _receiving()
         _pass_time(monkeypatch, 9)
-        receive_registry_for_phone(session.token, KEY)
+        _ask(session)
         _pass_time(monkeypatch, 9.9)
         assert self._is_paused()
         _pass_time(monkeypatch, 0.2)
@@ -96,12 +117,23 @@ class TestPause:
     def test_a_stranger_cannot_keep_it_going(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        session = _awaiting_accept()
-        receive_registry_answer(session.id, accept=True)
+        session = _receiving()
         _pass_time(monkeypatch, 1)
-        receive_registry_for_phone(session.token, "f" * 64)
-        receive_registry_for_phone("wrong", KEY)
+        _ask(session, key="f" * 64)
+        _ask(replace(session, token="wrong"))
         assert self._is_paused()
+
+    def test_a_recorded_request_cannot_keep_it_going(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        session = _receiving()
+        for _ in range(3):
+            _pass_time(monkeypatch, 3)
+            heard = _ask(session, is_repeat=True)
+            assert heard is not None and heard.state is ReceiveState.RECEIVING
+            assert self._is_paused()
+        _pass_time(monkeypatch, 1.1)
+        assert _state() is ReceiveState.EXPIRED
 
     def test_only_a_transfer_can_be_paused(
         self, monkeypatch: pytest.MonkeyPatch
@@ -113,6 +145,37 @@ class TestPause:
         receive_registry_request(session.token, KEY, 1, 1)
         _pass_time(monkeypatch, 1)
         assert not self._is_paused()
+
+
+class TestTwoPages:
+    """The same link, open in two tabs of one phone."""
+
+    def test_the_first_to_finish_waits_for_the_other(self) -> None:
+        session = _receiving()
+        _ask(session)
+        _ask(session, page=OTHER_PAGE)
+        assert not receive_registry_leave(PAGE)
+        # Asking whether it is over does not keep the page here.
+        assert receive_registry_leave(OTHER_PAGE)
+        assert receive_registry_leave(PAGE)
+
+    def test_one_that_fell_silent_is_not_waited_for(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        session = _receiving()
+        _ask(session, page=OTHER_PAGE)
+        _pass_time(monkeypatch, 9 / 60)
+        assert not receive_registry_leave(PAGE)
+        _ask(session, page=OTHER_PAGE, is_repeat=True)
+        _pass_time(monkeypatch, 2 / 60)
+        assert receive_registry_leave(PAGE)
+
+    def test_those_of_an_earlier_session_do_not_count(self) -> None:
+        old = _receiving()
+        _ask(old, page=OTHER_PAGE)
+        receive_registry_end(old.id, ReceiveState.STOPPED)
+        _receiving()
+        assert receive_registry_leave(PAGE)
 
 
 class TestCreate:
@@ -135,7 +198,7 @@ class TestCreate:
         session = _create()
         _pair(session)
         assert receive_registry_create() is None
-        assert receive_registry_for_phone(session.token, KEY) is not None
+        assert _ask(session) is not None
 
     def test_a_new_session_can_follow_one_that_ended(self) -> None:
         old = _create()
@@ -144,7 +207,7 @@ class TestCreate:
 
         new = _create()
         assert new.state is ReceiveState.WAITING_FOR_PHONE
-        assert receive_registry_for_phone(old.token, KEY) is None
+        assert _ask(old) is None
 
 
 class TestPairing:
@@ -203,8 +266,8 @@ class TestPairing:
         session = _create()
         _pair(session)
         assert _pair(session, OTHER_KEY) is None
-        assert receive_registry_for_phone(session.token, OTHER_KEY) is None
-        first = receive_registry_for_phone(session.token, KEY)
+        assert _ask(session, key=OTHER_KEY) is None
+        first = _ask(session)
         assert first is not None and first.state is ReceiveState.PHONE_CONNECTED
 
     def test_only_one_of_two_phones_joining_together_gets_in(self) -> None:
@@ -252,7 +315,7 @@ class TestAnswer:
     ) -> None:
         session = _awaiting_accept()
         receive_registry_answer(session.id, accept)
-        heard = receive_registry_for_phone(session.token, KEY)
+        heard = _ask(session)
         assert heard is not None and heard.state is state
 
     def test_nothing_is_accepted_before_the_phone_asks(self) -> None:
@@ -281,9 +344,11 @@ class TestEnding:
 
     def test_an_old_session_does_not_touch_the_new_one(self) -> None:
         old = _create()
-        session = _awaiting_accept()
-        receive_registry_answer(session.id, accept=True)
-        assert receive_registry_touch(old.id) is False
+        _receiving()
+        assert not receive_registry_is_receiving(old.id)
+        before = receive_registry_current()
+        receive_registry_touch(old.id)
+        assert receive_registry_current() is before
         assert receive_registry_end(old.id, ReceiveState.STOPPED) is None
         assert _state() is ReceiveState.RECEIVING
 
@@ -292,7 +357,8 @@ class TestEnding:
         assert receive_registry_pair("token", "0000", KEY, "iPhone") is None
         assert receive_registry_request("token", KEY, 1, 1) is None
         assert receive_registry_answer("id", accept=True) is None
-        assert receive_registry_touch("id") is False
+        receive_registry_touch("id")
+        assert not receive_registry_is_receiving("id")
         assert receive_registry_end("id", ReceiveState.STOPPED) is None
 
     def test_a_qr_code_expires_after_ten_minutes(
@@ -312,20 +378,22 @@ class TestEnding:
         _pass_time(monkeypatch, 10.1)
         late = receive_registry_answer(session.id, accept=True)
         assert late is not None and late.state is ReceiveState.EXPIRED
-        heard = receive_registry_for_phone(session.token, KEY)
+        heard = _ask(session)
         assert heard is not None and heard.state is ReceiveState.EXPIRED
 
     def test_a_transfer_lasts_as_long_as_files_keep_coming(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         session = _awaiting_accept()
-        assert receive_registry_touch(session.id) is False
+        assert not receive_registry_is_receiving(session.id)
         receive_registry_answer(session.id, accept=True)
         for _ in range(20):
             _pass_time(monkeypatch, 9)
-            assert receive_registry_touch(session.id) is True
+            receive_registry_touch(session.id)
+            assert receive_registry_is_receiving(session.id)
         _pass_time(monkeypatch, 10.1)
-        assert receive_registry_touch(session.id) is False
+        receive_registry_touch(session.id)
+        assert not receive_registry_is_receiving(session.id)
         assert _state() is ReceiveState.EXPIRED
 
     def test_a_waiting_phone_does_not_extend_an_unanswered_request(
@@ -334,7 +402,15 @@ class TestEnding:
         session = _awaiting_accept()
         for _ in range(3):
             _pass_time(monkeypatch, 4)
-            receive_registry_for_phone(session.token, KEY)
+            _ask(session)
+        assert _state() is ReceiveState.EXPIRED
+
+    def test_choosing_may_take_an_hour(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        session = _create()
+        _pair(session)
+        _pass_time(monkeypatch, 59)
+        assert _state() is ReceiveState.PHONE_CONNECTED
+        _pass_time(monkeypatch, 2)
         assert _state() is ReceiveState.EXPIRED
 
     def test_every_step_restarts_the_ten_minutes(
@@ -343,9 +419,45 @@ class TestEnding:
         session = _create()
         _pass_time(monkeypatch, 9)
         _pair(session)
-        _pass_time(monkeypatch, 9)
+        _pass_time(monkeypatch, 59)
         receive_registry_request(session.token, KEY, 1, 1)
         _pass_time(monkeypatch, 9)
         receive_registry_answer(session.id, accept=True)
         _pass_time(monkeypatch, 9)
         assert _state() is ReceiveState.RECEIVING
+
+
+class TestClock:
+    @pytest.mark.parametrize("hours", [-48, 48])
+    def test_correcting_the_clock_changes_nothing(
+        self, monkeypatch: pytest.MonkeyPatch, hours: int
+    ) -> None:
+        _receiving()
+        corrected = time.time() + hours * 3600
+        monkeypatch.setattr(registry.time, "time", lambda: corrected)
+        assert _state() is ReceiveState.RECEIVING
+        _pass_time(monkeypatch, 10.1)
+        assert _state() is ReceiveState.EXPIRED
+
+    @pytest.mark.parametrize(
+        ("platform", "clock"),
+        [("linux", "CLOCK_BOOTTIME"), ("darwin", "CLOCK_MONOTONIC_RAW")],
+    )
+    def test_sleep_counts_as_time(
+        self, monkeypatch: pytest.MonkeyPatch, platform: str, clock: str
+    ) -> None:
+        """time.monotonic() stands still meanwhile, except on Windows."""
+        monkeypatch.setattr(registry.sys, "platform", platform)
+        monkeypatch.setattr(registry.time, clock, clock, raising=False)
+        monkeypatch.setattr(
+            registry.time, "clock_gettime", {clock: 5.0}.__getitem__, raising=False
+        )
+        assert registry._now() == timedelta(seconds=5)
+
+    def test_the_real_clock_moves_on(self) -> None:
+        before = registry._now()
+        time.sleep(0.02)
+        assert timedelta() < registry._now() - before < timedelta(seconds=10)
+        if sys.platform != "win32":
+            # More than without sleep, never less.
+            assert before.total_seconds() >= time.monotonic() - 1

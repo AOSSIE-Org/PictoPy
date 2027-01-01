@@ -16,6 +16,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from PIL.Image import DecompressionBombError
+
 from app.config.settings import RECEIVE_MAX_FILE_BYTES
 from app.logging.setup_logging import get_logger
 from app.receive.cleanup import receive_cleanup_release
@@ -27,7 +29,7 @@ from app.receive.registry import (
     ReceiveSession,
     ReceiveState,
     receive_registry_end,
-    receive_registry_touch,
+    receive_registry_is_receiving,
 )
 from app.receive.storage import (
     receive_storage_clean_name,
@@ -64,6 +66,7 @@ class FailReason(str, Enum):
     NOT_ACCEPTED = "not_accepted"
     NO_SPACE = "no_space"
     NOT_MEDIA = "not_media"
+    TOO_MANY_PIXELS = "too_many_pixels"
     DAMAGED = "damaged"
     CANNOT_SAVE = "cannot_save"
     INTERRUPTED = "interrupted"
@@ -98,6 +101,10 @@ class ReceiveFile:
     @property
     def is_busy(self) -> bool:
         return self.is_writing or self.state is FileState.SAVING
+
+    @property
+    def is_done(self) -> bool:
+        return self.state not in (FileState.UPLOADING, FileState.SAVING)
 
     @property
     def part(self) -> Path:
@@ -142,8 +149,10 @@ def _allowance(session: ReceiveSession) -> _Allowance:
     promised = [file for file in files if file.state is not FileState.FAILED]
     disk: Optional[int] = None
     try:
-        still_to_come = sum(file.size - file.received for file in promised)
-        disk = receive_storage_free_bytes() - still_to_come
+        disk = receive_storage_free_bytes(
+            to_arrive=sum(file.size - file.received for file in promised),
+            to_save=sum(file.size for file in promised if not file.is_done),
+        )
     except OSError as error:
         logger.error(f"Could not prepare the folders for receiving: {error}")
     # The desktop agreed to a number of files and a total size, not to more.
@@ -179,7 +188,8 @@ def receive_uploads_prepare(
     Decide about files before any of them is sent, in the order given.
 
     Asking about a file again returns where it stands, so a reloaded page can
-    pick up where it left off. One that failed gets a new chance.
+    pick up where it left off. One that failed gets a new chance. There are no
+    answers if the session ended meanwhile.
     """
     answers: List[ReceiveFile] = []
     # Before taking the lock, because reading a large video can take a while.
@@ -189,6 +199,8 @@ def receive_uploads_prepare(
         if receive_library_has(session.id, wanted.fingerprint, wanted.size)
     }
     with _lock:
+        if not receive_registry_is_receiving(session.id):
+            return answers
         known = {(file.fingerprint, file.size): file for file in _of(session.id)}
         allowance = _allowance(session)
         for wanted in wanted_files:
@@ -255,7 +267,7 @@ def receive_uploads_write(
             or file.state is not FileState.UPLOADING
             or offset != file.received
             or offset + len(data) > file.size
-            or not receive_registry_touch(session_id)
+            or not receive_registry_is_receiving(session_id)
         ):
             return file
         file = _files[file_id] = replace(file, is_writing=True)
@@ -281,7 +293,7 @@ def receive_uploads_commit(session_id: str, file_id: str) -> Optional[ReceiveFil
             file.is_busy
             or file.state is not FileState.UPLOADING
             or file.received != file.size
-            or not receive_registry_touch(session_id)
+            or not receive_registry_is_receiving(session_id)
         ):
             return file
         file = _files[file_id] = replace(file, state=FileState.SAVING)
@@ -299,6 +311,8 @@ def receive_uploads_commit(session_id: str, file_id: str) -> Optional[ReceiveFil
             file.modified_at,
             receive_library_removed_paths(),
         )
+    except DecompressionBombError:
+        return _fail(file, FailReason.TOO_MANY_PIXELS)
     except Exception as error:
         return _handle_error(file, error)
     return _store(replace(file, state=FileState.SAVED, name=name))
@@ -332,6 +346,11 @@ def _fail(file: ReceiveFile, reason: FailReason) -> ReceiveFile:
     return _store(
         replace(file, state=FileState.FAILED, reason=reason, is_writing=False)
     )
+
+
+def receive_uploads_find(session_id: str, file_id: str) -> Optional[ReceiveFile]:
+    with _lock:
+        return _find(session_id, file_id)
 
 
 def receive_uploads_list(session_id: str) -> List[ReceiveFile]:

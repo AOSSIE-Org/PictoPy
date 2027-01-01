@@ -185,6 +185,33 @@ class TestContent:
     def test_real_videos_are_accepted(self, name: str, start: bytes) -> None:
         assert receive_storage_is_media(_received(start, name=name))
 
+    def test_a_photo_that_comes_with_another_inside_is_accepted(self) -> None:
+        """As new phones make them, with a second picture for bright screens."""
+        data, photo = io.BytesIO(), Image.new("RGB", (4, 4))
+        photo.save(data, "MPO", save_all=True, append_images=[photo.copy()])
+        assert receive_storage_is_media(_received(data.getvalue(), name="a.jpg"))
+
+    @pytest.mark.filterwarnings("ignore::PIL.Image.DecompressionBombWarning")
+    def test_one_with_too_many_pixels_is_told_apart(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        data = io.BytesIO()
+        Image.new("RGB", (30, 30)).save(data, "JPEG")
+        part = _received(data.getvalue())
+        monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 450)
+        assert receive_storage_is_media(part)
+        monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 449)
+        with pytest.raises(Image.DecompressionBombError):
+            receive_storage_is_media(part)
+
+    @pytest.mark.parametrize("kind", ["EPS", "PPM", "ICO", "PDF"])
+    def test_other_formats_do_not_pass_for_a_photo(self, kind: str) -> None:
+        """To show PostScript, Pillow starts a program that can do more."""
+        data = io.BytesIO()
+        Image.new("RGB", (16, 16)).save(data, kind)
+        for name in ("a.jpg", "a.tiff"):
+            assert not receive_storage_is_media(_received(data.getvalue(), name=name))
+
     @pytest.mark.parametrize("name", ["a.jpg", "a.png", "a.mp4", "a.webm"])
     @pytest.mark.parametrize("data", [b"<html>not a photo</html>", b"MZ", b""])
     def test_anything_else_is_refused(self, name: str, data: bytes) -> None:
@@ -206,6 +233,24 @@ class TestSaving:
         ]
         assert sorted(_contents(folder).values()) == [b"1", b"2", b"3"]
 
+    def test_hundreds_with_one_name_do_not_slow_it_down(
+        self, folder: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An iPhone calls every photo that is taken for a website image.jpg."""
+        folder.mkdir(parents=True)
+        for name in ("IMG.jpg", *(f"img ({n}).JPG" for n in range(1, 300))):
+            (folder / name).write_bytes(b"old")
+        tried: List[str] = []
+        move = storage._move_without_replacing
+
+        def count(source: Path, target: Path) -> None:
+            tried.append(target.name)
+            move(source, target)
+
+        monkeypatch.setattr(storage, "_move_without_replacing", count)
+        assert _save(b"new") == "IMG (300).jpg"
+        assert tried == ["IMG.jpg", "IMG (300).jpg"]
+
     def test_names_that_differ_only_in_case_are_both_kept(self, folder: Path) -> None:
         # One file on Windows and most Macs, two on Linux.
         _save(b"1", "IMG.jpg")
@@ -225,14 +270,16 @@ class TestSaving:
         assert _save(b"other", "other.jpg", unusable=ignored) == "other.jpg"
 
     def test_many_files_with_one_name_at_the_same_moment(self, folder: Path) -> None:
+        folder.mkdir(parents=True, exist_ok=True)
+        before = len(_contents(folder))
         with ThreadPoolExecutor(8) as pool:
             names = list(
                 pool.map(lambda n: _save(b"%d" % n, file_id=f"f{n}"), range(24))
             )
         assert len(set(names)) == 24
-        assert sorted(_contents(folder).values()) == sorted(
-            b"%d" % n for n in range(24)
-        )
+        contents = _contents(folder)
+        assert len(contents) == before + 24
+        assert [contents[name] for name in names] == [b"%d" % n for n in range(24)]
 
     @pytest.mark.skipif(sys.platform == "win32", reason="Windows renames instead")
     def test_a_drive_without_hard_links_never_replaces_a_file_either(
@@ -244,6 +291,7 @@ class TestSaving:
         monkeypatch.setattr(os, "link", no_links)
         assert [_save(b"1"), _save(b"2")] == ["IMG.jpg", "IMG (1).jpg"]
         assert _contents(folder) == {"IMG.jpg": b"1", "IMG (1).jpg": b"2"}
+        self.test_many_files_with_one_name_at_the_same_moment(folder)
 
     def test_the_date_from_the_phone_is_kept(self, folder: Path) -> None:
         _save(b"photo", modified_at=1_600_000_000.5)
@@ -463,13 +511,29 @@ class TestSpace:
         self, folder: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         def usage(path: Path) -> _Usage:
-            return _Usage(3 * 1024**3 if path == folder else 9 * 1024**3)
+            return _Usage(6 * 1024**3 if path == folder else 9 * 1024**3)
 
+        class Drive(NamedTuple):
+            st_dev: int
+
+        def drive(path: Path) -> Drive:
+            return Drive(st_dev=int(path == folder))
+
+        gigabyte = 1024**3
         monkeypatch.setattr(shutil, "disk_usage", usage)
-        assert receive_storage_free_bytes() == 2 * 1024**3
+        # On one drive, a file that has arrived takes no more space.
+        assert receive_storage_free_bytes(0, 4 * gigabyte) == 8 * gigabyte
+        assert receive_storage_free_bytes(4 * gigabyte, 0) == 4 * gigabyte
+
+        folder.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setattr(Path, "mkdir", lambda path, **_: None)
+        monkeypatch.setattr(Path, "stat", drive)
+        assert receive_storage_free_bytes(0, 0) == 5 * gigabyte
+        assert receive_storage_free_bytes(0, 4 * gigabyte) == gigabyte
+        assert receive_storage_free_bytes(8 * gigabyte, 0) == 0
 
     def test_it_works_before_the_folders_exist(self, folder: Path) -> None:
-        assert receive_storage_free_bytes() < shutil.disk_usage(folder).total
+        assert receive_storage_free_bytes(0, 0) < shutil.disk_usage(folder).total
 
 
 class TestDiscarding:

@@ -15,9 +15,12 @@ import os
 import re
 import shutil
 import sys
+import threading
 import unicodedata
 from pathlib import Path
 from typing import BinaryIO, Iterator, Optional, Set, Tuple
+
+from PIL import Image
 
 from app.config.settings import (
     RECEIVE_BLOCK_BYTES,
@@ -27,7 +30,6 @@ from app.config.settings import (
     SUPPORTED_VIDEO_EXTENSIONS,
 )
 from app.logging.setup_logging import get_logger
-from app.utils.images import image_util_is_valid_image
 
 if sys.platform == "darwin":
     import fcntl
@@ -53,9 +55,16 @@ _FORBIDDEN_CHARACTERS = frozenset('<>:"|?*')
 _SESSION_ID = re.compile(r"[0-9a-f]{16}")
 _COPY_NAME = re.compile(r"\.([0-9a-f]{16})-[0-9a-f]{16}\.part")
 
+# What a photo may contain, whatever its name says. Pillow opens more, and
+# starts another program for some of it, such as PostScript.
+_PHOTO_FORMATS = ("JPEG", "PNG", "GIF", "BMP", "TIFF", "WEBP")
+
 # The first box of an MP4 or MOV file, and the first bytes of a WebM file.
 _MP4_BOXES = frozenset([b"ftyp", b"moov", b"mdat", b"free", b"skip", b"wide", b"pnot"])
 _WEBM_HEADER = b"\x1a\x45\xdf\xa3"
+
+# Several files are saved at once, and may all want the same name.
+_rename_lock = threading.Lock()
 
 
 def receive_storage_clean_name(name: str) -> str:
@@ -121,12 +130,20 @@ def receive_storage_check_folder(session_id: str) -> None:
         probe.unlink()
 
 
-def receive_storage_free_bytes() -> int:
-    """How much may be received, going by the fuller of the drives involved."""
-    folders = [Path(RECEIVE_INCOMING_PATH), Path(RECEIVE_FOLDER_PATH)]
-    for folder in folders:
+def receive_storage_free_bytes(to_arrive: int, to_save: int) -> int:
+    """
+    How much more may be received, going by the fuller of the drives involved.
+
+    On a drive of its own, PictoShare needs room for a file until it is saved,
+    even if all of it has arrived.
+    """
+    incoming, final = Path(RECEIVE_INCOMING_PATH), Path(RECEIVE_FOLDER_PATH)
+    for folder in (incoming, final):
         folder.mkdir(parents=True, exist_ok=True)
-    return min(shutil.disk_usage(folder).free for folder in folders) - _RESERVED_BYTES
+    free = shutil.disk_usage(incoming).free - to_arrive
+    if incoming.stat().st_dev != final.stat().st_dev:
+        free = min(free, shutil.disk_usage(final).free - to_save)
+    return free - _RESERVED_BYTES
 
 
 def receive_storage_write(part: Path, offset: int, data: bytes) -> None:
@@ -157,10 +174,26 @@ def receive_storage_matches(path: Path, size: int, fingerprint: str) -> bool:
         return receive_storage_fingerprint(file) == fingerprint
 
 
+def _is_photo(part: Path) -> bool:
+    try:
+        with Image.open(part, formats=_PHOTO_FORMATS) as photo:
+            photo.verify()
+        return True
+    except Image.DecompressionBombError:
+        raise
+    except Exception:
+        return False
+
+
 def receive_storage_is_media(part: Path) -> bool:
-    """Whether the content is what the name promises."""
+    """
+    Whether the content is what the name promises.
+
+    Raises Pillow's DecompressionBombError for a photo with so many pixels that
+    the library could not open it.
+    """
     if part.suffix in SUPPORTED_IMAGE_EXTENSIONS:
-        return image_util_is_valid_image(str(part))
+        return _is_photo(part)
     with open(part, "rb") as file:
         start = file.read(8)
     return start.startswith(_WEBM_HEADER) or start[4:8] in _MP4_BOXES
@@ -257,8 +290,11 @@ def _names(name: str) -> Iterator[str]:
 def _place(source: Path, folder: Path, name: str, unusable: Set[str]) -> str:
     """Move a file to the first free name, without ever replacing another file."""
     names = _names(name)
+    taken: Set[str] = set()
     while True:
         candidate = next(names)
+        if candidate.lower() in taken:
+            continue
         # Written the way the library compares paths.
         if os.path.normcase(os.path.abspath(folder / candidate)) in unusable:
             continue
@@ -266,7 +302,9 @@ def _place(source: Path, folder: Path, name: str, unusable: Set[str]) -> str:
             _move_without_replacing(source, folder / candidate)
             return candidate
         except FileExistsError:
-            continue
+            # Hundreds can have this name, and trying them all on the disk would
+            # take longer with every one.
+            taken = taken or {other.lower() for other in os.listdir(folder)}
 
 
 def _move_without_replacing(source: Path, target: Path) -> None:
@@ -281,9 +319,12 @@ def _move_without_replacing(source: Path, target: Path) -> None:
         if error.errno in (errno.EEXIST, errno.EXDEV):
             raise
         # USB sticks and some network drives have no hard links.
-        if os.path.lexists(target):
-            raise FileExistsError(errno.EEXIST, "File exists", str(target)) from error
-        os.rename(source, target)
+        with _rename_lock:
+            if os.path.lexists(target):
+                raise FileExistsError(
+                    errno.EEXIST, "File exists", str(target)
+                ) from error
+            os.rename(source, target)
         return
     # The file is safely in place, so failing here must not look like a failure.
     with contextlib.suppress(OSError):

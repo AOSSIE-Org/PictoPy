@@ -12,16 +12,19 @@ import contextlib
 from typing import Callable, List, Optional, Set, TypedDict
 
 from app.receive.cleanup import receive_cleanup_claim, receive_cleanup_leftovers
+from app.receive.library import receive_library_forget
 from app.receive.registry import (
     ReceiveSession,
     ReceiveState,
     receive_registry_create,
     receive_registry_current,
     receive_registry_end,
+    receive_registry_forget,
     receive_registry_touch,
 )
 from app.receive.server import (
     receive_server_port,
+    receive_server_revive,
     receive_server_start,
     receive_server_stop,
 )
@@ -40,8 +43,8 @@ from app.utils.network import network_util_list_candidates
 _CHECK_SECONDS = 1.0
 
 # How long the listener outlives its session, so the phone can still ask how it
-# ended instead of finding the connection gone.
-_GOODBYE_SECONDS = 5.0
+# ended. Longer than the phone waits for a lost answer before it asks again.
+_GOODBYE_SECONDS = 30.0
 
 _QUIT_SECONDS = 5.0
 
@@ -69,7 +72,6 @@ class ReceiveDescription(TypedDict):
 
     id: str
     state: ReceiveState
-    expires_at: str
     is_paused: bool
     code: Optional[str]
     urls: List[ReceiveUrlRecord]
@@ -105,6 +107,7 @@ async def _supervise(session_id: str, refresh_library: Callable[[], None]) -> No
         and session.id == session_id
         and session.is_live
     ):
+        await receive_server_revive()
         if receive_server_port() is None:
             receive_registry_end(session_id, ReceiveState.STOPPED)
         elif receive_uploads_are_busy(session_id):
@@ -123,6 +126,8 @@ async def _supervise(session_id: str, refresh_library: Callable[[], None]) -> No
         current = receive_registry_current()
         if current is not None and current.id == session_id:
             await receive_server_stop()
+            receive_registry_forget()
+            receive_library_forget()
 
 
 async def receive_util_create(
@@ -147,6 +152,8 @@ async def receive_util_create(
             await receive_server_start()
         except OSError:
             receive_registry_end(session.id, ReceiveState.STOPPED)
+            # The one that this session replaced may still have its listener.
+            await receive_server_stop()
             await _clean_up(session.id)
             raise
         receive_uploads_forget_others(session.id)
@@ -182,7 +189,6 @@ def receive_util_describe(session: ReceiveSession) -> ReceiveDescription:
     return {
         "id": session.id,
         "state": session.state,
-        "expires_at": session.expires_at.isoformat(),
         "is_paused": session.is_paused,
         "code": session.code if is_waiting else None,
         "urls": (

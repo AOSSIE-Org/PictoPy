@@ -5,7 +5,7 @@ import errno
 import io
 import threading
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import (
@@ -26,11 +26,12 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app.receive import cleanup, registry, routes, storage, uploads
+from app.receive import cleanup, library, registry, routes, storage, uploads
 from app.receive import server as receive_server
 from app.receive.app import create_receive_app
 from app.receive.cleanup import receive_cleanup_claim
 from app.receive.registry import (
+    ReceiveCaller,
     ReceiveSession,
     ReceiveState,
     receive_registry_answer,
@@ -53,7 +54,18 @@ from app.receive.uploads import (
 from app.routes import receive as receive_control
 from app.utils import receive as receive_utils
 from app.utils.receive import receive_util_create, receive_util_describe
-from tests.test_receive_seal import KEY, Overheard, Sealed, phone_client, seal
+from tests.test_receive_seal import (
+    KEY,
+    PAGE,
+    Overheard,
+    Sealed,
+    phone_client,
+    seal,
+    ticket_for,
+)
+
+
+ANYONE = ReceiveCaller("A" * 43, KEY, PAGE, is_repeat=False)
 
 
 @dataclass(frozen=True)
@@ -109,8 +121,10 @@ def _accepted(file_count: int = 10, total_bytes: int = 10**12) -> ReceiveSession
 class Phone:
     """The requests the phone page makes."""
 
-    def __init__(self, session: ReceiveSession, device_key: str = KEY) -> None:
-        self.client = phone_client(session.token, device_key)
+    def __init__(
+        self, session: ReceiveSession, device_key: str = KEY, page: str = PAGE
+    ) -> None:
+        self.client = phone_client(session.token, device_key, page)
 
     def prepare(self, *items: Item) -> List[Dict[str, Any]]:
         answer = self.client.post(
@@ -130,6 +144,10 @@ class Phone:
         assert answer.status_code == 200, answer.text
         file: Dict[str, Any] = answer.json()
         return file
+
+    def finish(self) -> str:
+        state: str = self.client.post("/r/done").json()["state"]
+        return state
 
     def send(self, item: Item) -> Dict[str, Any]:
         """The whole way for one file, continuing from what is already there."""
@@ -167,7 +185,7 @@ def _state() -> ReceiveState:
 
 
 def _break(monkeypatch: pytest.MonkeyPatch, step: str, error: Exception) -> None:
-    def fail(*args: object) -> NoReturn:
+    def fail(*args: object, **named: object) -> NoReturn:
         raise error
 
     monkeypatch.setattr(uploads, step, fail)
@@ -288,11 +306,7 @@ class TestRepeats:
         def everything() -> Tuple[object, ...]:
             session = receive_registry_current()
             assert session is not None
-            return (
-                replace(session, expires_at=created.expires_at),
-                receive_uploads_list(session.id),
-                _contents(folder),
-            )
+            return session, receive_uploads_list(session.id), _contents(folder)
 
         def repeat_all() -> None:
             before = everything()
@@ -324,6 +338,58 @@ class TestRepeats:
         assert new is not None
         repeat_all()
         assert receive_registry_current() == new
+
+    def test_a_recorded_piece_does_not_take_the_place_of_a_new_one(
+        self, session: ReceiveSession, phone: Phone
+    ) -> None:
+        item = _photo()
+        url = f"/r/files/{phone.prepare(item)[0]['id']}?offset=0"
+        ticket = ticket_for(session.token, f"PUT {url}")
+
+        async def endless() -> AsyncIterator[bytes]:
+            yield b"x"
+            await asyncio.sleep(30)
+
+        async def scenario() -> Dict[str, Any]:
+            async with _direct() as client:
+                client.headers["X-Receive-Ticket"] = ticket
+                sealed = seal(session.token, item.data, ticket)
+                await client.put(url, content=sealed)
+                again = client.put(url, content=endless())
+                answer: Dict[str, Any] = (await asyncio.wait_for(again, 5)).json()
+                return answer
+
+        # The phone could go on from this, if the first answer was lost.
+        assert asyncio.run(scenario())["received"] == len(item.data)
+
+
+class TestTwoPages:
+    """The same link, open in two tabs of one phone."""
+
+    def test_both_can_send_everything(
+        self, session: ReceiveSession, folder: Path
+    ) -> None:
+        first, second = Phone(session), Phone(session, page="2" * 16)
+        early, late = _photo("a.jpg", 10), _photo("b.jpg", 20)
+        file_id = second.prepare(late)[0]["id"]
+        first.send(early)
+        assert first.finish() == "receiving"
+        second.put(file_id, 0, late.data)
+        assert second.commit(file_id)["state"] == "saved"
+        assert [second.finish(), first.finish()] == ["completed", "completed"]
+        assert _contents(folder) == {"a.jpg": early.data, "b.jpg": late.data}
+
+    def test_one_that_was_closed_is_not_waited_for_and_nothing_recorded_ends_it(
+        self, session: ReceiveSession, phone: Phone, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        Phone(session, page="2" * 16).prepare(_photo())
+        phone.client.auth = wifi = Overheard(session.token)
+        assert phone.finish() == "receiving"
+        later = registry._now() + timedelta(seconds=11)
+        monkeypatch.setattr(registry, "_now", lambda: later)
+        again = TestClient(create_receive_app()).send(wifi.requests[0])
+        assert again.json()["state"] == "receiving"
+        assert phone.finish() == "completed"
 
 
 class TestChecking:
@@ -375,6 +441,15 @@ class TestChecking:
     def test_a_fake_photo_is_refused(self, phone: Phone, folder: Path) -> None:
         answer = phone.send(Item("photo.jpg", b"<script>not a photo</script>"))
         assert (answer["state"], answer["reason"]) == ("failed", "not_media")
+        assert _contents(folder) == {}
+        assert _unfinished() == []
+
+    def test_a_photo_that_is_too_large_to_open_is_refused_with_the_reason(
+        self, phone: Phone, folder: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1000)
+        answer = phone.send(_photo())
+        assert (answer["state"], answer["reason"]) == ("failed", "too_many_pixels")
         assert _contents(folder) == {}
         assert _unfinished() == []
 
@@ -447,7 +522,8 @@ class TestLimits:
     ) -> None:
         listed = _video().listed
         reasons = []
-        for size in (4 * 1024**3 + 1, 4 * 1024**3):
+        # A USB stick with FAT32 holds files of less than 4 GB.
+        for size in (4 * 1024**3, 4 * 1024**3 - 1):
             answer = phone.client.post(
                 "/r/prepare", json={"files": [{**listed, "size": size}]}
             )
@@ -458,7 +534,11 @@ class TestLimits:
     def test_files_that_do_not_fit_are_refused_before_sending(
         self, phone: Phone, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(uploads, "receive_storage_free_bytes", lambda: 2500)
+        monkeypatch.setattr(
+            uploads,
+            "receive_storage_free_bytes",
+            lambda to_arrive, to_save: 2500 - to_arrive,
+        )
         items = [_video(f"{n}.mp4", 1000 + n) for n in range(3)]
         answers = phone.prepare(*items)
         assert [answer["reason"] for answer in answers] == [None, None, "no_space"]
@@ -573,7 +653,7 @@ class TestLimits:
 
         request = Request({"type": "http"}, receive)
         with pytest.raises(HTTPException) as refusal:
-            asyncio.run(routes._read_bytes(request, "A" * 43, 100))
+            asyncio.run(routes._read_bytes(request, ANYONE, 100))
         assert refusal.value.status_code == 408
 
     def test_a_silent_phone_is_not_an_error_when_the_listener_closes(self) -> None:
@@ -583,7 +663,7 @@ class TestLimits:
 
         async def scenario() -> None:
             request = Request({"type": "http"}, silence)
-            reading = asyncio.create_task(routes._read_bytes(request, "A" * 43, 100))
+            reading = asyncio.create_task(routes._read_bytes(request, ANYONE, 100))
             await asyncio.sleep(0.01)
             # What uvicorn does with requests that are still open then.
             reading.cancel()
@@ -639,7 +719,7 @@ async def _put(
 ) -> httpx.Response:
     """Send a piece the way the given function hands it out."""
     url = f"/r/files/{file_id}?offset=0"
-    ticket = seal(session.token, KEY.encode(), f"PUT {url}").hex()
+    ticket = ticket_for(session.token, f"PUT {url}")
     body = send(seal(session.token, piece, ticket))
     return await client.put(url, content=body, headers={"X-Receive-Ticket": ticket})
 
@@ -733,6 +813,33 @@ class TestEnding:
             ("c.txt", "failed", "unsupported"),
             ("d.jpg", "duplicate", None),
         ]
+
+    def test_a_file_that_never_arrived_is_in_the_summary(self, phone: Phone) -> None:
+        file_id = phone.prepare(_photo("a.jpg", 10))[0]["id"]
+        phone.put(file_id, 0, b"half")
+        phone.send(_photo("b.jpg", 20))
+        assert phone.client.get("/r/status").json()["failed"] == 0
+        answer = phone.client.post("/r/done").json()
+        assert (answer["state"], answer["saved"], answer["failed"]) == (
+            "completed",
+            1,
+            1,
+        )
+
+    def test_a_file_asked_about_at_the_very_end_is_not_added(
+        self, session: ReceiveSession, phone: Phone, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def end_meanwhile(session_id: str, fingerprint: str, size: int) -> bool:
+            receive_registry_end(session_id, ReceiveState.STOPPED)
+            receive_uploads_close(session_id)
+            return False
+
+        monkeypatch.setattr(uploads, "receive_library_has", end_meanwhile)
+        listed = {"files": [_photo().listed]}
+        assert phone.client.post("/r/prepare", json=listed).status_code == 408
+        assert receive_uploads_list(session.id) == []
+        again = phone.client.post("/r/prepare", json=listed)
+        assert (again.status_code, again.json()["detail"]) == (409, "stopped")
 
     def test_cancel_ends_it_and_refuses_the_rest(
         self, phone: Phone, folder: Path
@@ -1023,7 +1130,7 @@ async def _until_closed(timeout: float = 5.0) -> None:
 async def _drop_halfway(port: int, session: ReceiveSession, file_id: str) -> None:
     """Send part of a piece over a real connection, then vanish."""
     request = f"PUT /r/files/{file_id}?offset=0"
-    ticket = seal(session.token, KEY.encode(), request).hex()
+    ticket = ticket_for(session.token, request)
     _, writer = await asyncio.open_connection("127.0.0.1", port)
     writer.write(
         f"{request} HTTP/1.1\r\nHost: laptop\r\n"
@@ -1061,7 +1168,7 @@ class TestOverTheNetwork:
             app = FastAPI()
             app.include_router(receive_control.router, prefix="/receive")
             desktop = httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=app), base_url="http://desktop"
+                transport=httpx.ASGITransport(app=app), base_url="http://localhost"
             )
             created = (await desktop.post("/receive/sessions")).json()["data"]
             session, port = receive_registry_current(), receive_server_port()
@@ -1104,6 +1211,33 @@ class TestOverTheNetwork:
         ]
         assert _contents(folder) == {item.name: item.data for item in items}
         assert _unfinished() == []
+
+    def test_it_leaves_nothing_in_memory_but_the_result(self, folder: Path) -> None:
+        folder.mkdir()
+        item = _photo()
+        (folder / "old.jpg").write_bytes(item.data)
+
+        async def scenario() -> List[str]:
+            created = await receive_util_create(lambda: None)
+            assert created is not None
+            receive_registry_pair(created.token, created.code, KEY, "iPhone")
+            receive_registry_request(created.token, KEY, 1, 10**6)
+            session = receive_registry_answer(created.id, accept=True)
+            assert session is not None
+            phone = Phone(session)
+            await asyncio.to_thread(phone.prepare, item)
+            assert library._fingerprint.cache_info().currsize == 1
+            assert registry._heard.tickets and registry._heard.pages
+            await asyncio.to_thread(phone.finish)
+            async with asyncio.timeout(5):
+                while receive_utils._supervisors:
+                    await asyncio.sleep(0.02)
+            return [file.state.value for file in receive_uploads_list(session.id)]
+
+        assert asyncio.run(scenario()) == ["duplicate"]
+        assert library._fingerprint.cache_info().currsize == 0
+        assert library._paths_by_size.cache_info().currsize == 0
+        assert registry._heard == registry._Heard()
 
     def test_a_connection_lost_at_the_very_end_loses_nothing(
         self, folder: Path, monkeypatch: pytest.MonkeyPatch

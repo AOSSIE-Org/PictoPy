@@ -28,9 +28,9 @@ from app.receive.registry import (
     receive_registry_end,
     receive_registry_for_phone,
     receive_registry_identify,
+    receive_registry_leave,
     receive_registry_pair,
     receive_registry_request,
-    receive_registry_touch,
 )
 from app.receive.seal import RECEIVE_SEAL_BYTES, receive_seal_open
 from app.receive.speed import receive_speed_count
@@ -41,6 +41,7 @@ from app.receive.uploads import (
     WantedFile,
     receive_uploads_are_busy,
     receive_uploads_commit,
+    receive_uploads_find,
     receive_uploads_list,
     receive_uploads_prepare,
     receive_uploads_write,
@@ -163,13 +164,13 @@ Caller = Annotated[ReceiveCaller, Depends(_caller)]
 
 
 async def _read_bytes(
-    request: Request, token: str, limit: int, session_id: Optional[str] = None
+    request: Request, caller: ReceiveCaller, limit: int, is_piece: bool = False
 ) -> bytes:
     """
-    Read and open a body, after the caller has checked who is sending it.
+    Read and open a body, once it is clear who is sending it.
 
-    A big one can take minutes on slow Wi-Fi. With the session given, that does
-    not count as silence.
+    A piece of a file can take minutes on slow Wi-Fi, so every part of it is a
+    sign of life.
     """
     body = bytearray()
     parts = request.stream()
@@ -181,8 +182,9 @@ async def _read_bytes(
         except (asyncio.TimeoutError, asyncio.CancelledError, ClientDisconnect) as e:
             # Cancelled is what uvicorn does to it when the listener closes.
             raise HTTPException(status_code=status.HTTP_408_REQUEST_TIMEOUT) from e
-        if session_id is not None:
-            if not receive_registry_touch(session_id):
+        if is_piece:
+            session = receive_registry_for_phone(caller)
+            if session is None or session.state is not ReceiveState.RECEIVING:
                 # It is over. The phone hears why when it tries again.
                 raise HTTPException(status_code=status.HTTP_408_REQUEST_TIMEOUT)
             receive_speed_count(len(part))
@@ -191,7 +193,9 @@ async def _read_bytes(
             raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
 
     ticket = request.headers["X-Receive-Ticket"]
-    content = await run_in_threadpool(receive_seal_open, token, bytes(body), ticket)
+    content = await run_in_threadpool(
+        receive_seal_open, caller.token, bytes(body), ticket
+    )
     if content is None:
         # Altered on the way, so the phone should send it again.
         raise HTTPException(status_code=status.HTTP_408_REQUEST_TIMEOUT)
@@ -199,10 +203,13 @@ async def _read_bytes(
 
 
 async def _read(
-    request: Request, token: str, model: Type[_Body], limit: int = _MAX_BODY_BYTES
+    request: Request,
+    caller: ReceiveCaller,
+    model: Type[_Body],
+    limit: int = _MAX_BODY_BYTES,
 ) -> _Body:
     try:
-        return model.model_validate_json(await _read_bytes(request, token, limit))
+        return model.model_validate_json(await _read_bytes(request, caller, limit))
     except ValidationError as e:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY) from e
 
@@ -215,7 +222,7 @@ def _clean_name(name: str) -> str:
 
 def _phone(caller: Caller) -> ReceiveSession:
     """The session of the phone that is asking, whether or not it has ended."""
-    session = receive_registry_for_phone(caller.token, caller.device_key)
+    session = receive_registry_for_phone(caller)
     if session is None:
         raise _not_found()
     return session
@@ -240,11 +247,13 @@ def _status(session: Optional[ReceiveSession]) -> PhoneStatus:
     if session is None:
         raise _not_found()
     states = [file.state for file in receive_uploads_list(session.id)]
+    # Once it is over, the cleaning is about to fail what never arrived.
+    never_arrived = 0 if session.is_live else states.count(FileState.UPLOADING)
     return PhoneStatus(
         state=session.state,
         saved=states.count(FileState.SAVED),
         duplicates=states.count(FileState.DUPLICATE),
-        failed=states.count(FileState.FAILED),
+        failed=states.count(FileState.FAILED) + never_arrived,
     )
 
 
@@ -301,7 +310,7 @@ def get_static_file(name: str) -> FileResponse:
 async def pair_phone(
     request: Request, caller: Caller
 ) -> Union[PhoneStatus, JSONResponse]:
-    hello = await _read(request, caller.token, HelloRequest)
+    hello = await _read(request, caller, HelloRequest)
     session = receive_registry_pair(
         caller.token, hello.code, caller.device_key, _clean_name(hello.device_name)
     )
@@ -319,7 +328,7 @@ async def pair_phone(
 async def request_to_send(
     request: Request, session: Phone, caller: Caller
 ) -> PhoneStatus:
-    wanted = await _read(request, session.token, SendRequest)
+    wanted = await _read(request, caller, SendRequest)
     return _status(
         receive_registry_request(
             caller.token, caller.device_key, wanted.file_count, wanted.total_bytes
@@ -333,8 +342,10 @@ def get_status(session: Phone) -> PhoneStatus:
 
 
 @router.post("/r/prepare", response_model=PrepareResponse)
-async def prepare_files(request: Request, session: Receiving) -> PrepareResponse:
-    wanted = await _read(request, session.token, PrepareRequest, _MAX_LIST_BYTES)
+async def prepare_files(
+    request: Request, session: Receiving, caller: Caller
+) -> PrepareResponse:
+    wanted = await _read(request, caller, PrepareRequest, _MAX_LIST_BYTES)
     files = await run_in_threadpool(
         receive_uploads_prepare,
         session,
@@ -348,6 +359,9 @@ async def prepare_files(request: Request, session: Receiving) -> PrepareResponse
             for file in wanted.files
         ],
     )
+    if len(files) < len(wanted.files):
+        # It is over. The phone hears why when it tries again.
+        raise HTTPException(status_code=status.HTTP_408_REQUEST_TIMEOUT)
     return PrepareResponse(files=[_file_status(file) for file in files])
 
 
@@ -355,6 +369,7 @@ async def prepare_files(request: Request, session: Receiving) -> PrepareResponse
 async def add_chunk(
     request: Request,
     session: Receiving,
+    caller: Caller,
     file_id: str,
     offset: Annotated[int, Query(ge=0)],
 ) -> FileStatus:
@@ -364,10 +379,12 @@ async def add_chunk(
     Taken only once it has arrived in full, so a connection that drops halfway
     leaves nothing behind that a retry could collide with.
     """
+    if caller.is_repeat:
+        # Reading it would take the place of a new one. From this answer, the
+        # phone knows where to go on, should the first one have been lost.
+        return _file_status(receive_uploads_find(session.id, file_id))
     async with request.app.state.chunk_slots:
-        data = await _read_bytes(
-            request, session.token, RECEIVE_BLOCK_BYTES, session.id
-        )
+        data = await _read_bytes(request, caller, RECEIVE_BLOCK_BYTES, is_piece=True)
         return _file_status(
             await run_in_threadpool(
                 receive_uploads_write, session.id, file_id, offset, data
@@ -382,14 +399,18 @@ def commit_file(session: Receiving, file_id: str) -> FileStatus:
 
 
 @router.post("/r/done", response_model=PhoneStatus)
-def finish_sending(session: Phone) -> PhoneStatus:
+def finish_sending(session: Phone, caller: Caller) -> PhoneStatus:
     """
     End the session with the same summary on both screens.
 
-    Still "receiving" while a file is being saved, so the phone asks again.
+    Still "receiving" while a file is being saved or another page of the phone
+    is sending, so this one asks again.
     """
-    if session.state is not ReceiveState.RECEIVING or receive_uploads_are_busy(
-        session.id
+    if (
+        caller.is_repeat
+        or not receive_registry_leave(caller.page)
+        or receive_uploads_are_busy(session.id)
+        or session.state is not ReceiveState.RECEIVING
     ):
         return _status(session)
     return _status(receive_registry_end(session.id, ReceiveState.COMPLETED))

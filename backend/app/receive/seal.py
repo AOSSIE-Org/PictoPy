@@ -14,11 +14,12 @@ from typing import Optional
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 
-_NONCE_BYTES = 12
+# The random part at the start, which makes every seal different.
+RECEIVE_NONCE_BYTES = 12
 _TAG_BYTES = 16
 
 # How much longer something is once it is sealed.
-RECEIVE_SEAL_BYTES = _NONCE_BYTES + _TAG_BYTES
+RECEIVE_SEAL_BYTES = RECEIVE_NONCE_BYTES + _TAG_BYTES
 
 
 def receive_seal_open(secret: str, sealed: bytes, label: str) -> Optional[bytes]:
@@ -31,8 +32,8 @@ def receive_seal_open(secret: str, sealed: bytes, label: str) -> Optional[bytes]
         return None
     # Python insists on the padding that the secret goes without.
     cipher = ChaCha20Poly1305(urlsafe_b64decode(f"{secret}="))
-    nonce, content = sealed[:_NONCE_BYTES], sealed[_NONCE_BYTES:]
+    nonce = sealed[:RECEIVE_NONCE_BYTES]
     try:
-        return cipher.decrypt(nonce, content, label.encode("utf-8"))
+        return cipher.decrypt(nonce, sealed[len(nonce) :], label.encode("utf-8"))
     except InvalidTag:
         return None
