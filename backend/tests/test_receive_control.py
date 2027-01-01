@@ -80,7 +80,7 @@ def desktop(monkeypatch: pytest.MonkeyPatch) -> TestClient:
             )
         ],
     )
-    return TestClient(_app())
+    return TestClient(_app(), base_url="http://localhost:52123")
 
 
 def _phone_asks() -> str:
@@ -221,6 +221,56 @@ class TestControl:
         assert session is not None and session.state is ReceiveState.STOPPED
 
 
+class TestOnlyPictoPy:
+    """Any website can send requests to localhost from a browser on it."""
+
+    def _answers(self, desktop: TestClient, **headers: str) -> List[int]:
+        session = receive_registry_current()
+        assert session is not None
+        address = f"/receive/sessions/{session.id}"
+        return [
+            desktop.request(method, path, headers=headers).status_code
+            for method, path in (
+                ("GET", "/receive/sessions/current"),
+                ("POST", f"{address}/accept"),
+                ("POST", f"{address}/decline"),
+                ("DELETE", address),
+                ("POST", "/receive/sessions"),
+            )
+        ]
+
+    @pytest.mark.parametrize(
+        "origin",
+        ["https://example.com", "null", "http://localhost:3000", "http://localhost"],
+    )
+    def test_a_website_gets_nothing_and_changes_nothing(
+        self, desktop: TestClient, origin: str
+    ) -> None:
+        desktop.post("/receive/sessions")
+        _phone_asks()
+        before = receive_registry_current()
+        assert self._answers(desktop, Origin=origin) == [403] * 5
+        assert receive_registry_current() == before
+
+    def test_a_website_that_points_its_name_here_is_refused_too(
+        self, desktop: TestClient
+    ) -> None:
+        desktop.post("/receive/sessions")
+        assert self._answers(desktop, Host="example.com:52123") == [403] * 5
+
+    @pytest.mark.parametrize(
+        "origin",
+        ["tauri://localhost", "http://tauri.localhost", "http://localhost:1420"],
+    )
+    def test_the_window_works_on_every_system(
+        self, desktop: TestClient, origin: str
+    ) -> None:
+        headers = {"Origin": origin}
+        assert desktop.post("/receive/sessions", headers=headers).status_code == 200
+        current = desktop.get("/receive/sessions/current", headers=headers)
+        assert current.status_code == 200
+
+
 async def _until_closed(timeout: float = 5.0) -> Optional[int]:
     """The listener's port once it has had time to close, None if it did."""
     deadline = asyncio.get_running_loop().time() + timeout
@@ -234,7 +284,7 @@ class TestListener:
         async def scenario() -> List[str]:
             seen: List[str] = []
             desktop = httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=_app()), base_url="http://desktop"
+                transport=httpx.ASGITransport(app=_app()), base_url="http://localhost"
             )
             created = (await desktop.post("/receive/sessions")).json()["data"]
             port = receive_server_port()

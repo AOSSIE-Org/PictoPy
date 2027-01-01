@@ -189,6 +189,7 @@ The listener speaks plain HTTP. With HTTPS, every phone would show a full-page w
 | has both, and is not the owner of the phone | **Accept**, with the device name, the number of files and their size |
 | comes after the first phone | The key in every ticket. The first phone notices nothing |
 | runs another website in the browser of the phone | The ticket, which only the page can make, and no CORS |
+| runs a website in a browser on the computer itself | The API for the desktop only answers PictoPy's own window, see [below](#the-api-for-the-desktop) |
 | sends more than was accepted | The number of files and bytes is fixed once it was shown |
 | sends `../../.bashrc` or `CON.jpg` | [Names are cleaned](#names) |
 | sends a program called `photo.jpg` | The content has to be a photo or video, see [How a file is saved](#how-a-file-is-saved) |
@@ -211,6 +212,8 @@ All of these are on the main backend, `localhost:52123`. The full schema is in t
 | `POST /receive/sessions/{id}/accept` | Lets the phone send | `404` for another session, `409` if the phone is not waiting for an answer |
 | `POST /receive/sessions/{id}/decline` | Turns the phone away | the same |
 | `DELETE /receive/sessions/{id}` | Stops the session. Saved files stay | `404` for another session |
+
+Only PictoPy's own window may use them. A browser on the same computer lets every website send requests to `localhost`, and one could read the secret in the QR code or accept files. So a request with the `Origin` of a website, or with any other name than `localhost` in its address, gets a `403`. The window's own origins are in `_OWN_ORIGINS` in `app/routes/receive.py`, and differ between the systems.
 
 Accepting twice is fine and answers the same. The `id` is not a secret, which is why it may be part of an address that is logged. Every answer describes the whole session:
 

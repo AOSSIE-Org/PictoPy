@@ -1061,7 +1061,7 @@ class TestOverTheNetwork:
             app = FastAPI()
             app.include_router(receive_control.router, prefix="/receive")
             desktop = httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=app), base_url="http://desktop"
+                transport=httpx.ASGITransport(app=app), base_url="http://localhost"
             )
             created = (await desktop.post("/receive/sessions")).json()["data"]
             session, port = receive_registry_current(), receive_server_port()
