@@ -450,7 +450,7 @@ Three things in `upload.html` follow from this:
 | Using a port again right away | Left out, because it would allow taking over the port of another program | `SO_REUSEADDR` | `SO_REUSEADDR` |
 | Helper processes | | | Started as a copy of PictoPy, with its open socket. The socket is shut down and not only closed, or the port would stay open |
 | Quitting PictoPy | The backend is ended at once, so the next start cleans up | The backend cleans up itself | The backend cleans up itself |
-| Drives without hard links (USB sticks) | | It is checked that the name is free, then renamed | The same |
+| Drives without hard links (USB sticks) | | It is checked that the name is free, then renamed, one file at a time | The same |
 
 If port `52130` is busy, the next four are tried. The QR code always has the right one, but a firewall rule may not.
 

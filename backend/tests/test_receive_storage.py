@@ -225,14 +225,16 @@ class TestSaving:
         assert _save(b"other", "other.jpg", unusable=ignored) == "other.jpg"
 
     def test_many_files_with_one_name_at_the_same_moment(self, folder: Path) -> None:
+        folder.mkdir(parents=True, exist_ok=True)
+        before = len(_contents(folder))
         with ThreadPoolExecutor(8) as pool:
             names = list(
                 pool.map(lambda n: _save(b"%d" % n, file_id=f"f{n}"), range(24))
             )
         assert len(set(names)) == 24
-        assert sorted(_contents(folder).values()) == sorted(
-            b"%d" % n for n in range(24)
-        )
+        contents = _contents(folder)
+        assert len(contents) == before + 24
+        assert [contents[name] for name in names] == [b"%d" % n for n in range(24)]
 
     @pytest.mark.skipif(sys.platform == "win32", reason="Windows renames instead")
     def test_a_drive_without_hard_links_never_replaces_a_file_either(
@@ -244,6 +246,7 @@ class TestSaving:
         monkeypatch.setattr(os, "link", no_links)
         assert [_save(b"1"), _save(b"2")] == ["IMG.jpg", "IMG (1).jpg"]
         assert _contents(folder) == {"IMG.jpg": b"1", "IMG (1).jpg": b"2"}
+        self.test_many_files_with_one_name_at_the_same_moment(folder)
 
     def test_the_date_from_the_phone_is_kept(self, folder: Path) -> None:
         _save(b"photo", modified_at=1_600_000_000.5)

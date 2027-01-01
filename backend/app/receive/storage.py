@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import sys
+import threading
 import unicodedata
 from pathlib import Path
 from typing import BinaryIO, Iterator, Optional, Set, Tuple
@@ -56,6 +57,9 @@ _COPY_NAME = re.compile(r"\.([0-9a-f]{16})-[0-9a-f]{16}\.part")
 # The first box of an MP4 or MOV file, and the first bytes of a WebM file.
 _MP4_BOXES = frozenset([b"ftyp", b"moov", b"mdat", b"free", b"skip", b"wide", b"pnot"])
 _WEBM_HEADER = b"\x1a\x45\xdf\xa3"
+
+# Several files are saved at once, and may all want the same name.
+_rename_lock = threading.Lock()
 
 
 def receive_storage_clean_name(name: str) -> str:
@@ -281,9 +285,12 @@ def _move_without_replacing(source: Path, target: Path) -> None:
         if error.errno in (errno.EEXIST, errno.EXDEV):
             raise
         # USB sticks and some network drives have no hard links.
-        if os.path.lexists(target):
-            raise FileExistsError(errno.EEXIST, "File exists", str(target)) from error
-        os.rename(source, target)
+        with _rename_lock:
+            if os.path.lexists(target):
+                raise FileExistsError(
+                    errno.EEXIST, "File exists", str(target)
+                ) from error
+            os.rename(source, target)
         return
     # The file is safely in place, so failing here must not look like a failure.
     with contextlib.suppress(OSError):
