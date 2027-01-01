@@ -63,7 +63,8 @@ def _receive_parent(pictures: str) -> str:
 RECEIVE_INCOMING_PATH = os.path.join(user_data_dir("PictoPy"), "receiving")
 # Where they go once they are complete.
 RECEIVE_FOLDER_PATH = os.path.join(_receive_parent(user_pictures_dir()), "PictoShare")
-RECEIVE_MAX_FILE_BYTES = 4 * 1024**3
+# The most that fits on a USB stick formatted with FAT32.
+RECEIVE_MAX_FILE_BYTES = 4 * 1024**3 - 1
 # How much of a file a phone reads, hashes and sends at a time.
 RECEIVE_BLOCK_BYTES = 8 * 1024**2
 IMAGES_PATH = "./images"

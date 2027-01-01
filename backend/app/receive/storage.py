@@ -20,6 +20,8 @@ import unicodedata
 from pathlib import Path
 from typing import BinaryIO, Iterator, Optional, Set, Tuple
 
+from PIL import Image
+
 from app.config.settings import (
     RECEIVE_BLOCK_BYTES,
     RECEIVE_FOLDER_PATH,
@@ -28,7 +30,6 @@ from app.config.settings import (
     SUPPORTED_VIDEO_EXTENSIONS,
 )
 from app.logging.setup_logging import get_logger
-from app.utils.images import image_util_is_valid_image
 
 if sys.platform == "darwin":
     import fcntl
@@ -53,6 +54,10 @@ _FORBIDDEN_CHARACTERS = frozenset('<>:"|?*')
 # Deleting goes by these, so it can never hit a file that is not ours.
 _SESSION_ID = re.compile(r"[0-9a-f]{16}")
 _COPY_NAME = re.compile(r"\.([0-9a-f]{16})-[0-9a-f]{16}\.part")
+
+# What a photo may contain, whatever its name says. Pillow opens more, and
+# starts another program for some of it, such as PostScript.
+_PHOTO_FORMATS = ("JPEG", "PNG", "GIF", "BMP", "TIFF", "WEBP")
 
 # The first box of an MP4 or MOV file, and the first bytes of a WebM file.
 _MP4_BOXES = frozenset([b"ftyp", b"moov", b"mdat", b"free", b"skip", b"wide", b"pnot"])
@@ -169,10 +174,26 @@ def receive_storage_matches(path: Path, size: int, fingerprint: str) -> bool:
         return receive_storage_fingerprint(file) == fingerprint
 
 
+def _is_photo(part: Path) -> bool:
+    try:
+        with Image.open(part, formats=_PHOTO_FORMATS) as photo:
+            photo.verify()
+        return True
+    except Image.DecompressionBombError:
+        raise
+    except Exception:
+        return False
+
+
 def receive_storage_is_media(part: Path) -> bool:
-    """Whether the content is what the name promises."""
+    """
+    Whether the content is what the name promises.
+
+    Raises Pillow's DecompressionBombError for a photo with so many pixels that
+    the library could not open it.
+    """
     if part.suffix in SUPPORTED_IMAGE_EXTENSIONS:
-        return image_util_is_valid_image(str(part))
+        return _is_photo(part)
     with open(part, "rb") as file:
         start = file.read(8)
     return start.startswith(_WEBM_HEADER) or start[4:8] in _MP4_BOXES

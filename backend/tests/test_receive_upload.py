@@ -444,6 +444,15 @@ class TestChecking:
         assert _contents(folder) == {}
         assert _unfinished() == []
 
+    def test_a_photo_that_is_too_large_to_open_is_refused_with_the_reason(
+        self, phone: Phone, folder: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1000)
+        answer = phone.send(_photo())
+        assert (answer["state"], answer["reason"]) == ("failed", "too_many_pixels")
+        assert _contents(folder) == {}
+        assert _unfinished() == []
+
     def test_two_files_with_one_name_are_both_kept(
         self, phone: Phone, folder: Path
     ) -> None:
@@ -513,7 +522,8 @@ class TestLimits:
     ) -> None:
         listed = _video().listed
         reasons = []
-        for size in (4 * 1024**3 + 1, 4 * 1024**3):
+        # A USB stick with FAT32 holds files of less than 4 GB.
+        for size in (4 * 1024**3, 4 * 1024**3 - 1):
             answer = phone.client.post(
                 "/r/prepare", json={"files": [{**listed, "size": size}]}
             )

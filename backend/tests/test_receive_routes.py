@@ -76,7 +76,7 @@ class TestPage:
         page = phone.get("/r/").text
         for line in (
             "const BLOCK_BYTES = 8388608;",
-            "const MAX_FILE_BYTES = 4294967296;",
+            "const MAX_FILE_BYTES = 4294967295;",
             "const MAX_FILES = 10000;",
         ):
             assert line in page

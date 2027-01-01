@@ -16,6 +16,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from PIL.Image import DecompressionBombError
+
 from app.config.settings import RECEIVE_MAX_FILE_BYTES
 from app.logging.setup_logging import get_logger
 from app.receive.cleanup import receive_cleanup_release
@@ -64,6 +66,7 @@ class FailReason(str, Enum):
     NOT_ACCEPTED = "not_accepted"
     NO_SPACE = "no_space"
     NOT_MEDIA = "not_media"
+    TOO_MANY_PIXELS = "too_many_pixels"
     DAMAGED = "damaged"
     CANNOT_SAVE = "cannot_save"
     INTERRUPTED = "interrupted"
@@ -308,6 +311,8 @@ def receive_uploads_commit(session_id: str, file_id: str) -> Optional[ReceiveFil
             file.modified_at,
             receive_library_removed_paths(),
         )
+    except DecompressionBombError:
+        return _fail(file, FailReason.TOO_MANY_PIXELS)
     except Exception as error:
         return _handle_error(file, error)
     return _store(replace(file, state=FileState.SAVED, name=name))

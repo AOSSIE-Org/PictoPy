@@ -185,6 +185,33 @@ class TestContent:
     def test_real_videos_are_accepted(self, name: str, start: bytes) -> None:
         assert receive_storage_is_media(_received(start, name=name))
 
+    def test_a_photo_that_comes_with_another_inside_is_accepted(self) -> None:
+        """As new phones make them, with a second picture for bright screens."""
+        data, photo = io.BytesIO(), Image.new("RGB", (4, 4))
+        photo.save(data, "MPO", save_all=True, append_images=[photo.copy()])
+        assert receive_storage_is_media(_received(data.getvalue(), name="a.jpg"))
+
+    @pytest.mark.filterwarnings("ignore::PIL.Image.DecompressionBombWarning")
+    def test_one_with_too_many_pixels_is_told_apart(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        data = io.BytesIO()
+        Image.new("RGB", (30, 30)).save(data, "JPEG")
+        part = _received(data.getvalue())
+        monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 450)
+        assert receive_storage_is_media(part)
+        monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 449)
+        with pytest.raises(Image.DecompressionBombError):
+            receive_storage_is_media(part)
+
+    @pytest.mark.parametrize("kind", ["EPS", "PPM", "ICO", "PDF"])
+    def test_other_formats_do_not_pass_for_a_photo(self, kind: str) -> None:
+        """To show PostScript, Pillow starts a program that can do more."""
+        data = io.BytesIO()
+        Image.new("RGB", (16, 16)).save(data, kind)
+        for name in ("a.jpg", "a.tiff"):
+            assert not receive_storage_is_media(_received(data.getvalue(), name=name))
+
     @pytest.mark.parametrize("name", ["a.jpg", "a.png", "a.mp4", "a.webm"])
     @pytest.mark.parametrize("data", [b"<html>not a photo</html>", b"MZ", b""])
     def test_anything_else_is_refused(self, name: str, data: bytes) -> None:
