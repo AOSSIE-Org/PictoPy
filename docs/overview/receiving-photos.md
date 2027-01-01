@@ -33,7 +33,7 @@ Scan the QR code with the camera of your phone and open the link. Then type in t
 
 ### 3. Choose your photos
 
-Tap **Choose photos and videos**, select them, and tap **Send**. On Android, touch and hold the first one, then tap the others.
+Tap **Choose photos and videos**, select them, and tap **Send**. On Android, touch and hold the first one, then tap the others. Take your time: your computer waits for up to an hour.
 
 ![The page on the phone](../assets/screenshots/receive-phone.png)
 _On your phone: entering the code, choosing photos and sending them_
@@ -54,7 +54,7 @@ _Your computer asks first, and then shows the progress_
 
 ## Where the photos go
 
-They are saved in a folder called `PictoShare` in your pictures folder, and appear in your library shortly after. If OneDrive would upload your pictures folder, `PictoShare` is in your home folder instead.
+They are saved in a folder called `PictoShare` in your pictures folder, and appear in your library shortly after. If your pictures folder is part of OneDrive, iCloud, Dropbox, Google Drive or a similar service, `PictoShare` is in your home folder instead, so that your photos don't end up on the internet. PictoPy can't know about a backup program that you told to copy your pictures folder, and that one copies `PictoShare` too.
 
 - **Nothing is overwritten.** If there is already an `IMG_1.jpg`, the new one becomes `IMG_1 (1).jpg`.
 - **Nothing is there twice.** Photos that are already in your library or in `PictoShare` are skipped, so you can simply choose everything again.
@@ -82,7 +82,7 @@ PictoPy accepts the same types of files as your library: JPEG, PNG, WebP, GIF, B
 | The Wi-Fi drops, or the phone locks | Nothing. It continues where it stopped once your phone is back |
 | The page says it can't reach your computer | Bring your phone back to the Wi-Fi and tap **Try again** |
 | The page was reloaded or closed | Open the link again and choose the same photos. It continues without a new code |
-| Nothing happens for 10 minutes | It ends. Start again and choose the same photos. Those that arrived are skipped |
+| Nothing happens for 10 minutes, or for an hour while you choose photos | It ends. Start again and choose the same photos. Those that arrived are skipped |
 | PictoPy or your computer stops | Everything with a ✓ is safe. Start again and choose the same photos |
 
 Half-sent files never show up in your library. PictoPy deletes them by itself.
@@ -93,9 +93,11 @@ Half-sent files never show up in your library. PictoPy deletes them by itself.
 | --- | --- |
 | This link no longer works | It belongs to an earlier QR code, or another phone is already connected. Click **Receive from phone** on your computer and scan the QR code that it shows now |
 | Too many wrong codes | After five wrong codes, the QR code and the code stop working. Click **Start again** on your computer to get new ones |
-| Your computer stopped waiting | Nothing happened for ten minutes |
+| Your computer stopped waiting | Nothing happened for ten minutes, or for an hour while you were choosing photos. Start again on your computer |
+| Almost done | The last photo is being saved. If it stays, the page is open twice on your phone and the other one is still sending |
 | Your computer is full | Free up some space there. PictoPy always leaves 1 GB free |
 | More than your computer agreed to | You chose more photos after the page was reloaded. Send the others separately |
+| Too many megapixels | PictoPy can't open photos of more than about 179 megapixels. Set the camera to a lower resolution, for example 50 instead of 200 megapixels |
 | Damaged on the way | It arrived with errors three times in a row, which is rare. Send it again |
 | Not sent | The connection broke again and again, or the transfer ended first. Choose it again the next time |
 

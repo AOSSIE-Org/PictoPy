@@ -26,7 +26,7 @@ flowchart LR
 | `components/Receive/ReceiveDialog.tsx` | One step at a time: title, content and buttons for every state, with the progress and the summary |
 | `components/Receive/ConnectPhone.tsx` | The step with the QR code and the 4-digit code, including the help if the phone can't connect |
 | `hooks/useReceiveSession.ts` | Starts, follows, answers and ends a session |
-| `types/Receive.ts` | The session as the backend describes it. Mirrors `backend/app/schemas/receive.py` |
+| `types/Receive.ts` | The session as the backend describes it. Mirrors `ReceiveSessionData` in `backend/app/routes/receive.py` |
 | `api/api-functions/receive.ts` | One function for each request, with the addresses from `receiveEndpoints` in `api/apiEndpoints.ts` |
 
 ## The steps
@@ -83,7 +83,7 @@ A `409` is not an error. It happens, for example, when the window was reloaded d
 
 ### Polling
 
-The query with the key `['receive-session']` asks once a second as long as the session is live, and differs from others in four ways:
+The query with the key `['receive-session']` asks once a second as long as the session is live, and afterwards until every file has its result. It differs from others in four ways:
 
 - **It goes on in the background** (`refetchIntervalInBackground`), because the person is looking at the phone and not at this window.
 - **It never retries by itself.** The next question comes after a second anyway.
@@ -104,11 +104,14 @@ Two problems look alike but mean different things:
 | The session | What closing does |
 | --- | --- |
 | Is only just starting | Waits for the answer, then ends it |
+| Is just being accepted | Waits for the answer, then lets it go on |
 | Waits for a phone, or for **Accept** | Ends it with `DELETE /receive/sessions/{id}`, and forgets it |
 | Is receiving | Nothing. It goes on, and opening the dialog again shows how far it is |
-| Is over | Forgets it, so the next opening starts a new one |
+| Is over | Forgets it, so the next opening starts a new one. If the last file is still being saved, the gallery is [refreshed](#the-gallery) right away, because nobody waits for the result any more |
 
-If the request to end it gets lost, the session ends by itself after ten minutes.
+Starting, answering and closing happen strictly one after the other (`steps`). If the dialog is closed and opened again quickly, a late reply could otherwise bring back the old session.
+
+If the request to end it gets lost, the session ends by itself when its [time is up](../backend/backend_python/receiving-photos.md#time-limits).
 
 ### The gallery
 
