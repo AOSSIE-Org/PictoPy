@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import { Smartphone } from 'lucide-react';
 import {
   ChronologicalGallery,
   MonthMarker,
 } from '@/components/Media/ChronologicalGallery';
 import TimelineScrollbar from '@/components/Timeline/TimelineScrollbar';
+import { ReceiveDialog } from '@/components/Receive/ReceiveDialog';
+import { Button } from '@/components/ui/button';
 import { Image } from '@/types/Media';
 import { setImages } from '@/features/imageSlice';
 import { selectImages } from '@/features/imageSelectors';
@@ -18,6 +21,7 @@ export const Home = () => {
   const images = useSelector(selectImages);
   const scrollableRef = useRef<HTMLDivElement>(null);
   const [monthMarkers, setMonthMarkers] = useState<MonthMarker[]>([]);
+  const [isReceiveOpen, setIsReceiveOpen] = useState(false);
 
   const { data, isLoading, isSuccess, isError, error } = usePictoQuery({
     queryKey: ['images'],
@@ -41,6 +45,18 @@ export const Home = () => {
     }
   }, [data, isSuccess, dispatch]);
 
+  const receiveButton = (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      onClick={() => setIsReceiveOpen(true)}
+    >
+      <Smartphone />
+      Receive from phone
+    </Button>
+  );
+
   return (
     <div className="relative flex h-full flex-col pr-6">
       {/* Gallery Section */}
@@ -53,11 +69,15 @@ export const Home = () => {
             images={images}
             showTitle={true}
             title="Image Gallery"
+            titleRight={receiveButton}
             onMonthOffsetsChange={setMonthMarkers}
             scrollContainerRef={scrollableRef}
           />
         ) : (
-          <EmptyGalleryState />
+          <>
+            <EmptyGalleryState />
+            <div className="flex justify-center">{receiveButton}</div>
+          </>
         )}
       </div>
 
@@ -69,6 +89,11 @@ export const Home = () => {
           className="absolute top-0 right-0 h-full w-4"
         />
       )}
+
+      <ReceiveDialog
+        isOpen={isReceiveOpen}
+        onClose={() => setIsReceiveOpen(false)}
+      />
     </div>
   );
 };
