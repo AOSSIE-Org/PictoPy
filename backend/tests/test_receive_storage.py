@@ -233,6 +233,24 @@ class TestSaving:
         ]
         assert sorted(_contents(folder).values()) == [b"1", b"2", b"3"]
 
+    def test_hundreds_with_one_name_do_not_slow_it_down(
+        self, folder: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An iPhone calls every photo that is taken for a website image.jpg."""
+        folder.mkdir(parents=True)
+        for name in ("IMG.jpg", *(f"img ({n}).JPG" for n in range(1, 300))):
+            (folder / name).write_bytes(b"old")
+        tried: List[str] = []
+        move = storage._move_without_replacing
+
+        def count(source: Path, target: Path) -> None:
+            tried.append(target.name)
+            move(source, target)
+
+        monkeypatch.setattr(storage, "_move_without_replacing", count)
+        assert _save(b"new") == "IMG (300).jpg"
+        assert tried == ["IMG.jpg", "IMG (300).jpg"]
+
     def test_names_that_differ_only_in_case_are_both_kept(self, folder: Path) -> None:
         # One file on Windows and most Macs, two on Linux.
         _save(b"1", "IMG.jpg")

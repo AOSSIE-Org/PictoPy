@@ -290,8 +290,11 @@ def _names(name: str) -> Iterator[str]:
 def _place(source: Path, folder: Path, name: str, unusable: Set[str]) -> str:
     """Move a file to the first free name, without ever replacing another file."""
     names = _names(name)
+    taken: Set[str] = set()
     while True:
         candidate = next(names)
+        if candidate.lower() in taken:
+            continue
         # Written the way the library compares paths.
         if os.path.normcase(os.path.abspath(folder / candidate)) in unusable:
             continue
@@ -299,7 +302,9 @@ def _place(source: Path, folder: Path, name: str, unusable: Set[str]) -> str:
             _move_without_replacing(source, folder / candidate)
             return candidate
         except FileExistsError:
-            continue
+            # Hundreds can have this name, and trying them all on the disk would
+            # take longer with every one.
+            taken = taken or {other.lower() for other in os.listdir(folder)}
 
 
 def _move_without_replacing(source: Path, target: Path) -> None:
