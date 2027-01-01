@@ -6,7 +6,7 @@ from unittest.mock import patch
 from app.utils.images import image_util_find_folder_id_for_image
 
 
-def test_returns_none_for_unmatched_absolute_path():
+def test_returns_none_for_unmatched_absolute_path() -> None:
     folder_map = {"/photos/vacation": "folder-1"}
     result = image_util_find_folder_id_for_image(
         "/other/unmatched/dir/photo.jpg", folder_map
@@ -14,12 +14,12 @@ def test_returns_none_for_unmatched_absolute_path():
     assert result is None
 
 
-def test_returns_none_for_empty_folder_map_with_absolute_path():
+def test_returns_none_for_empty_folder_map_with_absolute_path() -> None:
     result = image_util_find_folder_id_for_image("/a/b/c/photo.jpg", {})
     assert result is None
 
 
-def test_returns_most_specific_ancestor_folder_id():
+def test_returns_most_specific_ancestor_folder_id() -> None:
     folder_map = {
         "/photos": "root-folder",
         "/photos/vacation": "vacation-folder",
@@ -30,13 +30,13 @@ def test_returns_most_specific_ancestor_folder_id():
     assert result == "vacation-folder"
 
 
-def test_returns_root_folder_id_when_root_is_mapped():
+def test_returns_root_folder_id_when_root_is_mapped() -> None:
     folder_map = {"/": "fs-root"}
     result = image_util_find_folder_id_for_image("/unlisted/photo.jpg", folder_map)
     assert result == "fs-root"
 
 
-def test_stops_when_dirname_reaches_fixed_point():
+def test_stops_when_dirname_reaches_fixed_point() -> None:
     # Simulate Windows-style root where os.path.dirname("C:\\") == "C:\\"
     def fake_dirname(path: str) -> str:
         if path in ("C:\\", ""):
@@ -54,7 +54,7 @@ def test_stops_when_dirname_reaches_fixed_point():
     assert result is None
 
 
-def test_returns_none_for_unmatched_relative_path():
+def test_returns_none_for_unmatched_relative_path() -> None:
     result = image_util_find_folder_id_for_image(
         "relative/dir/photo.jpg", {"/photos": "folder-1"}
     )
