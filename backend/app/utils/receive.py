@@ -12,12 +12,14 @@ import contextlib
 from typing import Callable, List, Optional, Set, TypedDict
 
 from app.receive.cleanup import receive_cleanup_claim, receive_cleanup_leftovers
+from app.receive.library import receive_library_forget
 from app.receive.registry import (
     ReceiveSession,
     ReceiveState,
     receive_registry_create,
     receive_registry_current,
     receive_registry_end,
+    receive_registry_forget,
     receive_registry_touch,
 )
 from app.receive.server import (
@@ -70,7 +72,6 @@ class ReceiveDescription(TypedDict):
 
     id: str
     state: ReceiveState
-    expires_at: str
     is_paused: bool
     code: Optional[str]
     urls: List[ReceiveUrlRecord]
@@ -125,6 +126,8 @@ async def _supervise(session_id: str, refresh_library: Callable[[], None]) -> No
         current = receive_registry_current()
         if current is not None and current.id == session_id:
             await receive_server_stop()
+            receive_registry_forget()
+            receive_library_forget()
 
 
 async def receive_util_create(
@@ -186,7 +189,6 @@ def receive_util_describe(session: ReceiveSession) -> ReceiveDescription:
     return {
         "id": session.id,
         "state": session.state,
-        "expires_at": session.expires_at.isoformat(),
         "is_paused": session.is_paused,
         "code": session.code if is_waiting else None,
         "urls": (

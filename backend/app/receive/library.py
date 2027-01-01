@@ -118,3 +118,9 @@ def receive_library_has(session_id: str, fingerprint: str, size: int) -> bool:
                 # Deleted, or on a drive that is not connected.
                 continue
     return False
+
+
+def receive_library_forget() -> None:
+    """Free the memory that looking took, about 26 MB for 100,000 photos."""
+    _paths_by_size.cache_clear()
+    _fingerprint.cache_clear()

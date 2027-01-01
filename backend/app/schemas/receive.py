@@ -30,8 +30,6 @@ class ReceiveFileData(BaseModel):
 class ReceiveSessionData(BaseModel):
     id: str
     state: ReceiveState
-    # When the session ends by itself unless something happens before that.
-    expires_at: str
     # The phone went quiet during a transfer. It can still come back.
     is_paused: bool
     # Only while waiting for a phone; afterwards neither lets anyone in.

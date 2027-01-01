@@ -6648,10 +6648,6 @@
           "state": {
             "$ref": "#/components/schemas/ReceiveState"
           },
-          "expires_at": {
-            "type": "string",
-            "title": "Expires At"
-          },
           "is_paused": {
             "type": "boolean",
             "title": "Is Paused"
@@ -6723,7 +6719,6 @@
         "required": [
           "id",
           "state",
-          "expires_at",
           "is_paused",
           "urls",
           "bits_per_second",

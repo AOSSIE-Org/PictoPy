@@ -16,6 +16,7 @@ from app.receive.registry import (
     ReceiveSession,
     receive_registry_create,
     receive_registry_identify,
+    receive_registry_pair,
 )
 from app.receive.seal import RECEIVE_SEAL_BYTES, receive_seal_open
 from app.receive.speed import (
@@ -25,8 +26,9 @@ from app.receive.speed import (
 )
 
 SECRET = "A" * 43
-# What a phone picks to be recognised by.
+# What a phone picks to be recognised by, and a page that is open on it.
 KEY = "a" * 64
+PAGE = "1" * 16
 
 
 def seal(secret: str, content: bytes, label: str) -> bytes:
@@ -41,15 +43,15 @@ class Sealed(httpx.Auth):
 
     requires_request_body = True
 
-    def __init__(self, secret: str, device_key: str = KEY) -> None:
+    def __init__(self, secret: str, device_key: str = KEY, page: str = PAGE) -> None:
         self.secret = secret
-        self.device_key = device_key.encode()
+        self.phone = f"{device_key}{page}".encode()
 
     def auth_flow(
         self, request: httpx.Request
     ) -> Generator[httpx.Request, httpx.Response, None]:
         address = request.url.raw_path.decode()
-        ticket = seal(self.secret, self.device_key, f"{request.method} {address}").hex()
+        ticket = seal(self.secret, self.phone, f"{request.method} {address}").hex()
         headers = {**request.headers, "X-Receive-Ticket": ticket}
         headers.pop("content-length", None)
         body = seal(self.secret, request.content, ticket)
@@ -62,10 +64,14 @@ class Sealed(httpx.Auth):
         )
 
 
-def phone_client(secret: str, device_key: str = KEY) -> TestClient:
+def phone_client(secret: str, device_key: str = KEY, page: str = PAGE) -> TestClient:
     client = TestClient(create_receive_app())
-    client.auth = Sealed(secret, device_key)
+    client.auth = Sealed(secret, device_key, page)
     return client
+
+
+def ticket_for(secret: str, request: str, phone: str = KEY + PAGE) -> str:
+    return seal(secret, phone.encode(), request).hex()
 
 
 @pytest.fixture
@@ -77,8 +83,9 @@ def session(monkeypatch: pytest.MonkeyPatch) -> Iterator[ReceiveSession]:
 
 
 class TestSeal:
-    @pytest.mark.parametrize("content", [b"", b"x", os.urandom(100_000)])
-    def test_it_opens_with_the_same_secret_and_label(self, content: bytes) -> None:
+    @pytest.mark.parametrize("size", [0, 1, 100_000])
+    def test_it_opens_with_the_same_secret_and_label(self, size: int) -> None:
+        content = os.urandom(size)
         sealed = seal(SECRET, content, "label")
         assert len(sealed) == len(content) + RECEIVE_SEAL_BYTES
         assert receive_seal_open(SECRET, sealed, "label") == content
@@ -108,12 +115,36 @@ class TestTickets:
     def test_a_ticket_says_who_is_asking_and_fits_one_request(
         self, session: ReceiveSession
     ) -> None:
-        ticket = seal(session.token, KEY.encode(), "GET /r/status").hex()
+        ticket = ticket_for(session.token, "GET /r/status")
         caller = receive_registry_identify(ticket, "GET /r/status")
-        assert caller == ReceiveCaller(token=session.token, device_key=KEY)
+        assert caller == ReceiveCaller(session.token, KEY, PAGE, is_repeat=False)
         assert receive_registry_identify(ticket, "POST /r/cancel") is None
-        # A browser repeats a request on its own when the connection breaks.
-        assert receive_registry_identify(ticket, "GET /r/status") == caller
+
+    def test_one_of_the_paired_phone_is_new_only_once(
+        self, session: ReceiveSession
+    ) -> None:
+        """A browser may repeat a request, and so can anyone who recorded it."""
+        receive_registry_pair(session.token, session.code, KEY, "iPhone")
+        ticket = ticket_for(session.token, "GET /r/status")
+        # The last two are the same ticket, written in another way.
+        for given, is_repeat in (
+            (ticket, False),
+            (ticket, True),
+            (ticket.upper(), True),
+            (f" {ticket[:2]} {ticket[2:]}", True),
+            (ticket_for(session.token, "GET /r/status"), False),
+        ):
+            caller = receive_registry_identify(given, "GET /r/status")
+            assert caller is not None and caller.is_repeat is is_repeat
+
+    def test_others_with_the_link_cannot_fill_the_memory(
+        self, session: ReceiveSession
+    ) -> None:
+        receive_registry_pair(session.token, session.code, "b" * 64, "iPhone")
+        for _ in range(10):
+            ticket = ticket_for(session.token, "GET /r/status")
+            assert receive_registry_identify(ticket, "GET /r/status") is not None
+        assert registry._heard.tickets == set()
 
     @pytest.mark.parametrize("ticket", ["", "zz", "ab", "ä", "00" * 28, "00" * 92])
     def test_anything_else_is_refused(
@@ -122,22 +153,22 @@ class TestTickets:
         assert receive_registry_identify(ticket, "GET /r/status") is None
 
     @pytest.mark.parametrize(
-        "key", ["", "a" * 63, "a" * 65, "A" * 64, "a" * 63 + "\n", "ä" * 32]
+        "phone", ["", KEY, "a" * 79, "a" * 81, "A" * 80, "a" * 79 + "\n", "ä" * 40]
     )
-    def test_a_key_that_is_not_32_random_bytes_is_refused(
-        self, session: ReceiveSession, key: str
+    def test_a_phone_that_is_not_40_random_bytes_is_refused(
+        self, session: ReceiveSession, phone: str
     ) -> None:
-        ticket = seal(session.token, key.encode(), "GET /r/status").hex()
+        ticket = ticket_for(session.token, "GET /r/status", phone)
         assert receive_registry_identify(ticket, "GET /r/status") is None
 
     def test_one_of_another_session_is_refused(self, session: ReceiveSession) -> None:
-        ticket = seal(session.token, KEY.encode(), "GET /r/status").hex()
+        ticket = ticket_for(session.token, "GET /r/status")
         assert receive_registry_create() is not None
         assert receive_registry_identify(ticket, "GET /r/status") is None
 
     def test_there_may_be_no_session(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(registry, "_session", None)
-        ticket = seal(SECRET, KEY.encode(), "GET /r/status").hex()
+        ticket = ticket_for(SECRET, "GET /r/status")
         assert receive_registry_identify(ticket, "GET /r/status") is None
 
 
@@ -189,7 +220,7 @@ class TestSomeoneListeningIn:
     def test_a_body_that_was_altered_is_asked_for_again(
         self, session: ReceiveSession
     ) -> None:
-        ticket = seal(session.token, KEY.encode(), "POST /r/hello").hex()
+        ticket = ticket_for(session.token, "POST /r/hello")
         body = seal(session.token, b"{}", "the ticket of another request")
         answer = TestClient(create_receive_app()).post(
             "/r/hello", content=body, headers={"X-Receive-Ticket": ticket}

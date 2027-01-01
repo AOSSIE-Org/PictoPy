@@ -27,7 +27,7 @@ from app.receive.registry import (
     ReceiveSession,
     ReceiveState,
     receive_registry_end,
-    receive_registry_touch,
+    receive_registry_is_receiving,
 )
 from app.receive.storage import (
     receive_storage_clean_name,
@@ -196,7 +196,7 @@ def receive_uploads_prepare(
         if receive_library_has(session.id, wanted.fingerprint, wanted.size)
     }
     with _lock:
-        if not receive_registry_touch(session.id):
+        if not receive_registry_is_receiving(session.id):
             return answers
         known = {(file.fingerprint, file.size): file for file in _of(session.id)}
         allowance = _allowance(session)
@@ -264,7 +264,7 @@ def receive_uploads_write(
             or file.state is not FileState.UPLOADING
             or offset != file.received
             or offset + len(data) > file.size
-            or not receive_registry_touch(session_id)
+            or not receive_registry_is_receiving(session_id)
         ):
             return file
         file = _files[file_id] = replace(file, is_writing=True)
@@ -290,7 +290,7 @@ def receive_uploads_commit(session_id: str, file_id: str) -> Optional[ReceiveFil
             file.is_busy
             or file.state is not FileState.UPLOADING
             or file.received != file.size
-            or not receive_registry_touch(session_id)
+            or not receive_registry_is_receiving(session_id)
         ):
             return file
         file = _files[file_id] = replace(file, state=FileState.SAVING)
@@ -341,6 +341,11 @@ def _fail(file: ReceiveFile, reason: FailReason) -> ReceiveFile:
     return _store(
         replace(file, state=FileState.FAILED, reason=reason, is_writing=False)
     )
+
+
+def receive_uploads_find(session_id: str, file_id: str) -> Optional[ReceiveFile]:
+    with _lock:
+        return _find(session_id, file_id)
 
 
 def receive_uploads_list(session_id: str) -> List[ReceiveFile]:

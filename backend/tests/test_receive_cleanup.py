@@ -21,6 +21,7 @@ from app.receive.cleanup import (
     receive_cleanup_release,
 )
 from app.receive.registry import (
+    ReceiveCaller,
     ReceiveSession,
     ReceiveState,
     receive_registry_answer,
@@ -429,7 +430,8 @@ class TestSessions:
             await asyncio.sleep(0.3)
             assert [path.exists() for path in files] == [goes_on] * 3
             assert (receive_server_port() is not None) is goes_on
-            phone = receive_registry_for_phone(session.token, KEY)
+            caller = ReceiveCaller(session.token, KEY, "1" * 16, is_repeat=False)
+            phone = receive_registry_for_phone(caller)
             assert phone is not None
             assert phone.state.value == ("receiving" if goes_on else "expired")
             await receive_util_close()

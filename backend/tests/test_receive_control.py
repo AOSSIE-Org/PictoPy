@@ -102,7 +102,6 @@ class TestControl:
         assert answer.json()["data"] == {
             "id": session.id,
             "state": "waiting_for_phone",
-            "expires_at": session.expires_at.isoformat(),
             "is_paused": False,
             "code": session.code,
             "urls": [
