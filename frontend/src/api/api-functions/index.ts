@@ -8,5 +8,6 @@ export * from './health';
 export * from './albums';
 export * from './memories';
 export * from './share';
+export * from './receive';
 export * from './models';
 export * from './metadata_export';

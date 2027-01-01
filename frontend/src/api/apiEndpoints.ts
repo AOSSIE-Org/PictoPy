@@ -78,6 +78,17 @@ export const shareEndpoints = {
   revokeShare: (token: string) => `/share/${encodeURIComponent(token)}`,
 };
 
+export const receiveEndpoints = {
+  createSession: '/receive/sessions',
+  getCurrentSession: '/receive/sessions/current',
+  acceptSession: (sessionId: string) =>
+    `/receive/sessions/${encodeURIComponent(sessionId)}/accept`,
+  declineSession: (sessionId: string) =>
+    `/receive/sessions/${encodeURIComponent(sessionId)}/decline`,
+  stopSession: (sessionId: string) =>
+    `/receive/sessions/${encodeURIComponent(sessionId)}`,
+};
+
 export const memoriesEndpoints = {
   list: '/memories',
   generate: '/memories/generate',
