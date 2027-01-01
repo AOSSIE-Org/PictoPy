@@ -466,13 +466,29 @@ class TestSpace:
         self, folder: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         def usage(path: Path) -> _Usage:
-            return _Usage(3 * 1024**3 if path == folder else 9 * 1024**3)
+            return _Usage(6 * 1024**3 if path == folder else 9 * 1024**3)
 
+        class Drive(NamedTuple):
+            st_dev: int
+
+        def drive(path: Path) -> Drive:
+            return Drive(st_dev=int(path == folder))
+
+        gigabyte = 1024**3
         monkeypatch.setattr(shutil, "disk_usage", usage)
-        assert receive_storage_free_bytes() == 2 * 1024**3
+        # On one drive, a file that has arrived takes no more space.
+        assert receive_storage_free_bytes(0, 4 * gigabyte) == 8 * gigabyte
+        assert receive_storage_free_bytes(4 * gigabyte, 0) == 4 * gigabyte
+
+        folder.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setattr(Path, "mkdir", lambda path, **_: None)
+        monkeypatch.setattr(Path, "stat", drive)
+        assert receive_storage_free_bytes(0, 0) == 5 * gigabyte
+        assert receive_storage_free_bytes(0, 4 * gigabyte) == gigabyte
+        assert receive_storage_free_bytes(8 * gigabyte, 0) == 0
 
     def test_it_works_before_the_folders_exist(self, folder: Path) -> None:
-        assert receive_storage_free_bytes() < shutil.disk_usage(folder).total
+        assert receive_storage_free_bytes(0, 0) < shutil.disk_usage(folder).total
 
 
 class TestDiscarding:

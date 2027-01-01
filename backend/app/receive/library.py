@@ -81,8 +81,19 @@ def _paths_by_size(session_id: str) -> Dict[int, List[str]]:
     return paths
 
 
+def _version(found: os.stat_result) -> Tuple[int, ...]:
+    """Changes with the file, also if a new one has the same size and date."""
+    return (
+        found.st_dev,
+        found.st_ino,
+        found.st_size,
+        found.st_mtime_ns,
+        found.st_ctime_ns,
+    )
+
+
 @lru_cache(maxsize=10_000)
-def _fingerprint(path: str, size: int, modified_ns: int) -> str:
+def _fingerprint(path: str, version: Tuple[int, ...]) -> str:
     """Remembered for as long as the file stays the same."""
     with open(path, "rb") as file:
         return receive_storage_fingerprint(file)
@@ -100,7 +111,7 @@ def receive_library_has(session_id: str, fingerprint: str, size: int) -> bool:
                 found = os.stat(path)
                 if (
                     found.st_size == size
-                    and _fingerprint(path, size, found.st_mtime_ns) == fingerprint
+                    and _fingerprint(path, _version(found)) == fingerprint
                 ):
                     return True
             except OSError:

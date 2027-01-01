@@ -735,6 +735,8 @@
       let [status] = (await askUntilAnswered("POST", "prepare", { body, patience: PATIENCE, attempts: ATTEMPTS })).files;
       while (status.state === "uploading" || status.state === "saving") status = await advance(item, status);
       item.finish(status);
+      // Stopped while the computer was saving this one, so the summary is out of date.
+      if (ending) await updateSummary();
     } catch (error) {
       if (error instanceof Over) throw error;
       const reason = error instanceof Unreadable ? "unreadable" : error instanceof Unreachable ? "interrupted" : "cannot_save";
@@ -823,6 +825,10 @@
     $("details").textContent = [parts.join(" · "), details].filter(Boolean).join(". ");
   }
 
+  function updateSummary() {
+    return ask("GET", "status").then(summarize, () => {});
+  }
+
   async function finish(error) {
     ending = error instanceof Over && error.message in ENDINGS ? error : new Over("broken");
     keepOpen([]);
@@ -835,7 +841,7 @@
     for (const item of items) if (item.state === "waiting") item.finish({ state: "failed", reason: "interrupted" });
     $("list").className = "over";
     summarize({ saved: 0, duplicates: 0, failed: 0 });
-    await ask("GET", "status").then(summarize, () => {});
+    await updateSummary();
   }
 
   /** Tell the computer, which would otherwise wait for this phone for a while. */

@@ -129,7 +129,7 @@ A session that is still waiting for its phone is replaced by a new one, and its 
 | A quiet phone is shown as paused | after 10 seconds | `_PAUSED_AFTER` in `registry.py` |
 | A request that stops arriving is given up | after 15 seconds | `_SILENCE_SECONDS` in `routes.py` |
 | The phone asks for the status while it sends | every 2 seconds | `CONTACT_SECONDS` in `upload.html` |
-| The listener stays open after a session, so the phone can ask how it ended | 5 seconds | `_GOODBYE_SECONDS` in `utils/receive.py` |
+| The listener stays open after a session, so the phone can ask how it ended. Longer than `SILENCE_SECONDS` in `upload.html`, after which the phone asks again | 30 seconds | `_GOODBYE_SECONDS` in `utils/receive.py` |
 | Quitting PictoPy waits for a file that is being saved | at most 5 seconds | `_QUIT_SECONDS` in `utils/receive.py` |
 
 During a transfer, every sign of life restarts the ten minutes: any request of the paired phone, every part of a piece that arrives, and a file that is being checked or saved. So slow Wi-Fi never looks like a lost phone, and a transfer can take as long as it needs. While somebody has yet to click **Accept**, the phone keeps asking for the status, and that does **not** extend the deadline.
@@ -144,7 +144,7 @@ During a transfer, every sign of life restarts the ten minutes: any request of t
 4. Stop the listener of the previous session if it is still up, and start a new one.
 5. Start `_supervise()`, a task that runs until the session is over.
 
-`_supervise()` looks at the session once a second. When it is over, however it ended, the task waits for files that are being saved, deletes everything unfinished, refreshes the library if anything was saved, waits the five seconds, and closes the listener.
+`_supervise()` looks at the session once a second. When it is over, however it ended, the task waits for files that are being saved, deletes everything unfinished, refreshes the library if anything was saved, waits those 30 seconds, and closes the listener.
 
 Quitting PictoPy runs `receive_util_close()` first of all, before anything that waits for running work. A phone must not go on sending while the backend finishes indexing.
 
@@ -333,7 +333,7 @@ If `PictoShare` is on **another drive**, a file cannot simply be moved there. It
 | `empty` | 0 bytes |
 | `too_large` | Over 4 GB |
 | `not_accepted` | More files or bytes than the desktop agreed to |
-| `no_space` | It does not fit, with 1 GB kept free. Also when a drive runs full halfway, which ends the session |
+| `no_space` | It does not fit, with 1 GB kept free. If `PictoShare` is on another drive, both need room for it. Also when a drive runs full halfway, which ends the session |
 | `not_media` | The content is not a photo or video |
 | `damaged` | The fingerprint did not match three times |
 | `cannot_save` | The folders cannot be used, or three errors while writing |

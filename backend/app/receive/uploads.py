@@ -100,6 +100,10 @@ class ReceiveFile:
         return self.is_writing or self.state is FileState.SAVING
 
     @property
+    def is_done(self) -> bool:
+        return self.state not in (FileState.UPLOADING, FileState.SAVING)
+
+    @property
     def part(self) -> Path:
         return receive_storage_part(self.session_id, self.id, self.name)
 
@@ -142,8 +146,10 @@ def _allowance(session: ReceiveSession) -> _Allowance:
     promised = [file for file in files if file.state is not FileState.FAILED]
     disk: Optional[int] = None
     try:
-        still_to_come = sum(file.size - file.received for file in promised)
-        disk = receive_storage_free_bytes() - still_to_come
+        disk = receive_storage_free_bytes(
+            to_arrive=sum(file.size - file.received for file in promised),
+            to_save=sum(file.size for file in promised if not file.is_done),
+        )
     except OSError as error:
         logger.error(f"Could not prepare the folders for receiving: {error}")
     # The desktop agreed to a number of files and a total size, not to more.
@@ -179,7 +185,8 @@ def receive_uploads_prepare(
     Decide about files before any of them is sent, in the order given.
 
     Asking about a file again returns where it stands, so a reloaded page can
-    pick up where it left off. One that failed gets a new chance.
+    pick up where it left off. One that failed gets a new chance. There are no
+    answers if the session ended meanwhile.
     """
     answers: List[ReceiveFile] = []
     # Before taking the lock, because reading a large video can take a while.
@@ -189,6 +196,8 @@ def receive_uploads_prepare(
         if receive_library_has(session.id, wanted.fingerprint, wanted.size)
     }
     with _lock:
+        if not receive_registry_touch(session.id):
+            return answers
         known = {(file.fingerprint, file.size): file for file in _of(session.id)}
         allowance = _allowance(session)
         for wanted in wanted_files:

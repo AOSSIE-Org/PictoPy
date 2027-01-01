@@ -347,6 +347,22 @@ class TestListener:
 
         assert asyncio.run(scenario()) is None
 
+    def test_a_new_session_that_cannot_start_closes_the_one_before(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def denied(session_id: str) -> None:
+            raise PermissionError("The folder is read-only")
+
+        async def scenario() -> Optional[int]:
+            await receive_util_create(lambda: None)
+            assert receive_server_port() is not None
+            monkeypatch.setattr(receive_utils, "receive_storage_check_folder", denied)
+            with pytest.raises(PermissionError):
+                await receive_util_create(lambda: None)
+            return receive_server_port()
+
+        assert asyncio.run(scenario()) is None
+
     def test_a_new_session_gets_its_own_listener_and_stays_open(self) -> None:
         async def scenario() -> None:
             await receive_util_create(lambda: None)

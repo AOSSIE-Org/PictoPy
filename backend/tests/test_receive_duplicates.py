@@ -9,7 +9,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import BinaryIO, Dict, List, NoReturn, Optional
+from typing import BinaryIO, Dict, List, NoReturn, Optional, Tuple
 
 import pytest
 
@@ -183,6 +183,19 @@ class TestInTheLibrary:
         os.utime(path, (1, 1))
         assert _ask(VIDEO).state is FileState.UPLOADING
 
+    def test_a_replaced_file_with_the_same_date_is_accepted(self, camera: Path) -> None:
+        path, other = camera / "a.mp4", camera / "b.mp4"
+        path.write_bytes(VIDEO)
+        os.utime(path, (1, 1))
+        _index(path)
+        session = _session()
+        assert _ask(VIDEO, session).state is FileState.DUPLICATE
+        _end(session)
+        other.write_bytes(b"x" * len(VIDEO))
+        os.utime(other, (1, 1))
+        other.replace(path)
+        assert _ask(VIDEO).state is FileState.UPLOADING
+
     @pytest.mark.parametrize(
         "metadata", ["", "{", "[]", "{}", '{"file_size": null}', '{"file_size": [1]}']
     )
@@ -254,7 +267,7 @@ class TestLimits:
     def test_a_duplicate_needs_no_space_and_counts_as_done(
         self, folder: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(uploads, "receive_storage_free_bytes", lambda: 10)
+        monkeypatch.setattr(uploads, "receive_storage_free_bytes", lambda **_: 10)
         (folder / "clip.mp4").write_bytes(VIDEO)
         session = _session()
         small = _wanted(b"\0\0\0\x18ftyp12", "small.mp4")
@@ -335,7 +348,7 @@ class TestReading:
         other = _ask(b"another video", session)
         reading, may_finish = threading.Event(), threading.Event()
 
-        def slowly(path: str, size: int, modified_ns: int) -> str:
+        def slowly(path: str, version: Tuple[int, ...]) -> str:
             reading.set()
             assert may_finish.wait(10)
             return ""

@@ -167,7 +167,7 @@ def _state() -> ReceiveState:
 
 
 def _break(monkeypatch: pytest.MonkeyPatch, step: str, error: Exception) -> None:
-    def fail(*args: object) -> NoReturn:
+    def fail(*args: object, **named: object) -> NoReturn:
         raise error
 
     monkeypatch.setattr(uploads, step, fail)
@@ -458,7 +458,11 @@ class TestLimits:
     def test_files_that_do_not_fit_are_refused_before_sending(
         self, phone: Phone, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(uploads, "receive_storage_free_bytes", lambda: 2500)
+        monkeypatch.setattr(
+            uploads,
+            "receive_storage_free_bytes",
+            lambda to_arrive, to_save: 2500 - to_arrive,
+        )
         items = [_video(f"{n}.mp4", 1000 + n) for n in range(3)]
         answers = phone.prepare(*items)
         assert [answer["reason"] for answer in answers] == [None, None, "no_space"]
@@ -733,6 +737,33 @@ class TestEnding:
             ("c.txt", "failed", "unsupported"),
             ("d.jpg", "duplicate", None),
         ]
+
+    def test_a_file_that_never_arrived_is_in_the_summary(self, phone: Phone) -> None:
+        file_id = phone.prepare(_photo("a.jpg", 10))[0]["id"]
+        phone.put(file_id, 0, b"half")
+        phone.send(_photo("b.jpg", 20))
+        assert phone.client.get("/r/status").json()["failed"] == 0
+        answer = phone.client.post("/r/done").json()
+        assert (answer["state"], answer["saved"], answer["failed"]) == (
+            "completed",
+            1,
+            1,
+        )
+
+    def test_a_file_asked_about_at_the_very_end_is_not_added(
+        self, session: ReceiveSession, phone: Phone, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def end_meanwhile(session_id: str, fingerprint: str, size: int) -> bool:
+            receive_registry_end(session_id, ReceiveState.STOPPED)
+            receive_uploads_close(session_id)
+            return False
+
+        monkeypatch.setattr(uploads, "receive_library_has", end_meanwhile)
+        listed = {"files": [_photo().listed]}
+        assert phone.client.post("/r/prepare", json=listed).status_code == 408
+        assert receive_uploads_list(session.id) == []
+        again = phone.client.post("/r/prepare", json=listed)
+        assert (again.status_code, again.json()["detail"]) == (409, "stopped")
 
     def test_cancel_ends_it_and_refuses_the_rest(
         self, phone: Phone, folder: Path

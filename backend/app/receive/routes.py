@@ -240,11 +240,13 @@ def _status(session: Optional[ReceiveSession]) -> PhoneStatus:
     if session is None:
         raise _not_found()
     states = [file.state for file in receive_uploads_list(session.id)]
+    # Once it is over, the cleaning is about to fail what never arrived.
+    never_arrived = 0 if session.is_live else states.count(FileState.UPLOADING)
     return PhoneStatus(
         state=session.state,
         saved=states.count(FileState.SAVED),
         duplicates=states.count(FileState.DUPLICATE),
-        failed=states.count(FileState.FAILED),
+        failed=states.count(FileState.FAILED) + never_arrived,
     )
 
 
@@ -348,6 +350,9 @@ async def prepare_files(request: Request, session: Receiving) -> PrepareResponse
             for file in wanted.files
         ],
     )
+    if len(files) < len(wanted.files):
+        # It is over. The phone hears why when it tries again.
+        raise HTTPException(status_code=status.HTTP_408_REQUEST_TIMEOUT)
     return PrepareResponse(files=[_file_status(file) for file in files])
 
 

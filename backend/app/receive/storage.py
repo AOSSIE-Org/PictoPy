@@ -125,12 +125,20 @@ def receive_storage_check_folder(session_id: str) -> None:
         probe.unlink()
 
 
-def receive_storage_free_bytes() -> int:
-    """How much may be received, going by the fuller of the drives involved."""
-    folders = [Path(RECEIVE_INCOMING_PATH), Path(RECEIVE_FOLDER_PATH)]
-    for folder in folders:
+def receive_storage_free_bytes(to_arrive: int, to_save: int) -> int:
+    """
+    How much more may be received, going by the fuller of the drives involved.
+
+    On a drive of its own, PictoShare needs room for a file until it is saved,
+    even if all of it has arrived.
+    """
+    incoming, final = Path(RECEIVE_INCOMING_PATH), Path(RECEIVE_FOLDER_PATH)
+    for folder in (incoming, final):
         folder.mkdir(parents=True, exist_ok=True)
-    return min(shutil.disk_usage(folder).free for folder in folders) - _RESERVED_BYTES
+    free = shutil.disk_usage(incoming).free - to_arrive
+    if incoming.stat().st_dev != final.stat().st_dev:
+        free = min(free, shutil.disk_usage(final).free - to_save)
+    return free - _RESERVED_BYTES
 
 
 def receive_storage_write(part: Path, offset: int, data: bytes) -> None:

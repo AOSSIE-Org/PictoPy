@@ -40,8 +40,8 @@ from app.utils.network import network_util_list_candidates
 _CHECK_SECONDS = 1.0
 
 # How long the listener outlives its session, so the phone can still ask how it
-# ended instead of finding the connection gone.
-_GOODBYE_SECONDS = 5.0
+# ended. Longer than the phone waits for a lost answer before it asks again.
+_GOODBYE_SECONDS = 30.0
 
 _QUIT_SECONDS = 5.0
 
@@ -147,6 +147,8 @@ async def receive_util_create(
             await receive_server_start()
         except OSError:
             receive_registry_end(session.id, ReceiveState.STOPPED)
+            # The one that this session replaced may still have its listener.
+            await receive_server_stop()
             await _clean_up(session.id)
             raise
         receive_uploads_forget_others(session.id)
