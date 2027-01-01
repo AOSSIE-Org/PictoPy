@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
-from platformdirs import user_data_dir
+from platformdirs import user_data_dir, user_pictures_dir
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +21,10 @@ SYNC_MICROSERVICE_URL = "http://localhost:52124"
 # The album share listener. Unlike the backend and sync service it binds 0.0.0.0,
 # so anything that can route to this machine can reach it.
 SHARE_SERVER_PORT = 52125
+
+# Receives photos from a phone. Also binds 0.0.0.0, over plain HTTP. Far enough
+# from the share port that neither can land on the other when it is busy.
+RECEIVE_SERVER_PORT = 52130
 
 CONFIDENCE_PERCENT = 0.6
 # Object Detection Models:
@@ -44,6 +48,24 @@ else:
     DATABASE_PATH = os.path.join(user_data_dir("PictoPy"), "database", "PictoPy.db")
 THUMBNAIL_IMAGES_PATH = os.path.join(user_data_dir("PictoPy"), "thumbnails")
 VIDEO_FRAMES_PATH = os.path.join(user_data_dir("PictoPy"), "video_frames")
+
+
+def _receive_parent(pictures: str) -> str:
+    """The pictures folder, or the home folder if OneDrive would upload it."""
+    folders = pictures.replace("\\", "/").split("/")
+    if any(folder.lower().startswith("onedrive") for folder in folders):
+        return os.path.expanduser("~")
+    return pictures
+
+
+# Files still arriving from a phone. Kept away from any folder the library
+# watches, so it cannot import half a photo.
+RECEIVE_INCOMING_PATH = os.path.join(user_data_dir("PictoPy"), "receiving")
+# Where they go once they are complete.
+RECEIVE_FOLDER_PATH = os.path.join(_receive_parent(user_pictures_dir()), "PictoShare")
+RECEIVE_MAX_FILE_BYTES = 4 * 1024**3
+# How much of a file a phone reads, hashes and sends at a time.
+RECEIVE_BLOCK_BYTES = 8 * 1024**2
 IMAGES_PATH = "./images"
 
 

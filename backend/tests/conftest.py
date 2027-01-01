@@ -2,6 +2,7 @@
 import pytest
 import os
 import sqlite3
+import tempfile
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -43,6 +44,12 @@ from app.config import settings
 assert (
     os.path.basename(settings.DATABASE_PATH) == "test_db.sqlite3"
 ), f"refusing to run tests against {settings.DATABASE_PATH}"
+
+# Received files must not reach the user's pictures or library either, not even
+# from a thread that outlives its test. Set before app.receive copies the paths.
+_RECEIVED_DIR = tempfile.TemporaryDirectory(prefix="pictopy-tests-")
+settings.RECEIVE_INCOMING_PATH = os.path.join(_RECEIVED_DIR.name, "receiving")
+settings.RECEIVE_FOLDER_PATH = os.path.join(_RECEIVED_DIR.name, "PictoShare")
 
 # Import database table creation functions
 from app.database.faces import db_create_faces_table
