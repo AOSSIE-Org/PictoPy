@@ -3,6 +3,9 @@ bcrypt==3.2.0
 certifi==2024.2.2
 click==8.1.7
 coloredlogs==15.0.1
+# The last version with a ready-made package for Intel Macs.
+cryptography==48.0.1; sys_platform == "darwin" and platform_machine == "x86_64"
+cryptography==51.0.1; sys_platform != "darwin" or platform_machine != "x86_64"
 dnspython==2.6.1
 email_validator==2.1.1
 exceptiongroup==1.2.1
