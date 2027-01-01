@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import axios from 'axios';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   acceptReceiveSession,
   createReceiveSession,
@@ -35,8 +35,37 @@ const LIVE_STATES: readonly ReceiveState[] = [
 const isLive = (session: ReceiveSession | undefined): boolean =>
   session !== undefined && LIVE_STATES.includes(session.state);
 
+/** Files that were on their way at the end still get their result. */
+const isSettled = (session: ReceiveSession): boolean =>
+  !isLive(session) &&
+  !session.files.some(
+    ({ state }) => state === 'uploading' || state === 'saving',
+  );
+
+/** The backend was restarted, and that ends every session. */
+const asInterrupted = (session: ReceiveSession): ReceiveSession => ({
+  ...session,
+  state: isLive(session) ? 'stopped' : session.state,
+  files: session.files.map((file) =>
+    file.state === 'uploading' || file.state === 'saving'
+      ? { ...file, state: 'failed', reason: 'interrupted' }
+      : file,
+  ),
+});
+
 const hasStatus = (error: unknown, status: number): boolean =>
   axios.isAxiosError(error) && error.response?.status === status;
+
+/** Goes on once the dialog is closed, because then the gallery is in view. */
+const refreshLibrary = (queryClient: QueryClient) => {
+  for (const delay of LIBRARY_DELAYS_MS) {
+    setTimeout(() => {
+      for (const key of LIBRARY_KEYS) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    }, delay);
+  }
+};
 
 /** A new session, or the one of the phone that is connected already. */
 const openSession = async (): Promise<SessionRes> => {
@@ -72,8 +101,12 @@ export interface UseReceiveSessionResult {
  */
 export function useReceiveSession(isOpen: boolean): UseReceiveSessionResult {
   const queryClient = useQueryClient();
-  // Closing has to wait for a session that is only just starting.
-  const opening = useRef<Promise<unknown>>(Promise.resolve());
+  // Starting, answering and closing happen one after the other. Otherwise a
+  // late reply could bring back an old session or end the wrong one.
+  const steps = useRef<Promise<unknown>>(Promise.resolve());
+  const then = (step: () => Promise<unknown>) => {
+    steps.current = steps.current.then(step).catch(() => undefined);
+  };
 
   const cached = () => queryClient.getQueryData<SessionRes>(SESSION_KEY)?.data;
 
@@ -92,11 +125,13 @@ export function useReceiveSession(isOpen: boolean): UseReceiveSessionResult {
       } catch (error) {
         const last = cached();
         if (!last || !hasStatus(error, 404)) throw error;
-        // The backend was restarted, and that ends every session.
-        return { success: true, data: { ...last, state: 'stopped' } };
+        return { success: true, data: asInterrupted(last) };
       }
     },
-    enabled: (query) => isLive(query.state.data?.data),
+    enabled: (query) => {
+      const last = query.state.data?.data;
+      return last !== undefined && !isSettled(last);
+    },
     refetchInterval: POLL_INTERVAL_MS,
     // The user is looking at the phone, not at this window.
     refetchIntervalInBackground: true,
@@ -114,47 +149,43 @@ export function useReceiveSession(isOpen: boolean): UseReceiveSessionResult {
     mutationFn: async (send: () => Promise<SessionRes>) => show(await send()),
   });
   const answerWith = (send: (id: string) => Promise<SessionRes>) => () => {
-    if (session) answering.mutate(() => send(session.id));
+    if (!session) return;
+    const answer = answering
+      .mutateAsync(() => send(session.id))
+      .catch(() => undefined);
+    then(() => answer);
   };
 
-  const start = () => {
-    opening.current = starting.mutateAsync(undefined).catch(() => undefined);
-  };
+  const start = () => then(() => starting.mutateAsync(undefined));
 
   const close = async () => {
     const left = cached();
     if (left?.state === 'receiving') return;
     await show(NO_SESSION);
     if (left && isLive(left)) {
-      // If this fails, the session ends by itself after ten minutes.
+      // If this fails, the session ends by itself after a while.
       await stopReceiveSession(left.id).catch(() => undefined);
+    } else if (left && !isSettled(left)) {
+      // Its last file is still being saved, and nobody asks for the result.
+      refreshLibrary(queryClient);
     }
   };
 
   useEffect(() => {
     if (!isOpen) return;
-    if (!cached()) start();
-    return () => {
-      void opening.current.then(close);
-    };
+    then(async () => {
+      if (!cached()) await starting.mutateAsync(undefined);
+    });
+    return () => then(close);
   }, [isOpen]);
 
   const hasNewFiles =
     session !== undefined &&
-    !isLive(session) &&
+    isSettled(session) &&
     session.files.some((file) => file.state === 'saved');
 
   useEffect(() => {
-    if (!hasNewFiles) return;
-    // Goes on after the dialog is closed, because the gallery is what the user
-    // looks at then.
-    for (const delay of LIBRARY_DELAYS_MS) {
-      setTimeout(() => {
-        for (const key of LIBRARY_KEYS) {
-          void queryClient.invalidateQueries({ queryKey: [key] });
-        }
-      }, delay);
-    }
+    if (hasNewFiles) refreshLibrary(queryClient);
   }, [hasNewFiles, queryClient]);
 
   return {

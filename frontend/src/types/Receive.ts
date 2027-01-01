@@ -26,6 +26,7 @@ export type ReceiveFailReason =
   | 'not_accepted'
   | 'no_space'
   | 'not_media'
+  | 'too_many_pixels'
   | 'damaged'
   | 'cannot_save'
   | 'interrupted';
@@ -46,11 +47,10 @@ export interface ReceiveFile {
   reason: ReceiveFailReason | null;
 }
 
-/** Mirrors `ReceiveSessionData` in backend/app/schemas/receive.py. */
+/** Mirrors `ReceiveSessionData` in backend/app/routes/receive.py. */
 export interface ReceiveSession {
   id: string;
   state: ReceiveState;
-  expires_at: string;
   /** The phone went quiet during a transfer. It can still come back. */
   is_paused: boolean;
   /** Only while waiting for a phone, like the addresses. */

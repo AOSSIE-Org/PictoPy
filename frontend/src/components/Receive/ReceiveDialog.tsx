@@ -48,7 +48,7 @@ const ENDINGS: Record<Ending, { title: string; hint: string }> = {
   },
   expired: {
     title: 'PictoPy stopped waiting',
-    hint: `Nothing happened for ten minutes. ${SEND_THE_REST}`,
+    hint: `Nothing happened for a long time. ${SEND_THE_REST}`,
   },
   wrong_code: {
     title: 'Too many wrong codes',
@@ -63,6 +63,7 @@ const REASONS: Record<ReceiveFailReason, string> = {
   not_accepted: 'More than you accepted',
   no_space: 'Not enough space on this computer',
   not_media: "The file can't be opened",
+  too_many_pixels: 'Too many megapixels for PictoPy',
   damaged: 'Damaged on the way',
   cannot_save: "This computer couldn't save it",
   interrupted: 'Not sent completely',

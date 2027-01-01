@@ -48,7 +48,6 @@ const answer = (
   data: {
     id,
     state,
-    expires_at: '2026-12-31T10:00:00+00:00',
     is_paused: false,
     code: null,
     urls: [],
@@ -210,6 +209,27 @@ describe('useReceiveSession', () => {
       expect(result.current.session?.state).toBe(state);
     });
 
+    test('a file that was still being saved gets its result', async () => {
+      const saving: ReceiveFile = { ...photo, state: 'saving' };
+      mockCreate.mockResolvedValue(answer('receiving', 's1', [saving]));
+      mockStop.mockResolvedValue(answer('stopped', 's1', [saving]));
+      const { result, invalidate } = setup();
+      await flush();
+
+      act(() => result.current.stop());
+      await flush();
+      expect(invalidate).not.toHaveBeenCalled();
+
+      mockGet.mockResolvedValue(answer('stopped', 's1', [photo]));
+      await flush(POLL_INTERVAL_MS);
+      expect(result.current.session?.files).toEqual([photo]);
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['images'] });
+
+      mockGet.mockClear();
+      await flush(POLL_INTERVAL_MS * 3);
+      expect(mockGet).not.toHaveBeenCalled();
+    });
+
     test('an answer from before the click changes nothing', async () => {
       mockCreate.mockResolvedValue(answer('awaiting_accept'));
       mockAccept.mockResolvedValue(answer('receiving'));
@@ -263,6 +283,39 @@ describe('useReceiveSession', () => {
       expect(result.current.session).toBeUndefined();
     });
 
+    test('opening it again right away ends up with the new session', async () => {
+      const slow = later<ReturnType<typeof answer>>();
+      mockCreate
+        .mockReturnValueOnce(slow.promise)
+        .mockResolvedValue(answer('waiting_for_phone', 's2'));
+      const { result, rerender } = setup();
+      await flush();
+      rerender({ open: false });
+      rerender({ open: true });
+      await flush();
+
+      slow.arrive(answer('waiting_for_phone', 's1'));
+      await flush();
+      expect(mockStop.mock.calls).toEqual([['s1']]);
+      expect(result.current.session?.id).toBe('s2');
+    });
+
+    test('right after Accept lets the transfer go on', async () => {
+      mockCreate.mockResolvedValue(answer('awaiting_accept'));
+      const slow = later<ReturnType<typeof answer>>();
+      mockAccept.mockReturnValueOnce(slow.promise);
+      const { result, rerender } = setup();
+      await flush();
+
+      act(() => result.current.accept());
+      rerender({ open: false });
+      await flush();
+      slow.arrive(answer('receiving'));
+      await flush();
+      expect(mockStop).not.toHaveBeenCalled();
+      expect(result.current.session?.state).toBe('receiving');
+    });
+
     test('lets a transfer go on, and shows it again later', async () => {
       mockCreate.mockResolvedValue(answer('receiving'));
       mockGet.mockResolvedValue(answer('receiving'));
@@ -310,6 +363,24 @@ describe('useReceiveSession', () => {
       await flush();
       expect(result.current.session?.id).toBe('s2');
     });
+
+    test('a file that is still being saved does not keep the old session', async () => {
+      mockCreate.mockResolvedValueOnce(
+        answer('stopped', 's1', [{ ...photo, state: 'saving' }]),
+      );
+      const { result, rerender, invalidate } = setup();
+      await flush();
+      expect(invalidate).not.toHaveBeenCalled();
+
+      rerender({ open: false });
+      await flush();
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['images'] });
+
+      mockCreate.mockResolvedValue(answer('waiting_for_phone', 's2'));
+      rerender({ open: true });
+      await flush();
+      expect(result.current.session?.id).toBe('s2');
+    });
   });
 
   describe('a backend that stops answering', () => {
@@ -330,14 +401,24 @@ describe('useReceiveSession', () => {
     });
 
     test('has ended the session if it was restarted', async () => {
-      mockCreate.mockResolvedValue(answer('receiving', 's1', [photo]));
+      const unfinished: ReceiveFile = { ...photo, state: 'uploading' };
+      mockCreate.mockResolvedValue(
+        answer('receiving', 's1', [photo, unfinished]),
+      );
       mockGet.mockRejectedValue(failure(404));
       const { result } = setup();
       await flush(POLL_INTERVAL_MS);
 
       expect(result.current.isLost).toBe(false);
       expect(result.current.session?.state).toBe('stopped');
-      expect(result.current.session?.files).toEqual([photo]);
+      expect(result.current.session?.files).toEqual([
+        photo,
+        { ...unfinished, state: 'failed', reason: 'interrupted' },
+      ]);
+
+      mockGet.mockClear();
+      await flush(POLL_INTERVAL_MS * 3);
+      expect(mockGet).not.toHaveBeenCalled();
     });
   });
 

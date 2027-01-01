@@ -28,7 +28,6 @@ const image: Image = {
 const session: ReceiveSession = {
   id: 's1',
   state: 'waiting_for_phone',
-  expires_at: '2026-12-31T10:00:00+00:00',
   is_paused: false,
   code: '4821',
   urls: [
