@@ -239,7 +239,8 @@ Accepting twice is fine and answers the same. The `id` is not a secret, which is
     "files": [
       { "name": "IMG_0412.JPG", "size": 3154210, "received": 3154210, "state": "saved", "reason": null },
       { "name": "IMG_0413.MOV", "size": 45056824, "received": 25165824, "state": "uploading", "reason": null }
-    ]
+    ],
+    "saving_sessions": []
   }
 }
 ```
@@ -248,6 +249,7 @@ Accepting twice is fine and answers the same. The `id` is not a secret, which is
 - `urls` has one entry for each network interface, best guess first, with the same ranking as [album sharing](album-sharing.md#pick-the-right-url). It is empty without a network.
 - `urls` is worked out anew for every request, so it follows a computer that changes its network.
 - `bits_per_second` is what arrived in the last five seconds, on average. It is 0 when nothing arrives.
+- `saving_sessions` holds the `id` of every session with a file that is still being saved. An earlier one can be among them, because nobody has to wait for that before starting the next session. The desktop uses it to refresh the gallery at the right time.
 
 ## The API for the phone
 
@@ -319,7 +321,7 @@ sequenceDiagram
 
 There is no step at which `PictoShare` holds half a photo. `test_receive_recovery.py` checks that by ending a real process before every single disk operation.
 
-If `PictoShare` is on **another drive**, a file cannot simply be moved there. It is copied under a name that the library ignores (`.<session>-<file>.part`), checked against the fingerprint once more, and then renamed. What the copy already takes up is not counted a second time when the next file needs room (`receive_storage_needed_bytes()`).
+If `PictoShare` is on **another drive**, a file cannot simply be moved there. It is copied under a name that the library ignores (`.<session>-<file>.part`), checked against the fingerprint once more, and then renamed. What the copy already takes up is not counted a second time when the next file needs room (`receive_storage_needed_bytes()`). Only for an instant, while a copy starts, gets its name or fails, the drive can look fuller than it is. So a file that does not seem to fit is looked at again a moment later, before it is refused.
 
 ### States of a file
 

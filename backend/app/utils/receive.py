@@ -37,6 +37,7 @@ from app.receive.uploads import (
     receive_uploads_close,
     receive_uploads_forget_others,
     receive_uploads_list,
+    receive_uploads_saving_sessions,
 )
 from app.utils.network import network_util_list_candidates
 
@@ -80,6 +81,7 @@ class ReceiveDescription(TypedDict):
     total_bytes: Optional[int]
     bits_per_second: int
     files: List[ReceiveFileRecord]
+    saving_sessions: List[str]
 
 
 # Starting a session and closing after one must not interleave: the close could
@@ -218,4 +220,5 @@ def receive_util_describe(session: ReceiveSession) -> ReceiveDescription:
             }
             for file in receive_uploads_list(session.id)
         ],
+        "saving_sessions": receive_uploads_saving_sessions(),
     }
