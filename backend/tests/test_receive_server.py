@@ -7,7 +7,7 @@ import ssl
 import sys
 import time
 from pathlib import Path
-from typing import Any, Iterator, List, Optional, Tuple
+from typing import Any, Iterator, List, NoReturn, Optional, Tuple
 
 import httpx
 import pytest
@@ -354,6 +354,40 @@ class TestLifecycle:
 
         before, after = asyncio.run(scenario())
         assert before == after
+
+    def test_the_phone_finds_it_at_the_same_port_or_not_at_all(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def taken(port: int) -> NoReturn:
+            raise OSError("Address already in use")
+
+        async def scenario() -> Tuple[int, Optional[int], Optional[int]]:
+            first = await receive_server_start()
+            await receive_server_stop()
+            with receive_server._bind(first) as other_app:
+                other_app.listen()
+                port = await receive_server_start()
+            # The first one is free again, but the phone does not know it.
+            lose_port()
+            await receive_server_revive()
+            revived = receive_server_port()
+            lose_port()
+            monkeypatch.setattr(receive_server, "_bind", taken)
+            await receive_server_revive()
+            return port, revived, receive_server_port()
+
+        port, revived, without_port = asyncio.run(scenario())
+        assert revived == port
+        assert without_port is None
+
+    def test_a_stop_also_ends_one_that_is_being_revived(self) -> None:
+        async def scenario() -> Optional[int]:
+            await receive_server_start()
+            lose_port()
+            await asyncio.gather(receive_server_revive(), receive_server_stop())
+            return receive_server_port()
+
+        assert asyncio.run(scenario()) is None
 
     def test_a_busy_port_falls_back_to_the_next(self) -> None:
         async def scenario() -> Tuple[int, int]:

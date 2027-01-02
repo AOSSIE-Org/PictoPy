@@ -148,66 +148,71 @@ def _on_serve_done(task: asyncio.Task[None]) -> None:
     _listener = None
 
 
-async def receive_server_start() -> int:
-    """Start the listener if it is not already up, and return its port."""
+async def _start(sock: socket.socket) -> int:
+    """Listen on a port that is already ours. The caller holds the lock."""
     global _listener
 
+    server = _EmbeddedServer(
+        Config(
+            app=create_receive_app(),
+            lifespan="off",
+            http=_Connection,
+            ws="none",
+            # How many it takes in at once, before any of them is counted.
+            backlog=_MAX_CONNECTIONS,
+            # uvicorn's loggers are shared by the whole process, so setting a
+            # level here would change the main backend's logging too.
+            log_config=None,
+            log_level=None,
+            server_header=False,
+            timeout_graceful_shutdown=_GRACEFUL_SECONDS,
+        )
+    )
+    port: int = sock.getsockname()[1]
+    # uvicorn closes the one it gets, and _on_serve_done still needs ours.
+    task = asyncio.create_task(server.serve(sockets=[sock.dup()]))
+    _listener = _Listener(server=server, task=task, sock=sock, port=port)
+    task.add_done_callback(_on_serve_done)
+
+    # The port goes straight into a QR code, so it must already answer.
+    while not server.started:
+        if task.done():
+            raise OSError("The receive server stopped while starting")
+        await asyncio.sleep(0.01)
+
+    logger.info(f"Receive server listening on 0.0.0.0:{port}")
+    return port
+
+
+async def _stop(listener: _Listener) -> None:
+    """The caller holds the lock."""
+    listener.server.should_exit = True
+    # wait() rather than wait_for(): a serve() that failed was already logged by
+    # the done callback, and must not fail the stop as well.
+    _, running = await asyncio.wait([listener.task], timeout=_STOP_TIMEOUT)
+    if running:
+        logger.warning("Receive server did not stop in time; cancelling it")
+        listener.task.cancel()
+        await asyncio.wait([listener.task])
+    # Its callback may only come after this, and the next start would then be
+    # handed this one.
+    _on_serve_done(listener.task)
+    logger.info("Receive server stopped")
+
+
+async def receive_server_start() -> int:
+    """Start the listener if it is not already up, and return its port."""
     async with _lifecycle_lock:
         if _listener is not None:
             return _listener.port
-
-        server = _EmbeddedServer(
-            Config(
-                app=create_receive_app(),
-                lifespan="off",
-                http=_Connection,
-                ws="none",
-                # How many it takes in at once, before any of them is counted.
-                backlog=_MAX_CONNECTIONS,
-                # uvicorn's loggers are shared by the whole process, so setting a
-                # level here would change the main backend's logging too.
-                log_config=None,
-                log_level=None,
-                server_header=False,
-                timeout_graceful_shutdown=_GRACEFUL_SECONDS,
-            )
-        )
-        sock = _bind_first_free()
-        port: int = sock.getsockname()[1]
-        # uvicorn closes the one it gets, and _on_serve_done still needs ours.
-        task = asyncio.create_task(server.serve(sockets=[sock.dup()]))
-        _listener = _Listener(server=server, task=task, sock=sock, port=port)
-        task.add_done_callback(_on_serve_done)
-
-        # The port goes straight into a QR code, so it must already answer.
-        while not server.started:
-            if task.done():
-                raise OSError("The receive server stopped while starting")
-            await asyncio.sleep(0.01)
-
-        logger.info(f"Receive server listening on 0.0.0.0:{port}")
-        return port
+        return await _start(_bind_first_free())
 
 
 async def receive_server_stop() -> None:
     """Stop the listener. Safe to call when it was never started."""
     async with _lifecycle_lock:
-        listener = _listener
-        if listener is None:
-            return
-
-        listener.server.should_exit = True
-        # wait() rather than wait_for(): a serve() that failed was already
-        # logged by the done callback, and must not fail the stop as well.
-        _, running = await asyncio.wait([listener.task], timeout=_STOP_TIMEOUT)
-        if running:
-            logger.warning("Receive server did not stop in time; cancelling it")
-            listener.task.cancel()
-            await asyncio.wait([listener.task])
-        # Its callback may only come after this, and the next start would then be
-        # handed this one.
-        _on_serve_done(listener.task)
-        logger.info("Receive server stopped")
+        if _listener is not None:
+            await _stop(_listener)
 
 
 async def receive_server_revive() -> None:
@@ -217,22 +222,24 @@ async def receive_server_revive() -> None:
     On Windows, asyncio closes the port for good when a connection breaks while
     it is being accepted, see https://github.com/python/cpython/issues/93821.
     """
-    listener = _listener
-    if (
-        listener is None
-        or not listener.server.started
-        or all(
-            sock.fileno() != -1
-            for server in listener.server.servers
-            for sock in server.sockets
-        )
-    ):
-        return
-    logger.warning("The receive server lost its port; starting it again")
-    await receive_server_stop()
-    # If it cannot, there is no port, and that ends the session.
-    with contextlib.suppress(OSError):
-        await receive_server_start()
+    # All in one step, so a stop that comes meanwhile cannot miss the new one.
+    async with _lifecycle_lock:
+        listener = _listener
+        if (
+            listener is None
+            or not listener.server.started
+            or all(
+                sock.fileno() != -1
+                for server in listener.server.servers
+                for sock in server.sockets
+            )
+        ):
+            return
+        logger.warning("The receive server lost its port; starting it again")
+        await _stop(listener)
+        # The phone knows no other port. If it is taken, that ends the session.
+        with contextlib.suppress(OSError):
+            await _start(_bind(listener.port))
 
 
 def receive_server_port() -> Optional[int]:
