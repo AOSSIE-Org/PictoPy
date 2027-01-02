@@ -7,7 +7,7 @@ import ssl
 import sys
 import time
 from pathlib import Path
-from typing import Any, Iterator, List, NoReturn, Optional, Tuple
+from typing import Any, Callable, Iterator, List, NoReturn, Optional, Tuple
 
 import httpx
 import pytest
@@ -90,6 +90,12 @@ async def _connect(
     reader, writer = await asyncio.open_connection("127.0.0.1", port)
     writer.write(sent)
     return reader, writer
+
+
+async def _until(condition: Callable[[], bool]) -> None:
+    async with asyncio.timeout(5):
+        while not condition():
+            await asyncio.sleep(0.01)
 
 
 async def _closes(reader: asyncio.StreamReader, within: float = 5) -> bytes:
@@ -178,11 +184,14 @@ class TestConnections:
 
         async def scenario() -> None:
             port = await receive_server_start()
+            listener = receive_server._listener
+            assert listener is not None
+            connections = listener.server.server_state.connections
             silent = [await _connect(port) for _ in range(3)]
             with pytest.raises(httpx.TransportError):
                 await _get(port, "/r/")
             silent[0][1].close()
-            await asyncio.sleep(0.1)
+            await _until(lambda: len(connections) == 2)
             assert (await _get(port, "/r/")).status_code == 200
             for _, writer in silent[1:]:
                 writer.close()
@@ -317,11 +326,23 @@ class TestLifecycle:
         ],
     )
     def test_a_connection_in_any_state_lets_it_stop(
-        self, caplog: pytest.LogCaptureFixture, sent: bytes
+        self,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        sent: bytes,
     ) -> None:
+        taken_in = bytearray()
+
+        class Connection(receive_server._Connection):
+            def data_received(self, data: bytes) -> None:
+                super().data_received(data)
+                taken_in.extend(data)
+
+        monkeypatch.setattr(receive_server, "_Connection", Connection)
+
         async def scenario() -> Optional[int]:
             reader, writer = await _connect(await receive_server_start(), sent)
-            await asyncio.sleep(0.1)
+            await _until(lambda: taken_in == sent)
             await asyncio.wait_for(receive_server_stop(), timeout=3)
             await _closes(reader)
             writer.close()
