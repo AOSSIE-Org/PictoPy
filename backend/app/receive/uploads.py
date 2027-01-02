@@ -157,10 +157,15 @@ def _allowance(session: ReceiveSession) -> _Allowance:
     promised = [file for file in files if file.state is not FileState.FAILED]
     disk: Optional[int] = None
     try:
+        # Including a file that an earlier session is still saving.
+        needed = {file.id: _needed_bytes(file) for file in _files.values()}
         disk = receive_storage_free_bytes(
             to_arrive=sum(file.size - file.received for file in promised),
-            # Including a file that an earlier session is still saving.
-            to_save=sum(_needed_bytes(file) for file in _files.values()),
+            to_save=sum(needed.values()),
+        )
+        # A copy that failed meanwhile was deleted. Its file needs that room again.
+        disk -= sum(
+            max(0, _needed_bytes(file) - needed[file.id]) for file in _files.values()
         )
     except OSError as error:
         logger.error(f"Could not prepare the folders for receiving: {error}")
