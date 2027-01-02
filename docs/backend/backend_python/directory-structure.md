@@ -12,6 +12,7 @@ The code for the application mainly lies in the `app/` directory the hierarchy o
     ├── database/
     ├── logging/
     ├── models/
+    ├── receive/
     ├── routes/
     ├── schemas/
     ├── share/
@@ -77,6 +78,24 @@ This directory contains pre-trained machine learning models used in the applicat
 | `SigLIP2Vision.py`    | Vision-tower ONNX session; embeds preprocessed images for storage in `image_embeddings`.                                                                           |
 | `YOLO.py`             | YOLO ONNX detects objects, outputs boxes.                                                                                                                          |
 
+## receive
+
+This directory contains everything for receiving photos and videos from a phone over the local network, including pairing, the upload page, safe storage and cleaning up. See [Receiving Photos](receiving-photos.md).
+
+| Name          | Description                                                                                                                    |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `app.py`      | Creates a separate FastAPI application that only a phone uses, and limits how many pieces of files are held in memory at once. |
+| `cleanup.py`  | Locks the folder of every session, and deletes what an interrupted one left behind.                                            |
+| `library.py`  | Finds out whether a file is already on this computer, and which paths the library would hide.                                  |
+| `registry.py` | Holds the one active session in memory: its secret, code, phone, state and deadline.                                           |
+| `routes.py`   | Defines the HTTP endpoints for the phone: the page, pairing, asking to send, and uploading files in pieces.                    |
+| `seal.py`     | Opens what the phone encrypted with the secret from the QR code.                                                               |
+| `server.py`   | Manages the lifecycle of the listener, including port selection, Uvicorn startup and shutdown.                                 |
+| `speed.py`    | Measures how fast files are arriving.                                                                                          |
+| `static/`     | The logo and scripts of the upload page: hashing and encryption, which browsers only offer over HTTPS.                         |
+| `storage.py`  | Everything done with received files on the disk: naming, writing, checking, and saving without overwriting anything.           |
+| `uploads.py`  | Keeps track of the files of a session, decides which may be sent, and retries damaged ones.                                    |
+
 ## routes
 
 This directory contains API route definitions for different functionalities of the application.
@@ -92,6 +111,7 @@ This directory contains API route definitions for different functionalities of t
 | `memories.py`         | Provides endpoints to generate photo memories grouped by location and time, retrieve a timeline, and fetch on-this-day recollections.                                                                                                    |
 | `metadata_export.py`  | Starts a library-wide metadata export and reports its status; see [Metadata Export](metadata-export.md).                                                                                                                                 |
 | `models.py`           | Installs/uninstalls model tiers (including the `semantic` SigLIP2 bundle), reports install status, tracks SSE download progress, and exposes routes to get hardware recommendations.                                                     |
+| `receive.py`          | Handles the API for receiving photos from a phone: starts, follows, accepts, declines and stops a session; see [Receiving Photos](receiving-photos.md).                                                                                  |
 | `share.py`            | Handles the album sharing API: lists the network interfaces a share can be reached on, and lists, creates and revokes shares of albums.                                                                                                  |
 | `shutdown.py`         | Provides a single endpoint to gracefully terminate the PictoPy backend process on all platforms.                                                                                                                                         |
 | `user_preferences.py` | Get and update user preferences stored in the metadata database.                                                                                                                                                                         |
@@ -110,6 +130,7 @@ This directory contains Pydantic models defining the structure and validation of
 | `images.py`           | Image management requests and responses, including deletions.                                                                                                      |
 | `memories.py`         | Requests and responses for the memories API: generating, listing, viewing, updating and deleting memories, today's memory, generation status, and error responses. |
 | `metadata_export.py`  | Error response for the metadata export routes.                                                                                                                     |
+| `receive.py`          | Responses of the receive API: the state of a session, its links and files, and errors.                                                                             |
 | `share.py`            | Requests and responses for album sharing: creating, listing and revoking shares, available network interfaces, and error responses.                                |
 | `test.py`             | Defines Pydantic request and response models for the legacy test routes.                                                                                           |
 | `user_preferences.py` | User preferences API requests, responses, and error handling.                                                                                                      |
@@ -151,6 +172,7 @@ This directory contains utility functions and helper modules used across the app
 | `model_downloader.py`          | Downloads and verifies AI models using SHA-256 checksums, with resumable downloads, progress tracking, and retry handling.                                                                                        |
 | `network.py`                   | Discovers and ranks the local network interfaces that share URLs can use.                                                                                                                                         |
 | `ONNX.py`                      | Returns ONNX execution providers list based on GPU acceleration preference.                                                                                                                                       |
+| `receive.py`                   | Orchestrates receiving photos from a phone: starts a session after cleaning up, watches over it, refreshes the library, and describes the session to the desktop UI.                                              |
 | `semantic_labels.py`           | Syncs the semantic label vocabulary, builds and caches label embeddings, and scores images and video keyframes to generate semantic tags.                                                                         |
 | `share.py`                     | Orchestrates network album sharing by creating and revoking share tokens, managing the share server lifecycle, and providing share details and reachable URLs to the desktop UI.                                  |
 | `SigLIP.py`                    | Preprocesses images for SigLIP2, tokenizes search queries (with a thread-safe tokenizer cache), and caches the text-tower session across `/semantic-search` requests.                                             |

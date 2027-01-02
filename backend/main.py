@@ -52,12 +52,15 @@ from app.routes.face_clusters import (
 from app.routes.user_preferences import router as user_preferences_router
 from app.routes.memories import router as memories_router
 from app.routes.shutdown import router as shutdown_router
+from app.routes.receive import router as receive_router
 from app.routes.share import router as share_router
 from app.routes.models import router as models_router, _cleanup_stale_tasks
 from app.routes.config import router as config_router
 from app.routes.metadata_export import router as metadata_export_router
 from app.utils.xmp.debounce import ExportDebouncer
 from app.utils.xmp.exporter import xmp_export_if_enabled
+from app.receive.cleanup import receive_cleanup_leftovers
+from app.utils.receive import receive_util_close
 from app.share.server import share_server_stop
 from fastapi.openapi.utils import get_openapi
 from app.logging.setup_logging import (
@@ -82,6 +85,8 @@ os.makedirs(THUMBNAIL_IMAGES_PATH, exist_ok=True)
 async def lifespan(app: FastAPI):
     # Create tables and initialize systems
     generate_openapi_json()
+    # If PictoPy was killed during a transfer, half a photo may still be here.
+    receive_cleanup_leftovers()
     db_create_folders_table()
     db_create_images_table()
     db_create_videos_table()
@@ -130,6 +135,9 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        # Before anything that waits for running work: a phone must not keep
+        # uploading while the backend finishes indexing.
+        await receive_util_close()
         cleanup_task.cancel()
         recluster_cleanup_task.cancel()
         await asyncio.gather(
@@ -217,6 +225,7 @@ app.include_router(
 app.include_router(memories_router, prefix="/memories", tags=["Memories"])
 app.include_router(shutdown_router, tags=["Shutdown"])
 app.include_router(share_router, prefix="/share", tags=["Share"])
+app.include_router(receive_router, prefix="/receive", tags=["Receive"])
 app.include_router(models_router, prefix="/models", tags=["Models"])
 app.include_router(config_router, prefix="/config", tags=["Config"])
 app.include_router(

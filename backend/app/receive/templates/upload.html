@@ -1,0 +1,900 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Send to PictoPy</title>
+<link rel="icon" type="image/png" href="static/logo.png">
+<style nonce="{{ nonce }}">
+  :root {
+    color-scheme: light dark;
+    /* No webfont: this Wi-Fi may have no way to the internet. */
+    --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --radius: 0.675rem;
+    --background: #fff;
+    --foreground: #333;
+    --muted: #6b7280;
+    --secondary: #f3f4f6;
+    --border: #e5e7eb;
+    --primary: #2563eb;
+    --failed: #b91c1c;
+    --done: #15803d;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --background: #171717;
+      --foreground: #e5e5e5;
+      --muted: #a3a3a3;
+      --secondary: #262626;
+      --border: #404040;
+      --primary: #3b82f6;
+      --failed: #f87171;
+      --done: #4ade80;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+
+  body {
+    margin: 0;
+    font-family: var(--font-sans);
+    background: var(--background);
+    color: var(--foreground);
+    line-height: 1.5;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid var(--border);
+    font-size: 1.125rem;
+    font-weight: 700;
+  }
+  header img { width: 2rem; height: 2rem; }
+  header .accent { color: var(--primary); }
+
+  main {
+    max-width: 32rem;
+    margin: 0 auto;
+    padding: 1.5rem 1rem;
+  }
+
+  h1 { margin: 0 0 0.5rem; font-size: 1.375rem; line-height: 1.3; }
+  h1:focus { outline: none; }
+  p { margin: 0 0 1rem; }
+  .muted { color: var(--muted); font-size: 0.9375rem; }
+  .error { color: var(--failed); }
+
+  /* Not while the page is still loading. */
+  #unsupported { animation: appear 0s 2s backwards; }
+  @keyframes appear { from { visibility: hidden; } }
+
+  button, .button {
+    display: block;
+    width: 100%;
+    min-height: 3rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    background: var(--primary);
+    color: #fff;
+    font: inherit;
+    font-weight: 600;
+    text-align: center;
+    cursor: pointer;
+  }
+  button:disabled { opacity: 0.6; }
+  button:focus-visible, .button:focus-within, input:focus-visible {
+    outline: 3px solid var(--primary);
+    outline-offset: 2px;
+  }
+  .quiet { background: transparent; border-color: var(--border); color: inherit; }
+  .button + button, button + .button { margin-top: 0.75rem; }
+  .button + .muted { margin-top: 0.5rem; }
+
+  /* Still reachable by keyboard and screen reader, unlike a hidden one. */
+  .button input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+
+  #code-input {
+    display: block;
+    width: 100%;
+    margin-bottom: 1rem;
+    padding: 0.5rem 0 0.5rem 0.5em;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--secondary);
+    color: inherit;
+    font: inherit;
+    font-size: 2rem;
+    letter-spacing: 0.5em;
+    text-align: center;
+  }
+
+  /* Its cursor would otherwise be in the middle of the zeros. */
+  #code-input:focus::placeholder { color: transparent; }
+
+  #trouble {
+    margin-bottom: 1.5rem;
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--secondary);
+  }
+  #trouble p:last-of-type { margin-bottom: 0; }
+  #trouble button { margin-top: 1rem; }
+
+  progress { display: block; width: 100%; height: 0.75rem; margin-bottom: 1rem; accent-color: var(--primary); }
+
+  /* Always one line high, so that nothing below it jumps. */
+  #speed { min-height: 1.5em; margin-bottom: 0.25rem; }
+
+  ul { display: flex; flex-direction: column; margin: 1.5rem 0 0; padding: 0; list-style: none; }
+  li {
+    padding: 0.625rem 0;
+    border-top: 1px solid var(--border);
+    /* Thousands of rows would otherwise make scrolling slow. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 3.75rem;
+  }
+  li span { display: block; }
+  li .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  li .state { color: var(--muted); font-size: 0.875rem; }
+  /* Last, so that what is being sent stays in sight. */
+  li.done { order: 1; }
+  li.done .state { color: var(--done); }
+  li.failed .state { color: var(--failed); }
+  .over li.done { display: none; }
+</style>
+</head>
+<body>
+
+<header>
+  <img src="static/logo.png" alt="">
+  <span><span class="accent">Picto</span>Py</span>
+</header>
+
+<main>
+  <p id="unsupported">This browser is too old to send photos, or has JavaScript turned off. Open the link in an up-to-date Safari or Chrome.</p>
+
+  <div id="trouble" role="status" hidden>
+    <p id="trouble-text"></p>
+    <button id="try-again" type="button">Try again</button>
+  </div>
+
+  <form id="code" hidden>
+    <h1 tabindex="-1">Enter the code</h1>
+    <p class="muted" id="code-help">Your computer shows it next to the QR code.</p>
+    <input id="code-input" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="0000"
+           aria-label="4-digit code" aria-describedby="code-help code-error" required>
+    <p id="code-error" class="error" role="alert"></p>
+    <button id="connect">Connect</button>
+  </form>
+
+  <section id="pick" hidden>
+    <h1 tabindex="-1">Choose what to send</h1>
+    <p id="pick-help" class="muted">Everything is copied to your computer. Nothing is deleted from your phone.</p>
+    <label id="picker" class="button">
+      <span id="pick-label">Choose photos and videos</span>
+      <input id="files" type="file" accept="image/*,video/*" multiple>
+    </label>
+    <button id="send" type="button" hidden></button>
+    <p id="pick-error" class="error" role="alert"></p>
+    <div id="android" hidden>
+      <p class="muted">Touch and hold the first one, then tap the others. Your albums are under
+        ☰ <b>Images</b>, and ⋮ has <b>Select all</b>.</p>
+      <label class="button quiet">
+        Use the photo picker
+        <input id="photos" type="file" accept="image/*,video/*" multiple>
+      </label>
+      <p class="muted">That's simpler, but Android then leaves out file names and where photos were
+        taken, and allows 100 at a time.</p>
+    </div>
+  </section>
+
+  <section id="progress" hidden>
+    <h1 id="headline" tabindex="-1" role="status"></h1>
+    <p id="details"></p>
+    <div id="sending" hidden>
+      <progress id="bar" max="1" value="0" aria-label="Sent so far"></progress>
+      <p id="speed"></p>
+      <p class="muted">Keep this page open and your phone unlocked until everything is sent.</p>
+    </div>
+    <button id="stop" type="button" class="quiet">Stop</button>
+    <ul id="list"></ul>
+  </section>
+
+  <template id="row"><li><span class="name"></span><span class="state"></span></li></template>
+</main>
+
+<script nonce="{{ nonce }}">
+(() => {
+  "use strict";
+
+  const BLOCK_BYTES = {{ block_bytes }};
+  const MAX_FILE_BYTES = {{ max_file_bytes }};
+  const MAX_FILES = {{ max_files }};
+
+  const FILES_AT_ONCE = 3;
+
+  // The speed is the average of this time, or it would jump about.
+  const SPEED_SECONDS = 5;
+
+  // Seconds to wait before each try. After the last one, the user decides.
+  const WAITS = [1, 2, 4, 8, 15, 30, 30, 30, 30, 30];
+
+  // A connection that works is never quiet for this long.
+  const SILENCE_SECONDS = 15;
+
+  // How often a request that takes long may stay quiet, see ask(). A piece only
+  // does so on slow Wi-Fi, once its last part has left the browser.
+  const PATIENCE = 20;
+  const PIECE_PATIENCE = 2;
+
+  // How often a request about one file may fail while the computer answers others.
+  const ATTEMPTS = 10;
+
+  // Well within the time that the computer still answers after it stopped.
+  const CONTACT_SECONDS = 2;
+
+  const ENDINGS = {
+    completed: ["All done", "You can close this page. To send more, start again on your computer."],
+    cancelled: ["You stopped sending", "To send the rest, start again on your computer."],
+    stopped: ["Your computer stopped", "To send the rest, start again on your computer."],
+    declined: ["Your computer said no", "If that was a mistake, start again on your computer."],
+    disk_full: ["Your computer is full", "Free up some space there, then start again."],
+    expired: ["Your computer stopped waiting", "To send the rest, start again on your computer."],
+    wrong_code: ["Too many wrong codes", "Start again on your computer to get a new one."],
+    gone: ["This link no longer works", "Scan the QR code that your computer shows now."],
+    broken: ["Something went wrong", "Reload this page to continue."],
+  };
+
+  const REASONS = {
+    unsupported: "PictoPy can't open this type of file",
+    empty: "This file is empty",
+    too_large: `Over the limit of ${size(MAX_FILE_BYTES)}`,
+    not_accepted: "More than your computer agreed to. Send it separately",
+    no_space: "Not enough space on your computer",
+    not_media: "This file can't be opened",
+    too_many_pixels: "Too many megapixels. PictoPy can't open photos this large yet",
+    damaged: "Damaged on the way. Please send it again",
+    cannot_save: "Your computer couldn't save it",
+    interrupted: "Not sent",
+    unreadable: "Your phone couldn't read it",
+  };
+
+  // The secret that everything is sealed with. It never leaves the phone:
+  // browsers do not send this part of a link, and neither does this page.
+  const TOKEN = location.hash.slice(1);
+
+  // navigator.userAgentData would know, but not on a page without HTTPS.
+  const IS_ANDROID = navigator.userAgent.includes("Android");
+  const IS_CHROMIUM = navigator.userAgent.includes("Chrome/");
+
+  const $ = (id) => document.getElementById(id);
+
+  // The computer did not answer. Trying again may help.
+  class Unreachable extends Error {}
+
+  // The session is over. The message is one of the ENDINGS.
+  class Over extends Error {}
+
+  // The phone cannot read one of its own files.
+  class Unreadable extends Error {}
+
+  // ---- small helpers -------------------------------------------------------
+
+  function hex(bytes) {
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  function percent(part, all) {
+    return `${Math.floor((part / all) * 100)}%`;
+  }
+
+  function size(bytes) {
+    const [unit, name] = bytes >= 1024 ** 3 ? [1024 ** 3, "GB"] : bytes >= 1024 ** 2 ? [1024 ** 2, "MB"] : [1024, "KB"];
+    return `${Number((bytes / unit).toFixed(1))} ${name}`;
+  }
+
+  function files(count) {
+    return count === 1 ? "1 file" : `${count.toLocaleString()} files`;
+  }
+
+  function sleep(seconds) {
+    return new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+  }
+
+  function show(view) {
+    for (const id of ["code", "pick", "progress"]) $(id).hidden = id !== view;
+    $(view).querySelector("h1").focus();
+  }
+
+  // ---- hashing and sealing -------------------------------------------------
+
+  // What to call when a job is done, or never will be.
+  const jobs = new Map();
+  let lastJob = 0;
+  let failure = null;
+
+  const workers = Array.from({ length: FILES_AT_ONCE }, () => new Worker("static/worker.js"));
+  for (const worker of workers) {
+    worker.onmessage = ({ data: { id, result } }) => {
+      jobs.get(id)?.resolve(result);
+      jobs.delete(id);
+    };
+  }
+
+  /** Rejects once a worker cannot do its job, for example because it did not load. */
+  const failed = new Promise((resolve, reject) => {
+    for (const worker of workers) {
+      worker.onerror = () => {
+        failure = new Error("A worker failed");
+        for (const job of jobs.values()) job.reject(failure);
+        jobs.clear();
+        reject(failure);
+      };
+    }
+  });
+
+  /**
+   * Have one of the JOBS in worker.js done. What is handed over is gone here.
+   *
+   * Not a race against `failed`: Safari would keep the result of every race in
+   * memory, which adds up to the whole video.
+   */
+  function work(job, details, handOver = []) {
+    return new Promise((resolve, reject) => {
+      if (failure) throw failure;
+      const id = (lastJob += 1);
+      jobs.set(id, { resolve, reject });
+      workers[id % workers.length].postMessage({ id, job, details }, handOver);
+    });
+  }
+
+  function key() {
+    const bytes = atob(TOKEN.replaceAll("-", "+").replaceAll("_", "/"));
+    return Uint8Array.from(bytes, (byte) => byte.charCodeAt(0));
+  }
+
+  /** Random bytes that are still the same after a reload. */
+  function remember(storage, name, count) {
+    const fresh = hex(crypto.getRandomValues(new Uint8Array(count)));
+    try {
+      const known = window[storage];
+      if (!/^[0-9a-f]+$/.test(known[name]) || known[name].length !== fresh.length) known[name] = fresh;
+      return known[name];
+    } catch {
+      // Storage is turned off, so only a reload would have to start over.
+      return fresh;
+    }
+  }
+
+  // Tells this phone apart from others that have the link. Not a cookie, which
+  // everyone on the Wi-Fi could read and browsers may refuse.
+  const DEVICE_KEY = remember("localStorage", "deviceKey", 32);
+
+  // Tells this tab apart from others on this phone that have the link open. The
+  // one that finishes first must not end it for the rest.
+  const PAGE = remember("sessionStorage", "page", 8);
+
+  // ---- talking to the computer ---------------------------------------------
+
+  // The pieces that are on their way.
+  const uploads = new Set();
+
+  /**
+   * One request. Fails if nothing happens for a while.
+   *
+   * Some things take long, such as checking a video. With patience, staying
+   * quiet is fine as long as the computer still answers something else.
+   */
+  async function ask(method, path, { body = "", patience = 0, onSent = () => {} } = {}) {
+    const { ticket, sealed } = await work("seal", { key: key(), phone: DEVICE_KEY + PAGE, request: `${method} /r/${path}`, body });
+    const isPiece = method === "PUT";
+    if (isPiece && ending) throw ending;
+    return new Promise((resolve, reject) => {
+      const request = new XMLHttpRequest();
+      let silence;
+      const listen = () => {
+        clearTimeout(silence);
+        if (request.readyState !== XMLHttpRequest.DONE) silence = setTimeout(onSilence, SILENCE_SECONDS * 1000);
+      };
+      const onSilence = async () => {
+        try {
+          if (patience === 0) throw new Unreachable();
+          patience -= 1;
+          await ask("GET", "status");
+          listen();
+        } catch {
+          request.abort();
+        }
+      };
+
+      request.open(method, path);
+      request.responseType = "json";
+      request.setRequestHeader("X-Receive-Ticket", ticket);
+      request.upload.onprogress = (event) => {
+        listen();
+        onSent(event.loaded);
+      };
+      request.onloadend = () => {
+        clearTimeout(silence);
+        uploads.delete(request);
+        const { status, response } = request;
+        // Without one, nobody answered, or something else at this address did,
+        // like the login page of a hotel.
+        if (!response || status === 408 || status >= 500) reject(new Unreachable());
+        else if (status === 200 || status === 401) resolve(response);
+        else if (status === 404) reject(new Over("gone"));
+        else if (status === 409) reject(new Over(response.detail));
+        else reject(new Error(`Unexpected answer ${status}`));
+      };
+      request.send(sealed);
+      if (isPiece) uploads.add(request);
+      listen();
+    });
+  }
+
+  // How many tries failed in a row.
+  let tries = 0;
+  // Every file waits for the same reconnection.
+  let reconnecting = null;
+  let stopWaiting = () => {};
+  // Set once, when nothing may be sent any more.
+  let ending = null;
+
+  function showTrouble(text, canTryAgain = false) {
+    $("trouble-text").textContent = text;
+    $("try-again").hidden = !canTryAgain;
+    $("trouble").hidden = text === "";
+  }
+
+  async function reconnect() {
+    while (!ending) {
+      const isOutOfTries = tries === WAITS.length;
+      showTrouble(
+        isOutOfTries
+          ? "Can't reach your computer. Photos with a ✓ are safe. Try again, or scan a new QR code to send the rest."
+          : `Reconnecting, try ${tries + 1} of ${WAITS.length}`,
+        isOutOfTries,
+      );
+      await new Promise((resolve) => {
+        stopWaiting = resolve;
+        if (!isOutOfTries) setTimeout(resolve, WAITS[tries] * 1000);
+      });
+      tries += 1;
+      try {
+        return await ask("GET", "status");
+      } catch (error) {
+        if (!(error instanceof Unreachable)) throw error;
+      }
+    }
+  }
+
+  /** The user is back, or the network is, so start over without waiting. */
+  function tryNow() {
+    tries = 0;
+    stopWaiting();
+  }
+
+  /**
+   * Repeat a request until it is answered. Every request can be repeated safely.
+   *
+   * With a number of attempts, it fails if the computer is there but never
+   * answers this one, so that one file cannot hold up the others for good.
+   */
+  async function askUntilAnswered(method, path, { attempts = Infinity, ...details } = {}) {
+    for (let attempt = 1; !ending; attempt += 1) {
+      try {
+        const answer = await ask(method, path, details);
+        tries = 0;
+        return answer;
+      } catch (error) {
+        if (!(error instanceof Unreachable) || attempt === attempts) throw error;
+      }
+      reconnecting ??= reconnect().finally(() => {
+        reconnecting = null;
+        showTrouble("");
+      });
+      await reconnecting;
+    }
+    throw ending;
+  }
+
+  // ---- step 1: the code ----------------------------------------------------
+
+  function deviceName() {
+    const agent = navigator.userAgent;
+    if (agent.includes("iPhone")) return "iPhone";
+    // An iPad says it is a Mac, but no Mac has a touchscreen.
+    if (agent.includes("iPad") || (agent.includes("Macintosh") && navigator.maxTouchPoints > 1)) return "iPad";
+    return IS_ANDROID ? "Android phone" : "Phone";
+  }
+
+  /** Twice if necessary, because a single connection that breaks says little. */
+  async function sayHello(code) {
+    const body = JSON.stringify({ code, device_name: deviceName() });
+    try {
+      return await ask("POST", "hello", { body });
+    } catch (error) {
+      if (!(error instanceof Unreachable)) throw error;
+      return ask("POST", "hello", { body });
+    }
+  }
+
+  function enterCode() {
+    show("code");
+    const input = $("code-input");
+    input.oninput = () => {
+      // Some keyboards type Arabic digits. Their last four bits are the number.
+      input.value = input.value.replace(/[٠-٩۰-۹]/g, (digit) => digit.charCodeAt(0) & 15).replace(/[^0-9]/g, "");
+      if (input.value.length === 4) $("code").requestSubmit();
+    };
+    return new Promise((resolve, reject) => {
+      $("code").onsubmit = async (event) => {
+        event.preventDefault();
+        if (input.value.length !== 4 || $("connect").disabled) return;
+        $("connect").disabled = true;
+        $("code-error").textContent = "";
+        try {
+          const answer = await sayHello(input.value);
+          if (answer.state) return resolve(answer);
+          if (answer.tries_left === 0) return reject(new Over("wrong_code"));
+          $("code-error").textContent = `That's not the code. Tries left: ${answer.tries_left}`;
+          input.value = "";
+        } catch (error) {
+          if (!(error instanceof Unreachable)) return reject(error);
+          $("code-error").textContent = "Can't reach your computer. Is this phone on the same Wi-Fi?";
+        } finally {
+          $("connect").disabled = false;
+        }
+        input.focus();
+      };
+    });
+  }
+
+  // ---- step 2: choosing ----------------------------------------------------
+
+  let kept = [];
+
+  /**
+   * Android's photo picker gives the browser stand-ins for the real files. When
+   * memory runs low, Android replaces the ones that are not open, and the
+   * browser then refuses to read them.
+   */
+  function keepOpen(list) {
+    for (const reader of kept) reader.cancel().catch(() => {});
+    kept = list.map((file) => {
+      const reader = file.stream().getReader();
+      reader.read().catch(() => {});
+      return reader;
+    });
+  }
+
+  function pickFiles(isAgain) {
+    show("pick");
+    // Chrome and its relatives open Android's file browser for this type. It
+    // hands over the originals. Other browsers would find no photos there.
+    if (IS_ANDROID && IS_CHROMIUM) {
+      $("files").accept = "application/octet-stream";
+      $("android").hidden = false;
+    }
+    if (isAgain) {
+      $("pick").querySelector("h1").textContent = "Choose the same photos again";
+      $("pick-help").textContent = "Your phone forgot them when the page was reloaded. What already arrived is not sent twice.";
+    }
+    return new Promise((resolve) => {
+      const choose = ({ target }) => {
+        const picked = [...target.files];
+        keepOpen(target === $("photos") ? picked : []);
+        const isTooMany = picked.length > MAX_FILES;
+        $("send").hidden = picked.length === 0 || isTooMany;
+        $("send").textContent = `Send ${files(picked.length)} (${size(total(picked))})`;
+        $("picker").classList.toggle("quiet", !$("send").hidden);
+        $("pick-label").textContent = picked.length ? "Choose again" : "Choose photos and videos";
+        $("pick-error").textContent = isTooMany ? `You can send ${files(MAX_FILES)} at a time.` : "";
+        $("send").onclick = () => resolve(picked);
+      };
+      $("files").onchange = $("photos").onchange = choose;
+    });
+  }
+
+  function total(list) {
+    return list.reduce((sum, file) => sum + file.size, 0);
+  }
+
+  // ---- step 3: sending -----------------------------------------------------
+
+  let items = [];
+
+  class Item {
+    constructor(file) {
+      this.file = file;
+      this.state = "waiting";
+      this.sent = 0;
+      this.row = $("row").content.firstElementChild.cloneNode(true);
+      this.row.querySelector(".name").textContent = file.name;
+      this.say("Waiting");
+      $("list").append(this.row);
+    }
+
+    say(text) {
+      this.row.querySelector(".state").textContent = text;
+    }
+
+    /** What is happening to it. Some of that is still running when it is over. */
+    doing(text) {
+      if (!ending) this.say(text);
+    }
+
+    progress(sent) {
+      this.sent = Math.min(sent, this.file.size);
+      this.doing(this.sent < this.file.size ? percent(this.sent, this.file.size) : "Saving");
+      showProgress();
+    }
+
+    finish({ id = this, state, reason }) {
+      this.id = id;
+      this.state = state;
+      this.sent = this.file.size;
+      this.row.className = state === "failed" ? "failed" : "done";
+      this.say(state === "failed" ? explain(this.file, reason) : state === "saved" ? "✓ Sent" : "✓ Already in PictoPy");
+      showProgress();
+    }
+  }
+
+  function explain(file, reason) {
+    if (reason === "unsupported" && /\.hei[cf]$/i.test(file.name)) {
+      const hint = IS_ANDROID ? "" : ". If you choose it from your photo library, your phone converts it";
+      return `PictoPy can't open HEIC photos yet${hint}`;
+    }
+    if (reason === "no_space") return `${REASONS[reason]}. This needs ${size(file.size)}`;
+    return REASONS[reason] ?? REASONS.cannot_save;
+  }
+
+  /** The same photo picked twice is sent once, so it also counts once. */
+  function count(state) {
+    return new Set(items.filter((item) => item.state === state).map((item) => item.id)).size;
+  }
+
+  function showProgress() {
+    if (ending) return;
+    const finished = items.filter((item) => item.state !== "waiting").length;
+    const sent = items.reduce((sum, item) => sum + item.sent, 0);
+    const all = total(items.map((item) => item.file));
+    $("details").textContent = `${finished} of ${files(items.length)} · ${size(sent)} of ${size(all)}`;
+    $("bar").value = all ? sent / all : 1;
+  }
+
+  // Bytes that went out so far, and what that was at each of the last seconds.
+  let sentBytes = 0;
+  let marks = [];
+
+  function measureSpeed() {
+    marks = [...marks, { at: performance.now(), sentBytes }].slice(-SPEED_SECONDS - 1);
+    $("speed").textContent = speed();
+  }
+
+  /** In megabits, like the speed of any network. Empty while nothing goes out. */
+  function speed() {
+    if (marks.length < 2) return "";
+    const [first, last] = [marks[0], marks[marks.length - 1]];
+    const megabits = ((last.sentBytes - first.sentBytes) * 8) / 1000 / (last.at - first.at);
+    if (megabits < 0.1) return "";
+    return `${megabits < 10 ? megabits.toFixed(1) : Math.round(megabits)} Mbps`;
+  }
+
+  /** Reading can fail for a moment, for example while the phone is locked. */
+  async function read(part) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const data = await part.arrayBuffer().catch(() => null);
+      if (data?.byteLength === part.size) return new Uint8Array(data);
+      await sleep(1);
+      while (document.hidden) await sleep(1);
+    }
+    throw new Unreadable();
+  }
+
+  /** The same as receive_storage_fingerprint() on the computer. */
+  async function fingerprint(item) {
+    const { file } = item;
+    const hashes = [];
+    for (let at = 0; at < file.size && !ending; at += BLOCK_BYTES) {
+      item.doing(at ? `Checking ${percent(at, file.size)}` : "Checking");
+      const content = await read(file.slice(at, at + BLOCK_BYTES));
+      hashes.push(await work("hash", { content }, [content.buffer]));
+    }
+    const content = new Uint8Array(await new Blob(hashes).arrayBuffer());
+    return hex(await work("hash", { content }));
+  }
+
+  /** The next step for a file. The computer knows best how much it has. */
+  async function advance(item, { id, state, received }) {
+    if (state === "uploading" && received < item.file.size) {
+      const body = await read(item.file.slice(received, received + BLOCK_BYTES));
+      let counted = 0;
+      const onSent = (sent) => {
+        // Less than before means that this is another try.
+        sentBytes += sent < counted ? sent : sent - counted;
+        counted = sent;
+        item.progress(received + sent);
+      };
+      return askUntilAnswered("PUT", `files/${id}?offset=${received}`, { body, onSent, patience: PIECE_PATIENCE, attempts: ATTEMPTS });
+    }
+    item.doing("Saving");
+    if (state === "saving") await sleep(1);
+    return askUntilAnswered("POST", `files/${id}/commit`, { patience: PATIENCE, attempts: ATTEMPTS });
+  }
+
+  async function send(item) {
+    try {
+      const { name, size, lastModified } = item.file;
+      const wanted = { name, size, fingerprint: await fingerprint(item), modified_ms: lastModified };
+      const body = JSON.stringify({ files: [wanted] });
+      let [status] = (await askUntilAnswered("POST", "prepare", { body, patience: PATIENCE, attempts: ATTEMPTS })).files;
+      while (status.state === "uploading" || status.state === "saving") status = await advance(item, status);
+      item.finish(status);
+      // Stopped while the computer was saving this one, so the summary is out of date.
+      if (ending) await updateSummary();
+    } catch (error) {
+      if (error instanceof Over) throw error;
+      const reason = error instanceof Unreadable ? "unreadable" : error instanceof Unreachable ? "interrupted" : "cannot_save";
+      item.finish({ state: "failed", reason });
+    }
+  }
+
+  /**
+   * Checking a long video sends nothing for minutes. Without this, the computer
+   * would take the phone for lost, and the phone would not hear of a stop.
+   */
+  async function stayInTouch() {
+    for (;;) {
+      await sleep(CONTACT_SECONDS);
+      // Afterwards it would look as if this page still had something to send.
+      if (ending || !isSending) return;
+      const { state } = await askUntilAnswered("GET", "status");
+      if (state !== "receiving") throw new Over(state);
+    }
+  }
+
+  let isSending = false;
+
+  async function sendAll() {
+    isSending = true;
+    $("headline").textContent = "Sending";
+    $("details").textContent = "";
+    $("sending").hidden = false;
+    showProgress();
+    const waiting = items.values();
+    const sendRest = async () => {
+      for (const item of waiting) await send(item);
+    };
+    const meter = setInterval(measureSpeed, 1000);
+    const sending = Promise.all(Array.from({ length: FILES_AT_ONCE }, sendRest));
+    await Promise.race([sending, stayInTouch()]).finally(() => {
+      isSending = false;
+      clearInterval(meter);
+    });
+  }
+
+  // ---- from start to end ---------------------------------------------------
+
+  async function run() {
+    // 32 bytes in the alphabet of base64url.
+    if (!/^[\w-]{43}$/.test(TOKEN)) throw new Over("gone");
+    let status;
+    try {
+      // After a reload, the computer still knows this phone.
+      status = await askUntilAnswered("GET", "status");
+    } catch (error) {
+      if (error.message !== "gone") throw error;
+      status = await enterCode();
+    }
+
+    const isNew = status.state === "phone_connected";
+    if (isNew || status.state === "awaiting_accept" || status.state === "receiving") {
+      const picked = await pickFiles(!isNew);
+      show("progress");
+      items = picked.map((file) => new Item(file));
+      if (isNew) {
+        const body = JSON.stringify({ file_count: picked.length, total_bytes: total(picked) });
+        status = await askUntilAnswered("POST", "request", { body });
+      }
+    }
+
+    while (status.state === "awaiting_accept") {
+      $("headline").textContent = "Look at your computer";
+      $("details").textContent = "Click Accept there to start.";
+      await sleep(1);
+      status = await askUntilAnswered("GET", "status");
+    }
+
+    if (status.state === "receiving") {
+      await sendAll();
+      while ((status = await askUntilAnswered("POST", "done")).state === "receiving") {
+        $("headline").textContent = "Almost done";
+        $("details").textContent = "Your computer is still receiving files from this phone.";
+        await sleep(1);
+      }
+    }
+    throw new Over(status.state);
+  }
+
+  /** After a reload, only the computer still knows what was sent before. */
+  function summarize(known) {
+    const saved = Math.max(known.saved, count("saved"));
+    const duplicates = Math.max(known.duplicates, count("duplicate"));
+    const failed = Math.max(known.failed, count("failed"));
+    const [headline, details] = ENDINGS[ending.message];
+    $("headline").textContent = ending.message === "completed" && failed ? `Done, except for ${files(failed)}` : headline;
+    const parts = [
+      saved && `${saved} sent`,
+      duplicates && `${duplicates} already in PictoPy`,
+      failed && `${failed} not sent`,
+    ].filter(Boolean);
+    $("details").textContent = [parts.join(" · "), details].filter(Boolean).join(". ");
+  }
+
+  function updateSummary() {
+    return ask("GET", "status").then(summarize, () => {});
+  }
+
+  async function finish(error) {
+    ending = error instanceof Over && error.message in ENDINGS ? error : new Over("broken");
+    keepOpen([]);
+    stopWaiting();
+    for (const upload of uploads) upload.abort();
+    showTrouble("");
+    show("progress");
+    $("stop").hidden = $("sending").hidden = true;
+
+    for (const item of items) if (item.state === "waiting") item.finish({ state: "failed", reason: "interrupted" });
+    $("list").className = "over";
+    summarize({ saved: 0, duplicates: 0, failed: 0 });
+    await updateSummary();
+  }
+
+  /** Tell the computer, which would otherwise wait for this phone for a while. */
+  async function cancel() {
+    for (const seconds of WAITS) {
+      try {
+        return await ask("POST", "cancel");
+      } catch (error) {
+        if (!(error instanceof Unreachable)) return;
+        await sleep(seconds);
+      }
+    }
+  }
+
+  const stopped = new Promise((resolve, reject) => {
+    $("stop").onclick = () => {
+      if (!confirm("Stop sending? Photos with a ✓ stay on your computer.")) return;
+      cancel();
+      reject(new Over("cancelled"));
+    };
+  });
+
+  $("try-again").onclick = tryNow;
+  addEventListener("online", tryNow);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) tryNow();
+  });
+  // A new QR code only changes the last part of the link, so nothing reloads.
+  addEventListener("hashchange", () => location.reload());
+  addEventListener("beforeunload", (event) => {
+    if (items.length && !ending) event.preventDefault();
+  });
+
+  // Still there if anything above did not work.
+  $("unsupported").remove();
+  Promise.race([run(), stopped, failed]).catch(finish);
+})();
+</script>
+</body>
+</html>
