@@ -71,8 +71,9 @@ const refreshLibrary = (queryClient: QueryClient) => {
 const untilSaved = async (id: string): Promise<void> => {
   const isStillSaving = async () => {
     try {
+      // A new session may have started, but the answer also names this one.
       const { data } = await getReceiveSession();
-      return data?.id === id && !isSettled(data);
+      return data?.saving_sessions.includes(id);
     } catch (error) {
       // Only a restarted backend has forgotten it. Anything else may pass.
       return !hasStatus(error, 404);
@@ -81,6 +82,18 @@ const untilSaved = async (id: string): Promise<void> => {
   while (await isStillSaving()) {
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
   }
+};
+
+/** What a session still saves once it is out of view has to show up as well. */
+const finishOutOfView = async (
+  queryClient: QueryClient,
+  session: ReceiveSession | undefined,
+): Promise<void> => {
+  if (!session || isLive(session) || isSettled(session)) return;
+  // The gallery can show its other files already.
+  refreshLibrary(queryClient);
+  await untilSaved(session.id);
+  refreshLibrary(queryClient);
 };
 
 /** A new session, or the one of the phone that is connected already. */
@@ -158,7 +171,11 @@ export function useReceiveSession(isOpen: boolean): UseReceiveSessionResult {
   const session = current.successData;
 
   const starting = usePictoMutation({
-    mutationFn: async () => show(await openSession()),
+    mutationFn: async () => {
+      // Before asking, because a poll may find the new session first.
+      void finishOutOfView(queryClient, cached());
+      return show(await openSession());
+    },
     retry: false,
   });
   const answering = usePictoMutation({
@@ -177,14 +194,11 @@ export function useReceiveSession(isOpen: boolean): UseReceiveSessionResult {
   const close = async () => {
     const left = cached();
     if (left?.state === 'receiving') return;
+    void finishOutOfView(queryClient, left);
     await show(NO_SESSION);
     if (left && isLive(left)) {
       // If this fails, the session ends by itself after a while.
       await stopReceiveSession(left.id).catch(() => undefined);
-    } else if (left && !isSettled(left)) {
-      // Its last file is still being saved. The gallery can show the others.
-      refreshLibrary(queryClient);
-      void untilSaved(left.id).then(() => refreshLibrary(queryClient));
     }
   };
 

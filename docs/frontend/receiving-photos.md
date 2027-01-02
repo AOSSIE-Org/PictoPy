@@ -107,7 +107,7 @@ Two problems look alike but mean different things:
 | Is just being accepted | Waits for the answer, then lets it go on |
 | Waits for a phone, or for **Accept** | Ends it with `DELETE /receive/sessions/{id}`, and forgets it |
 | Is receiving | Nothing. It goes on, and opening the dialog again shows how far it is |
-| Is over | Forgets it, so the next opening starts a new one. If the last file is still being saved, the gallery is [refreshed](#the-gallery) right away for the others, and again once that one is saved. Copying a long video to another drive can take minutes |
+| Is over | Forgets it, so the next opening starts a new one. A file that is still being saved [shows up in the gallery later](#the-gallery) |
 
 Starting, answering and closing happen strictly one after the other (`steps`). If the dialog is closed and opened again quickly, a late reply could otherwise bring back the old session.
 
@@ -116,6 +116,8 @@ If the request to end it gets lost, the session ends by itself when its [time is
 ### The gallery
 
 PictoPy indexes received files in the background, about five a second, so they are not in the library yet when a session ends. If anything was saved, the hook invalidates the queries `images` and `videos` right away and again after 10, 30 and 90 seconds. That goes on after the dialog was closed, because then the person is looking at the gallery.
+
+Copying a long video to another drive can take minutes. If the dialog is closed or **Start again** is clicked before that is done, the gallery is refreshed right away for the other files. After that, the hook keeps asking until the backend no longer names the session in `saving_sessions`, and then refreshes the gallery again. A new session may start in the meantime.
 
 ## The QR code
 

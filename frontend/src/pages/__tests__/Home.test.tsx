@@ -42,6 +42,7 @@ const session: ReceiveSession = {
   total_bytes: null,
   bits_per_second: 0,
   files: [],
+  saving_sessions: [],
 };
 
 const openDialog = async () => {

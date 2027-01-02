@@ -63,4 +63,6 @@ export interface ReceiveSession {
   /** The average of the last few seconds, 0 when nothing arrives. */
   bits_per_second: number;
   files: ReceiveFile[];
+  /** Every session with a file that is still being saved, also an earlier one. */
+  saving_sessions: string[];
 }
