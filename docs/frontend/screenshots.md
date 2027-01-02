@@ -16,6 +16,19 @@ The application includes AI-powered features for intelligent photo organization,
 ![AI Tagging](../assets/screenshots/ai-tagging.png)
 _AI Tagging interface showing face collections, object detection, and intelligent photo organization_
 
+## Receiving Photos from a Phone
+
+A phone sends its photos and videos over the local network after scanning a QR code. The computer asks before anything is saved, and both show the progress.
+
+![QR Code](../assets/screenshots/receive-qr-code.png)
+_The QR code and the 4-digit code for the phone_
+
+![On the Phone](../assets/screenshots/receive-phone.png)
+_The page that opens on the phone: entering the code, choosing photos and sending them_
+
+![Accepting Files](../assets/screenshots/receive-accept.png)
+_The question before anything is saved, and the progress_
+
 ## Settings Panel
 
 The settings panel allows users to configure directories, preferences, and application behavior.

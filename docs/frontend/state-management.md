@@ -16,7 +16,7 @@ flowchart LR
 
 Redux Toolkit removes most of the boilerplate. `createSlice` generates the action creators and the reducer from one object, and reducers can be written as if they mutate state: Immer turns those writes into immutable updates.
 
-In PictoPy, Redux holds **client and UI state** (what is open, what is selected) and **data that several screens share**. Many screens fetch data with React Query and then copy the result into Redux, for example images, videos, albums, folders and face clusters, and components read it from there. Newer features such as memories keep server data only in React Query and use Redux just for UI state.
+In PictoPy, Redux holds **client and UI state** (what is open, what is selected) and **data that several screens share**. Many screens fetch data with React Query and then copy the result into Redux, for example images, videos, albums, folders and face clusters, and components read it from there. Newer features such as memories keep server data only in React Query and use Redux just for UI state. Receiving photos from a phone doesn't use Redux at all: the session belongs to one dialog, which asks the backend for it once a second (see [Receive Dialog](receiving-photos.md)).
 
 ## Overview
 
@@ -354,7 +354,7 @@ const ImageViewer = () => {
 ## Best Practices
 
 1. **Keep slices focused** - Each slice should manage a specific domain of your application
-2. **Know where server data lives** - Images, videos, albums, folders and face clusters are fetched with React Query and then copied into Redux, which the screens read from, so keep those `dispatch` calls. For new server data that only one feature needs, prefer React Query alone, as memories does
+2. **Know where server data lives** - Images, videos, albums, folders and face clusters are fetched with React Query and then copied into Redux, which the screens read from, so keep those `dispatch` calls. For new server data that only one feature needs, prefer React Query alone, as memories and receiving photos do
 3. **Use selectors** - Create reusable selectors for state derivations instead of repeating them in components
 
 ## Selectors

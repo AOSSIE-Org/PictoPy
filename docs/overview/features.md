@@ -31,6 +31,11 @@
 - Lightweight **SQLite** database for storing image metadata, face embeddings, and album info.
 - Background image processing using `asyncio` for a smooth UI experience.
 
+### Receive Photos from a Phone
+
+- Scan a QR code to send photos and videos over your own Wi-Fi, with no app on the phone and nothing going through
+  the internet. Files you already have are skipped. See [Receiving Photos from a Phone](receiving-photos.md).
+
 ### Smart Search & Retrieval
 
 - Search photos based on:
