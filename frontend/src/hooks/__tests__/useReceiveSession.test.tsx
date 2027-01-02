@@ -364,22 +364,65 @@ describe('useReceiveSession', () => {
       expect(result.current.session?.id).toBe('s2');
     });
 
-    test('a file that is still being saved does not keep the old session', async () => {
-      mockCreate.mockResolvedValueOnce(
-        answer('stopped', 's1', [{ ...photo, state: 'saving' }]),
-      );
-      const { result, rerender, invalidate } = setup();
-      await flush();
-      expect(invalidate).not.toHaveBeenCalled();
+    describe('while its last file is still being saved', () => {
+      const saving = answer('stopped', 's1', [{ ...photo, state: 'saving' }]);
 
-      rerender({ open: false });
-      await flush();
-      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['images'] });
+      beforeEach(() => {
+        mockCreate.mockResolvedValueOnce(saving);
+        mockGet.mockResolvedValue(saving);
+      });
 
-      mockCreate.mockResolvedValue(answer('waiting_for_phone', 's2'));
-      rerender({ open: true });
-      await flush();
-      expect(result.current.session?.id).toBe('s2');
+      test('the gallery shows the others at once, and that one later', async () => {
+        const { rerender, invalidate } = setup();
+        await flush();
+        expect(invalidate).not.toHaveBeenCalled();
+        rerender({ open: false });
+        await flush();
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: ['images'] });
+
+        await flush(5 * 60 * 1000);
+        invalidate.mockClear();
+        mockGet.mockResolvedValue(answer('stopped', 's1', [photo]));
+        await flush(POLL_INTERVAL_MS);
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: ['images'] });
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: ['videos'] });
+
+        mockGet.mockClear();
+        await flush(POLL_INTERVAL_MS * 3);
+        expect(mockGet).not.toHaveBeenCalled();
+      });
+
+      test('a new session can start', async () => {
+        const { result, rerender, invalidate } = setup();
+        await flush();
+        rerender({ open: false });
+        await flush();
+
+        const next = answer('waiting_for_phone', 's2');
+        mockCreate.mockResolvedValue(next);
+        mockGet.mockResolvedValue(next);
+        rerender({ open: true });
+        await flush();
+        expect(result.current.session?.id).toBe('s2');
+
+        // The backend only tells about the new one from now on.
+        invalidate.mockClear();
+        await flush(POLL_INTERVAL_MS);
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: ['images'] });
+      });
+
+      test('nobody waits for a backend that is gone', async () => {
+        const { rerender } = setup();
+        await flush();
+        rerender({ open: false });
+        await flush();
+
+        mockGet.mockRejectedValue(noAnswer);
+        await flush(POLL_INTERVAL_MS);
+        mockGet.mockClear();
+        await flush(POLL_INTERVAL_MS * 3);
+        expect(mockGet).not.toHaveBeenCalled();
+      });
     });
   });
 

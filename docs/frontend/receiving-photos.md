@@ -107,7 +107,7 @@ Two problems look alike but mean different things:
 | Is just being accepted | Waits for the answer, then lets it go on |
 | Waits for a phone, or for **Accept** | Ends it with `DELETE /receive/sessions/{id}`, and forgets it |
 | Is receiving | Nothing. It goes on, and opening the dialog again shows how far it is |
-| Is over | Forgets it, so the next opening starts a new one. If the last file is still being saved, the gallery is [refreshed](#the-gallery) right away, because nobody waits for the result any more |
+| Is over | Forgets it, so the next opening starts a new one. If the last file is still being saved, the gallery is [refreshed](#the-gallery) right away for the others, and again once that one is saved. Copying a long video to another drive can take minutes |
 
 Starting, answering and closing happen strictly one after the other (`steps`). If the dialog is closed and opened again quickly, a late reply could otherwise bring back the old session.
 

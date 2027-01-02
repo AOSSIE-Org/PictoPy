@@ -67,6 +67,18 @@ const refreshLibrary = (queryClient: QueryClient) => {
   }
 };
 
+/** Copying a long video to another drive can take minutes. */
+const untilSaved = async (id: string): Promise<void> => {
+  const isStillSaving = async () => {
+    const { data } = await getReceiveSession();
+    return data?.id === id && !isSettled(data);
+  };
+  // Without an answer there is nothing to wait for.
+  while (await isStillSaving().catch(() => false)) {
+    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+  }
+};
+
 /** A new session, or the one of the phone that is connected already. */
 const openSession = async (): Promise<SessionRes> => {
   try {
@@ -166,8 +178,9 @@ export function useReceiveSession(isOpen: boolean): UseReceiveSessionResult {
       // If this fails, the session ends by itself after a while.
       await stopReceiveSession(left.id).catch(() => undefined);
     } else if (left && !isSettled(left)) {
-      // Its last file is still being saved, and nobody asks for the result.
+      // Its last file is still being saved. The gallery can show the others.
       refreshLibrary(queryClient);
+      void untilSaved(left.id).then(() => refreshLibrary(queryClient));
     }
   };
 
