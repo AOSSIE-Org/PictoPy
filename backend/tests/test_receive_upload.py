@@ -1015,16 +1015,24 @@ class TestWhileWriting:
         assert _contents(folder) == {"IMG.jpg": item.data}
 
 
+def _start_saving(
+    phone: Phone, item: Item, slow_save: _Slow
+) -> Tuple[str, threading.Thread]:
+    """Send a file that is then held. Returns its ID and the thread that saves it."""
+    file_id = phone.prepare(item)[0]["id"]
+    phone.put(file_id, 0, item.data)
+    saving = threading.Thread(target=phone.commit, args=(file_id,))
+    saving.start()
+    assert slow_save.started.wait(10)
+    return file_id, saving
+
+
 class TestWhileSaving:
     def test_nothing_else_touches_the_file(
         self, session: ReceiveSession, phone: Phone, folder: Path, slow_save: _Slow
     ) -> None:
         item = _photo()
-        file_id = phone.prepare(item)[0]["id"]
-        phone.put(file_id, 0, item.data)
-        saving = threading.Thread(target=phone.commit, args=(file_id,))
-        saving.start()
-        assert slow_save.started.wait(10)
+        file_id, saving = _start_saving(phone, item, slow_save)
 
         other = Phone(session)
         assert other.commit(file_id)["state"] == "saving"
@@ -1061,11 +1069,7 @@ class TestWhileSaving:
 
         monkeypatch.setattr(uploads, "receive_storage_free_bytes", free)
         item = _video(size=1024**2)
-        file_id = phone.prepare(item)[0]["id"]
-        phone.put(file_id, 0, item.data)
-        saving = threading.Thread(target=phone.commit, args=(file_id,))
-        saving.start()
-        assert slow_save.started.wait(10)
+        file_id, saving = _start_saving(phone, item, slow_save)
         phone.prepare(_video("next.mp4", 100))
 
         # It is saved to the end, even if a new session starts meanwhile.
@@ -1093,11 +1097,7 @@ class TestWhileSaving:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         item = _video(size=1024**2)
-        file_id = phone.prepare(item)[0]["id"]
-        phone.put(file_id, 0, item.data)
-        saving = threading.Thread(target=phone.commit, args=(file_id,))
-        saving.start()
-        assert slow_save.started.wait(10)
+        file_id, saving = _start_saving(phone, item, slow_save)
         copy = folder / f".{session.id}-{file_id}.part"
         copy.write_bytes(item.data)
 
@@ -1113,6 +1113,21 @@ class TestWhileSaving:
 
         slow_save.may_finish.set()
         saving.join()
+
+    def test_the_desktop_hears_when_it_is_saved_even_in_a_new_session(
+        self, session: ReceiveSession, phone: Phone, slow_save: _Slow
+    ) -> None:
+        _, saving = _start_saving(phone, _photo(), slow_save)
+        assert receive_util_describe(session)["saving_sessions"] == [session.id]
+
+        receive_registry_end(session.id, ReceiveState.STOPPED)
+        later = _accepted()
+        receive_uploads_forget_others(later.id)
+        assert receive_util_describe(later)["saving_sessions"] == [session.id]
+
+        slow_save.may_finish.set()
+        saving.join()
+        assert receive_util_describe(later)["saving_sessions"] == []
 
     def test_stop_lets_it_finish_and_deletes_the_rest(
         self, folder: Path, slow_save: _Slow, listener: None

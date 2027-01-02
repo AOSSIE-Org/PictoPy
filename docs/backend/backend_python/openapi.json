@@ -6714,6 +6714,13 @@
             },
             "type": "array",
             "title": "Files"
+          },
+          "saving_sessions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Saving Sessions"
           }
         },
         "type": "object",
@@ -6723,7 +6730,8 @@
           "is_paused",
           "urls",
           "bits_per_second",
-          "files"
+          "files",
+          "saving_sessions"
         ],
         "title": "ReceiveSessionData"
       },

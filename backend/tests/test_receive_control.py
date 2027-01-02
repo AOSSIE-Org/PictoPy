@@ -116,6 +116,7 @@ class TestControl:
             "total_bytes": None,
             "bits_per_second": 0,
             "files": [],
+            "saving_sessions": [],
         }
 
     def test_a_new_session_does_not_show_the_speed_of_the_last(

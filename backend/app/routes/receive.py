@@ -58,6 +58,8 @@ class ReceiveSessionData(BaseModel):
     # The average of the last few seconds, 0 when nothing arrives.
     bits_per_second: int
     files: List[ReceiveFileData]
+    # Every session with a file that is still being saved, also an earlier one.
+    saving_sessions: List[str]
 
 
 class ReceiveSessionResponse(BaseModel):

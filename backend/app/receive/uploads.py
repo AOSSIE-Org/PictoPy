@@ -378,6 +378,14 @@ def receive_uploads_are_busy(session_id: str) -> bool:
         return any(file.is_busy for file in _of(session_id))
 
 
+def receive_uploads_saving_sessions() -> List[str]:
+    """Every session with a file that is being saved, also earlier ones."""
+    with _lock:
+        return sorted(
+            {f.session_id for f in _files.values() if f.state is FileState.SAVING}
+        )
+
+
 def receive_uploads_close(session_id: str) -> None:
     """
     Delete what a finished session left incomplete. Saved files stay.
