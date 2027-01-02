@@ -146,6 +146,24 @@ def receive_storage_free_bytes(to_arrive: int, to_save: int) -> int:
     return free - _RESERVED_BYTES
 
 
+def receive_storage_needed_bytes(part: Path, size: int) -> int:
+    """
+    How much more room PictoShare needs for a file that is being saved.
+
+    On a drive of its own, the copy of the file already takes up some of that.
+    """
+    if not part.exists():
+        # Already in place. Only the new name has yet to be made permanent.
+        return 0
+    try:
+        copy = _copy_path(part.parent.name, part.stem).stat()
+    except OSError:
+        return size
+    # macOS sets all of the room aside at the start, and the size does not show it.
+    taken = copy.st_size if sys.platform == "win32" else copy.st_blocks * 512
+    return max(0, size - taken)
+
+
 def receive_storage_write(part: Path, offset: int, data: bytes) -> None:
     part.parent.mkdir(parents=True, exist_ok=True)
     # Starting over also drops whatever an earlier try left behind.

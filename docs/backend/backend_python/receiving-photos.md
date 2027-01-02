@@ -319,7 +319,7 @@ sequenceDiagram
 
 There is no step at which `PictoShare` holds half a photo. `test_receive_recovery.py` checks that by ending a real process before every single disk operation.
 
-If `PictoShare` is on **another drive**, a file cannot simply be moved there. It is copied under a name that the library ignores (`.<session>-<file>.part`), checked against the fingerprint once more, and then renamed.
+If `PictoShare` is on **another drive**, a file cannot simply be moved there. It is copied under a name that the library ignores (`.<session>-<file>.part`), checked against the fingerprint once more, and then renamed. What the copy already takes up is not counted a second time when the next file needs room (`receive_storage_needed_bytes()`).
 
 ### States of a file
 

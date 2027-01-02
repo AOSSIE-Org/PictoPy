@@ -37,6 +37,7 @@ from app.receive.storage import (
     receive_storage_is_media,
     receive_storage_is_supported,
     receive_storage_matches,
+    receive_storage_needed_bytes,
     receive_storage_part,
     receive_storage_save,
     receive_storage_write,
@@ -143,6 +144,13 @@ class _Allowance:
     disk: Optional[int]
 
 
+def _needed_bytes(file: ReceiveFile) -> int:
+    """How much more room PictoShare needs for a file."""
+    if file.state is FileState.SAVING:
+        return receive_storage_needed_bytes(file.part, file.size)
+    return 0 if file.is_done else file.size
+
+
 def _allowance(session: ReceiveSession) -> _Allowance:
     """The caller holds the lock."""
     files = _of(session.id)
@@ -151,7 +159,8 @@ def _allowance(session: ReceiveSession) -> _Allowance:
     try:
         disk = receive_storage_free_bytes(
             to_arrive=sum(file.size - file.received for file in promised),
-            to_save=sum(file.size for file in promised if not file.is_done),
+            # Including a file that an earlier session is still saving.
+            to_save=sum(_needed_bytes(file) for file in _files.values()),
         )
     except OSError as error:
         logger.error(f"Could not prepare the folders for receiving: {error}")

@@ -1045,6 +1045,45 @@ class TestWhileSaving:
             "failed": 0,
         }
 
+    def test_its_room_is_kept_free_but_not_counted_twice(
+        self,
+        session: ReceiveSession,
+        phone: Phone,
+        folder: Path,
+        slow_save: _Slow,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        kept_free: List[int] = []
+
+        def free(to_arrive: int, to_save: int) -> int:
+            kept_free.append(to_save)
+            return 10**9
+
+        monkeypatch.setattr(uploads, "receive_storage_free_bytes", free)
+        item = _video(size=1024**2)
+        file_id = phone.prepare(item)[0]["id"]
+        phone.put(file_id, 0, item.data)
+        saving = threading.Thread(target=phone.commit, args=(file_id,))
+        saving.start()
+        assert slow_save.started.wait(10)
+        phone.prepare(_video("next.mp4", 100))
+
+        # It is saved to the end, even if a new session starts meanwhile.
+        receive_registry_end(session.id, ReceiveState.STOPPED)
+        later = _accepted()
+        receive_uploads_close(session.id)
+        receive_uploads_forget_others(later.id)
+        Phone(later).prepare(_video("later.mp4", 200))
+
+        # On another drive, its copy already takes up the room.
+        folder.mkdir()
+        (folder / f".{session.id}-{file_id}.part").write_bytes(item.data)
+        Phone(later).prepare(_video("last.mp4", 300))
+        assert kept_free == [0, 1024**2, 1024**2, 200]
+
+        slow_save.may_finish.set()
+        saving.join()
+
     def test_stop_lets_it_finish_and_deletes_the_rest(
         self, folder: Path, slow_save: _Slow, listener: None
     ) -> None:
