@@ -380,6 +380,8 @@ describe('useReceiveSession', () => {
         await flush();
         expect(invalidate).toHaveBeenCalledWith({ queryKey: ['images'] });
 
+        // An answer that gets lost now and then does not matter.
+        mockGet.mockRejectedValueOnce(noAnswer);
         await flush(5 * 60 * 1000);
         invalidate.mockClear();
         mockGet.mockResolvedValue(answer('stopped', 's1', [photo]));
@@ -411,13 +413,13 @@ describe('useReceiveSession', () => {
         expect(invalidate).toHaveBeenCalledWith({ queryKey: ['images'] });
       });
 
-      test('nobody waits for a backend that is gone', async () => {
+      test('nobody waits for it after a restart of the backend', async () => {
         const { rerender } = setup();
         await flush();
         rerender({ open: false });
         await flush();
 
-        mockGet.mockRejectedValue(noAnswer);
+        mockGet.mockRejectedValue(failure(404));
         await flush(POLL_INTERVAL_MS);
         mockGet.mockClear();
         await flush(POLL_INTERVAL_MS * 3);

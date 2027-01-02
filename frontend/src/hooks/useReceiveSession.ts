@@ -70,11 +70,15 @@ const refreshLibrary = (queryClient: QueryClient) => {
 /** Copying a long video to another drive can take minutes. */
 const untilSaved = async (id: string): Promise<void> => {
   const isStillSaving = async () => {
-    const { data } = await getReceiveSession();
-    return data?.id === id && !isSettled(data);
+    try {
+      const { data } = await getReceiveSession();
+      return data?.id === id && !isSettled(data);
+    } catch (error) {
+      // Only a restarted backend has forgotten it. Anything else may pass.
+      return !hasStatus(error, 404);
+    }
   };
-  // Without an answer there is nothing to wait for.
-  while (await isStillSaving().catch(() => false)) {
+  while (await isStillSaving()) {
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
   }
 };
