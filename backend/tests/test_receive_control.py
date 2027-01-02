@@ -380,7 +380,7 @@ class TestListener:
     def test_a_session_goes_on_if_its_port_can_be_opened_again(
         self, monkeypatch: pytest.MonkeyPatch, is_free: bool
     ) -> None:
-        def taken() -> NoReturn:
+        def taken(port: int) -> NoReturn:
             raise OSError("Address already in use")
 
         async def scenario() -> ReceiveState:
@@ -389,7 +389,7 @@ class TestListener:
             receive_registry_pair(session.token, session.code, KEY, "iPhone")
             port = receive_server_port()
             if not is_free:
-                monkeypatch.setattr(receive_server, "_bind_first_free", taken)
+                monkeypatch.setattr(receive_server, "_bind", taken)
             lose_port()
             await asyncio.sleep(0.5)
             if is_free:

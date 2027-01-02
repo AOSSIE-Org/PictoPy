@@ -319,7 +319,7 @@ sequenceDiagram
 
 There is no step at which `PictoShare` holds half a photo. `test_receive_recovery.py` checks that by ending a real process before every single disk operation.
 
-If `PictoShare` is on **another drive**, a file cannot simply be moved there. It is copied under a name that the library ignores (`.<session>-<file>.part`), checked against the fingerprint once more, and then renamed.
+If `PictoShare` is on **another drive**, a file cannot simply be moved there. It is copied under a name that the library ignores (`.<session>-<file>.part`), checked against the fingerprint once more, and then renamed. What the copy already takes up is not counted a second time when the next file needs room (`receive_storage_needed_bytes()`).
 
 ### States of a file
 
@@ -462,7 +462,7 @@ Three things in `upload.html` follow from this:
 | Forcing a file onto the disk | `os.fsync`, on a file that is open for writing | `F_FULLFSYNC`, because `fsync` stops at the memory of the drive | `os.fsync` |
 | Using a port again right away | Left out, because it would allow taking over the port of another program | `SO_REUSEADDR` | `SO_REUSEADDR` |
 | Time since the start, including sleep | `time.monotonic` | `CLOCK_MONOTONIC_RAW` | `CLOCK_BOOTTIME` |
-| A connection that breaks while it is being accepted | asyncio then closes the port for good ([CPython #93821](https://github.com/python/cpython/issues/93821)). `receive_server_revive()` opens it again | Nothing happens | Nothing happens |
+| A connection that breaks while it is being accepted | asyncio then closes the port for good ([CPython #93821](https://github.com/python/cpython/issues/93821)). `receive_server_revive()` opens the same one again, because the phone knows no other. If it is taken, the session ends | Nothing happens | Nothing happens |
 | Helper processes | | | Started as a copy of PictoPy, with its open socket. The socket is shut down and not only closed, or the port would stay open |
 | Quitting PictoPy | The backend is ended at once, so the next start cleans up | The backend cleans up itself | The backend cleans up itself |
 | Drives without hard links (USB sticks) | | It is checked that the name is free, then renamed, one file at a time | The same |

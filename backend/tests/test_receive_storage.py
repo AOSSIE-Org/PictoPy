@@ -23,6 +23,7 @@ from app.receive.storage import (
     receive_storage_is_media,
     receive_storage_is_supported,
     receive_storage_matches,
+    receive_storage_needed_bytes,
     receive_storage_part,
     receive_storage_save,
     receive_storage_sessions,
@@ -251,6 +252,18 @@ class TestSaving:
         assert _save(b"new") == "IMG (300).jpg"
         assert tried == ["IMG.jpg", "IMG (300).jpg"]
 
+    def test_a_folder_that_refuses_to_be_listed_works_as_well(
+        self, folder: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def refuse(path: Path) -> NoReturn:
+            raise PermissionError(errno.EACCES, "Permission denied")
+
+        _save(b"1")
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "listdir", refuse)
+            assert _save(b"2") == "IMG (1).jpg"
+        assert sorted(_contents(folder).values()) == [b"1", b"2"]
+
     def test_names_that_differ_only_in_case_are_both_kept(self, folder: Path) -> None:
         # One file on Windows and most Macs, two on Linux.
         _save(b"1", "IMG.jpg")
@@ -443,6 +456,43 @@ class TestAnotherDrive:
         _keep_open(monkeypatch, f"{FILE}.jpg")
         assert _save(b"photo") == "IMG.jpg"
         assert _contents(folder) == {"IMG.jpg": b"photo"}
+
+    def test_room_that_its_copy_takes_up_is_not_needed_again(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        data = b"x" * 1024**2
+        part = _received(data)
+        needed = [receive_storage_needed_bytes(part, len(data))]
+
+        def watch(owner: object, step: str) -> None:
+            original = getattr(owner, step)
+
+            def watched(*args: object) -> None:
+                original(*args)
+                needed.append(receive_storage_needed_bytes(part, len(data)))
+
+            monkeypatch.setattr(owner, step, watched)
+
+        watch(shutil, "copy2")
+        # By then it has its final name.
+        watch(storage, "_flush_folder")
+        _save(data)
+        assert needed == [len(data), 0, 0]
+
+    @pytest.mark.parametrize(
+        ("platform", "needed"), [("darwin", 0), ("linux", 0), ("win32", 700)]
+    )
+    def test_room_that_is_set_aside_for_its_copy_counts_as_taken(
+        self, monkeypatch: pytest.MonkeyPatch, platform: str, needed: int
+    ) -> None:
+        class Copy(NamedTuple):
+            st_size: int
+            st_blocks: int
+
+        part = _received(b"photo")
+        monkeypatch.setattr(storage.sys, "platform", platform)
+        monkeypatch.setattr(Path, "stat", lambda path, **_: Copy(300, st_blocks=2))
+        assert receive_storage_needed_bytes(part, 1000) == needed
 
     @pytest.mark.parametrize("damage", ["cut short", "drive full"])
     def test_a_bad_copy_is_deleted_and_the_original_stays(

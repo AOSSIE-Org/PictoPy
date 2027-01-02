@@ -7,7 +7,7 @@ import ssl
 import sys
 import time
 from pathlib import Path
-from typing import Any, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Iterator, List, NoReturn, Optional, Tuple
 
 import httpx
 import pytest
@@ -90,6 +90,12 @@ async def _connect(
     reader, writer = await asyncio.open_connection("127.0.0.1", port)
     writer.write(sent)
     return reader, writer
+
+
+async def _until(condition: Callable[[], bool]) -> None:
+    async with asyncio.timeout(5):
+        while not condition():
+            await asyncio.sleep(0.01)
 
 
 async def _closes(reader: asyncio.StreamReader, within: float = 5) -> bytes:
@@ -178,11 +184,14 @@ class TestConnections:
 
         async def scenario() -> None:
             port = await receive_server_start()
+            listener = receive_server._listener
+            assert listener is not None
+            connections = listener.server.server_state.connections
             silent = [await _connect(port) for _ in range(3)]
             with pytest.raises(httpx.TransportError):
                 await _get(port, "/r/")
             silent[0][1].close()
-            await asyncio.sleep(0.1)
+            await _until(lambda: len(connections) == 2)
             assert (await _get(port, "/r/")).status_code == 200
             for _, writer in silent[1:]:
                 writer.close()
@@ -317,11 +326,23 @@ class TestLifecycle:
         ],
     )
     def test_a_connection_in_any_state_lets_it_stop(
-        self, caplog: pytest.LogCaptureFixture, sent: bytes
+        self,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        sent: bytes,
     ) -> None:
+        taken_in = bytearray()
+
+        class Connection(receive_server._Connection):
+            def data_received(self, data: bytes) -> None:
+                super().data_received(data)
+                taken_in.extend(data)
+
+        monkeypatch.setattr(receive_server, "_Connection", Connection)
+
         async def scenario() -> Optional[int]:
             reader, writer = await _connect(await receive_server_start(), sent)
-            await asyncio.sleep(0.1)
+            await _until(lambda: taken_in == sent)
             await asyncio.wait_for(receive_server_stop(), timeout=3)
             await _closes(reader)
             writer.close()
@@ -354,6 +375,40 @@ class TestLifecycle:
 
         before, after = asyncio.run(scenario())
         assert before == after
+
+    def test_the_phone_finds_it_at_the_same_port_or_not_at_all(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def taken(port: int) -> NoReturn:
+            raise OSError("Address already in use")
+
+        async def scenario() -> Tuple[int, Optional[int], Optional[int]]:
+            first = await receive_server_start()
+            await receive_server_stop()
+            with receive_server._bind(first) as other_app:
+                other_app.listen()
+                port = await receive_server_start()
+            # The first one is free again, but the phone does not know it.
+            lose_port()
+            await receive_server_revive()
+            revived = receive_server_port()
+            lose_port()
+            monkeypatch.setattr(receive_server, "_bind", taken)
+            await receive_server_revive()
+            return port, revived, receive_server_port()
+
+        port, revived, without_port = asyncio.run(scenario())
+        assert revived == port
+        assert without_port is None
+
+    def test_a_stop_also_ends_one_that_is_being_revived(self) -> None:
+        async def scenario() -> Optional[int]:
+            await receive_server_start()
+            lose_port()
+            await asyncio.gather(receive_server_revive(), receive_server_stop())
+            return receive_server_port()
+
+        assert asyncio.run(scenario()) is None
 
     def test_a_busy_port_falls_back_to_the_next(self) -> None:
         async def scenario() -> Tuple[int, int]:
