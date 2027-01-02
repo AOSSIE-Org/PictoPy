@@ -1084,6 +1084,36 @@ class TestWhileSaving:
         slow_save.may_finish.set()
         saving.join()
 
+    def test_a_copy_that_fails_at_the_wrong_moment_makes_no_room(
+        self,
+        session: ReceiveSession,
+        phone: Phone,
+        folder: Path,
+        slow_save: _Slow,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        item = _video(size=1024**2)
+        file_id = phone.prepare(item)[0]["id"]
+        phone.put(file_id, 0, item.data)
+        saving = threading.Thread(target=phone.commit, args=(file_id,))
+        saving.start()
+        assert slow_save.started.wait(10)
+        copy = folder / f".{session.id}-{file_id}.part"
+        copy.write_bytes(item.data)
+
+        def free(to_arrive: int, to_save: int) -> int:
+            # It is deleted after it was looked at, and right before this.
+            copy.unlink()
+            return 1_500_000 - to_save
+
+        monkeypatch.setattr(uploads, "receive_storage_free_bytes", free)
+        # The file is sent again, so its megabyte is not free for another.
+        answer = phone.prepare(_video("next.mp4", 1_000_000))[0]
+        assert answer["reason"] == "no_space"
+
+        slow_save.may_finish.set()
+        saving.join()
+
     def test_stop_lets_it_finish_and_deletes_the_rest(
         self, folder: Path, slow_save: _Slow, listener: None
     ) -> None:
