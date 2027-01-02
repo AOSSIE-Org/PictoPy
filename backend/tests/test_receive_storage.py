@@ -252,6 +252,18 @@ class TestSaving:
         assert _save(b"new") == "IMG (300).jpg"
         assert tried == ["IMG.jpg", "IMG (300).jpg"]
 
+    def test_a_folder_that_refuses_to_be_listed_works_as_well(
+        self, folder: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def refuse(path: Path) -> NoReturn:
+            raise PermissionError(errno.EACCES, "Permission denied")
+
+        _save(b"1")
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "listdir", refuse)
+            assert _save(b"2") == "IMG (1).jpg"
+        assert sorted(_contents(folder).values()) == [b"1", b"2"]
+
     def test_names_that_differ_only_in_case_are_both_kept(self, folder: Path) -> None:
         # One file on Windows and most Macs, two on Linux.
         _save(b"1", "IMG.jpg")

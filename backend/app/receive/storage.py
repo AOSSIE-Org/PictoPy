@@ -321,8 +321,9 @@ def _place(source: Path, folder: Path, name: str, unusable: Set[str]) -> str:
             return candidate
         except FileExistsError:
             # Hundreds can have this name, and trying them all on the disk would
-            # take longer with every one.
-            taken = taken or {other.lower() for other in os.listdir(folder)}
+            # take longer with every one. Some folders refuse to be listed.
+            with contextlib.suppress(OSError):
+                taken = taken or {other.lower() for other in os.listdir(folder)}
 
 
 def _move_without_replacing(source: Path, target: Path) -> None:
