@@ -48,6 +48,9 @@ logger = get_logger(__name__)
 # The first try and two more, then the file is given up and the rest continue.
 _MAX_TRIES = 3
 
+# How long to wait each time before looking again if a file does not seem to fit.
+_LOOK_AGAIN_SECONDS = (0.1, 0.2, 0.4, 0.8)
+
 _DISK_FULL = frozenset([errno.ENOSPC, errno.EDQUOT])
 
 
@@ -117,6 +120,8 @@ _files: Dict[str, ReceiveFile] = {}
 # lock and never after it. Disk work happens outside, between claiming a file
 # and handing it back.
 _lock = threading.Lock()
+# Waiting for it lets go of the lock.
+_look_again = threading.Condition(_lock)
 
 
 def _of(session_id: str) -> List[ReceiveFile]:
@@ -178,6 +183,20 @@ def _allowance(session: ReceiveSession) -> _Allowance:
     )
 
 
+def _may_be_too_low(allowance: _Allowance, wanted_bytes: int) -> bool:
+    """
+    Whether to look at the drive again. The caller holds the lock.
+
+    A copy to another drive that starts, gets its name or fails right now can
+    take up its room twice for a moment.
+    """
+    return (
+        allowance.disk is not None
+        and wanted_bytes > allowance.disk
+        and any(file.state is FileState.SAVING for file in _files.values())
+    )
+
+
 def _refusal(name: str, size: int, allowance: _Allowance) -> Optional[FailReason]:
     """Why a file cannot be sent, or None if it can."""
     if not receive_storage_is_supported(name):
@@ -212,11 +231,16 @@ def receive_uploads_prepare(
         for wanted in wanted_files
         if receive_library_has(session.id, wanted.fingerprint, wanted.size)
     }
+    wanted_bytes = sum(wanted.size for wanted in wanted_files)
     with _lock:
-        if not receive_registry_is_receiving(session.id):
-            return answers
+        for pause in (*_LOOK_AGAIN_SECONDS, None):
+            if not receive_registry_is_receiving(session.id):
+                return answers
+            allowance = _allowance(session)
+            if pause is None or not _may_be_too_low(allowance, wanted_bytes):
+                break
+            _look_again.wait(pause)
         known = {(file.fingerprint, file.size): file for file in _of(session.id)}
-        allowance = _allowance(session)
         for wanted in wanted_files:
             key = (wanted.fingerprint, wanted.size)
             file = known.get(key)
